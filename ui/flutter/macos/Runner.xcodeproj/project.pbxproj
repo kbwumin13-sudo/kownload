@@ -195,6 +195,7 @@
 				33CC10EA2044A3C60003C045 /* Frameworks */,
 				33CC10EB2044A3C60003C045 /* Resources */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
+				9DF6B820F14A4CD1934AA841 /* Embed Identity Migration Helper */,
 				5EF3421E5AE3B237C5D61783 /* [CP] Embed Pods Frameworks */,
 				D024547928D2E58B009728A7 /* Embed Libraries */,
 			);
@@ -266,6 +267,20 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		9DF6B820F14A4CD1934AA841 /* Embed Identity Migration Helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			name = "Embed Identity Migration Helper";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/kownload-migrate",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/../../../scripts/embed-macos-migration.sh\" \"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\" \"$ARCHS\"\n";
+		};
 		3399D490228B24CF009A79C7 /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

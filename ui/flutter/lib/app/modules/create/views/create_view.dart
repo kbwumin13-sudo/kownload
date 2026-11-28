@@ -43,6 +43,8 @@ import '../../../../macos/mac_glass.dart';
 import '../../../../macos/mac_appearance.dart';
 import '../../../../macos/mac_panel.dart';
 import '../../../../macos/mac_onboarding.dart';
+import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 import '../../task/controllers/task_controller.dart';
 import '../../task/controllers/task_recovery_feedback.dart';
 import '../../task/views/task_batch_groups.dart';
@@ -819,6 +821,7 @@ class CreateViewState extends State<CreateView> {
   int _inputFocusGeneration = 0;
   final _panelError = RxnString();
   final _panelShowCompleted = false.obs;
+  final _panelDragActive = false.obs;
   final _queuedInputs = <CreateTask>[];
   CreateTask? _panelRequest;
   String? _confirmingCapture;
@@ -878,7 +881,12 @@ class CreateViewState extends State<CreateView> {
     if (!mounted) return;
     setState(() {
       if (result != null) {
-        _panelShowCompleted.value = false;
+        final tasks = Get.isRegistered<MacTaskListController>()
+            ? Get.find<MacTaskListController>().tasks
+            : const <Task>[];
+        _panelShowCompleted.value = result.taskIds.isNotEmpty &&
+            result.taskIds.every((id) =>
+                tasks.any((task) => task.id == id && task.status == Status.done));
         _panelError.value = result.error;
         controller.showAdvanced.value = false;
       }
@@ -1366,20 +1374,26 @@ class CreateViewState extends State<CreateView> {
           Icon(Util.isMacos() ? CupertinoIcons.xmark_circle_fill : Icons.clear),
     );
 
+    final palette = LiquidPalette.of(context);
     final content = Scaffold(
+      backgroundColor: Util.isMacos() ? null : Colors.transparent,
       appBar: AppBar(
         leading: IconButton(
-            icon:
-                Icon(Util.isMacos() ? CupertinoIcons.xmark : Icons.arrow_back),
+            icon: Icon(Util.isMacos()
+                ? CupertinoIcons.xmark
+                : CupertinoIcons.chevron_left),
             tooltip: 'cancel'.tr,
             onPressed: _cancelCreate),
         // actions: [],
         title: Text('create'.tr),
-        bottom: Util.isMacos()
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(1),
-                child: Divider(height: 1, color: MacColors.of(context).border))
-            : null,
+        bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(1),
+            child: Divider(
+                height: 1,
+                thickness: .5,
+                color: Util.isMacos()
+                    ? MacColors.of(context).border
+                    : palette.hairline)),
       ),
       bottomNavigationBar: Util.isMacos()
           ? DecoratedBox(
@@ -1469,193 +1483,198 @@ class CreateViewState extends State<CreateView> {
             FocusScope.of(context).requestFocus(FocusNode());
           },
           child: SingleChildScrollView(
-            child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(vertical: 16.0, horizontal: 24.0),
-              child: Form(
-                key: _confirmFormKey,
-                autovalidateMode: AutovalidateMode.onUserInteraction,
-                child: Column(
-                  children: [
-                    if (MacPanel.presentation.value != 'panel')
-                      Obx(_manualBatchStatus),
-                    _macLabeledField(
-                        'downloadLink'.tr,
-                        Row(children: [
-                          Expanded(
-                            child: ValueListenableBuilder<TextEditingValue>(
-                              valueListenable: _urlController,
-                              builder: (context, value, _) => LayoutBuilder(
-                                builder: (context, constraints) =>
-                                    ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                      minHeight: Util.isMacos()
-                                          ? _macUrlHeight(context, value.text,
-                                              constraints.maxWidth)
-                                          : 0,
-                                      maxHeight: Util.isMacos()
-                                          ? 120
-                                          : double.infinity),
-                                  child: TextFormField(
-                                    autofocus: !Util.isMobile(),
-                                    controller: _urlController,
-                                    minLines: 1,
-                                    maxLines: Util.isMacos() ? null : 5,
-                                    decoration: InputDecoration(
-                                      isDense: Util.isMacos() ? true : null,
-                                      hintText: _hitText(),
-                                      hintStyle: const TextStyle(fontSize: 12),
-                                      labelText: Util.isMacos()
-                                          ? null
-                                          : 'downloadLink'.tr,
-                                      contentPadding: Util.isMacos()
-                                          ? const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 8)
-                                          : null,
-                                      prefixIconConstraints: Util.isMacos()
-                                          ? const BoxConstraints.tightFor(
-                                              width: 32, height: 32)
-                                          : null,
-                                      suffixIconConstraints: Util.isMacos()
-                                          ? const BoxConstraints.tightFor(
-                                              height: 32)
-                                          : null,
-                                      icon: Util.isMacos()
-                                          ? null
-                                          : const Icon(Icons.link),
-                                      prefixIcon: Util.isMacos()
-                                          ? const Icon(CupertinoIcons.link,
-                                              size: 18)
-                                          : null,
-                                      suffixIcon: Util.isMacos()
-                                          ? Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                  clearUrlButton,
-                                                  torrentButton,
-                                                  historyButton
-                                                ])
-                                          : clearUrlButton,
+            physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics()),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxWidth: Util.isMacos() ? double.infinity : 620),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      vertical: 16.0, horizontal: 24.0),
+                  child: Form(
+                    key: _confirmFormKey,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    child: Column(
+                      children: [
+                        if (MacPanel.presentation.value != 'panel')
+                          Obx(_manualBatchStatus),
+                        _macLabeledField(
+                            'downloadLink'.tr,
+                            Row(children: [
+                              Expanded(
+                                child: ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: _urlController,
+                                  builder: (context, value, _) => LayoutBuilder(
+                                    builder: (context, constraints) =>
+                                        ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                          minHeight: Util.isMacos()
+                                              ? _macUrlHeight(
+                                                  context,
+                                                  value.text,
+                                                  constraints.maxWidth)
+                                              : 0,
+                                          maxHeight: Util.isMacos()
+                                              ? 120
+                                              : double.infinity),
+                                      child: TextFormField(
+                                        autofocus: !Util.isMobile(),
+                                        controller: _urlController,
+                                        minLines: 1,
+                                        maxLines: Util.isMacos() ? null : 5,
+                                        decoration: InputDecoration(
+                                          isDense: true,
+                                          hintText: _hitText(),
+                                          hintStyle:
+                                              const TextStyle(fontSize: 12),
+                                          labelText: Util.isMacos()
+                                              ? null
+                                              : 'downloadLink'.tr,
+                                          contentPadding: Util.isMacos()
+                                              ? const EdgeInsets.symmetric(
+                                                  horizontal: 10, vertical: 8)
+                                              : const EdgeInsets.symmetric(
+                                                  horizontal: 12, vertical: 10),
+                                          prefixIconConstraints:
+                                              const BoxConstraints.tightFor(
+                                                  width: 34, height: 34),
+                                          suffixIconConstraints: Util.isMacos()
+                                              ? const BoxConstraints.tightFor(
+                                                  height: 32)
+                                              : null,
+                                          prefixIcon: const Icon(
+                                              CupertinoIcons.link,
+                                              size: 16),
+                                          suffixIcon: Util.isMacos()
+                                              ? Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                      clearUrlButton,
+                                                      torrentButton,
+                                                      historyButton
+                                                    ])
+                                              : clearUrlButton,
+                                        ),
+                                        validator: (v) {
+                                          return v!.trim().isNotEmpty
+                                              ? null
+                                              : 'downloadLinkValid'.tr;
+                                        },
+                                        onChanged: (v) async {
+                                          _clearCapturedHeadersFor(v);
+                                          _netdiskRequest.value = null;
+                                          controller.clearFileDataUri();
+                                          if (controller.oldUrl.value.isEmpty) {
+                                            recognizeMagnetUri(v);
+                                          }
+                                          controller.oldUrl.value = v;
+                                        },
+                                      ),
                                     ),
-                                    validator: (v) {
-                                      return v!.trim().isNotEmpty
-                                          ? null
-                                          : 'downloadLinkValid'.tr;
-                                    },
-                                    onChanged: (v) async {
-                                      _clearCapturedHeadersFor(v);
-                                      _netdiskRequest.value = null;
-                                      controller.clearFileDataUri();
-                                      if (controller.oldUrl.value.isEmpty) {
-                                        recognizeMagnetUri(v);
-                                      }
-                                      controller.oldUrl.value = v;
-                                    },
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                          if (!Util.isMacos()) torrentButton,
-                          if (!Util.isMacos()) historyButton,
-                        ])),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: _webMediaPreviewAction(),
-                    ),
-                    Padding(
-                      padding: Util.isMacos()
-                          ? const EdgeInsets.only(top: 12)
-                          : const EdgeInsets.only(left: 40),
-                      child: Column(children: [
-                        _macLabeledField(
-                            'rename'.tr,
-                            TextField(
-                              controller: _renameController,
-                              textAlignVertical: TextAlignVertical.center,
-                              decoration: InputDecoration(
-                                  isDense: Util.isMacos() ? true : null,
-                                  labelText:
-                                      Util.isMacos() ? null : 'rename'.tr,
-                                  constraints: Util.isMacos()
-                                      ? const BoxConstraints.tightFor(
-                                          height: 36)
-                                      : null,
-                                  contentPadding: Util.isMacos()
-                                      ? const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 8)
-                                      : null),
-                            )),
-                        if (Util.isMacos()) const SizedBox(height: 12),
-                        _macLabeledField(
-                            'connections'.tr,
-                            TextField(
-                              controller: _connectionsController,
-                              textAlignVertical: TextAlignVertical.center,
-                              decoration: InputDecoration(
-                                isDense: Util.isMacos() ? true : null,
-                                labelText:
-                                    Util.isMacos() ? null : 'connections'.tr,
-                                constraints: Util.isMacos()
-                                    ? const BoxConstraints.tightFor(height: 36)
-                                    : null,
-                                contentPadding: Util.isMacos()
-                                    ? const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 8)
+                              if (!Util.isMacos()) torrentButton,
+                              if (!Util.isMacos()) historyButton,
+                            ])),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _webMediaPreviewAction(),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Column(children: [
+                            _macLabeledField(
+                                'rename'.tr,
+                                TextField(
+                                  controller: _renameController,
+                                  textAlignVertical: TextAlignVertical.center,
+                                  decoration: InputDecoration(
+                                      isDense: true,
+                                      labelText:
+                                          Util.isMacos() ? null : 'rename'.tr,
+                                      constraints: Util.isMacos()
+                                          ? const BoxConstraints.tightFor(
+                                              height: 36)
+                                          : null,
+                                      contentPadding: Util.isMacos()
+                                          ? const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 8)
+                                          : null),
+                                )),
+                            const SizedBox(height: 12),
+                            _macLabeledField(
+                                'connections'.tr,
+                                TextField(
+                                  controller: _connectionsController,
+                                  textAlignVertical: TextAlignVertical.center,
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    labelText: Util.isMacos()
+                                        ? null
+                                        : 'connections'.tr,
+                                    constraints: Util.isMacos()
+                                        ? const BoxConstraints.tightFor(
+                                            height: 36)
+                                        : null,
+                                    contentPadding: Util.isMacos()
+                                        ? const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 8)
+                                        : null,
+                                  ),
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    NumericalRangeFormatter(min: 1, max: 256),
+                                  ],
+                                )),
+                            const SizedBox(height: 12),
+                            if (Util.isMacos()) ...[
+                              HttpChecksumInput(
+                                controller: _expectedSha256Controller,
+                                onChanged: (_) => _checksumChanged(),
+                                helperText: _pathPolicyOptIn &&
+                                        _panelRequest?.browserOperationId !=
+                                            null
+                                    ? 'httpPathCapturedHashHint'.tr
                                     : null,
                               ),
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                NumericalRangeFormatter(min: 1, max: 256),
-                              ],
-                            )),
-                        if (Util.isMacos()) const SizedBox(height: 12),
-                        if (Util.isMacos()) ...[
-                          HttpChecksumInput(
-                            controller: _expectedSha256Controller,
-                            onChanged: (_) => _checksumChanged(),
-                            helperText: _pathPolicyOptIn &&
-                                    _panelRequest?.browserOperationId != null
-                                ? 'httpPathCapturedHashHint'.tr
-                                : null,
-                          ),
-                          _pathPolicyControls(),
-                          const SizedBox(height: 12),
-                        ],
-                        _macLabeledField(
-                            'downloadDir'.tr,
-                            DirectorySelector(
-                              controller: _pathController,
-                              onDirectoryPicked: _directoryPicked(),
-                              inlineActions: Util.isMacos(),
-                            )),
-                        // Category selector
-                        _buildCategorySelector(appController),
-                        Obx(
-                          () => Visibility(
-                            visible: controller.showAdvanced.value,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Column(
+                              _pathPolicyControls(),
+                              const SizedBox(height: 12),
+                            ],
+                            _macLabeledField(
+                                'downloadDir'.tr,
+                                DirectorySelector(
+                                  controller: _pathController,
+                                  onDirectoryPicked: _directoryPicked(),
+                                  inlineActions: Util.isMacos(),
+                                )),
+                            // Category selector
+                            _buildCategorySelector(appController),
+                            Obx(
+                              () => AppleAnimatedCollapse(
+                                expanded: controller.showAdvanced.value,
+                                child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Transform.translate(
-                                      offset: const Offset(-40, 0),
-                                      child: Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.wifi_2_bar,
-                                            color: Colors.grey,
-                                          ),
-                                          const SizedBox(
-                                            width: 15,
-                                          ),
-                                          SizedBox(
-                                              width: 150,
+                                    Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              CupertinoIcons.globe,
+                                              size: 16,
+                                              color: palette.secondary,
+                                            ),
+                                            const SizedBox(width: 10),
+                                            SizedBox(
+                                                width: 160,
                                               child: DropdownButton<
                                                   RequestProxyMode>(
                                                 hint: Text('proxy'.tr),
@@ -1691,13 +1710,11 @@ class CreateViewState extends State<CreateView> {
                                                         Text('customProxy'.tr),
                                                   ),
                                                 ],
-                                              ))
-                                        ],
-                                      ),
-                                    ),
-                                    ...(controller.proxyConfig.value?.mode ==
-                                            RequestProxyMode.custom
-                                        ? [
+                                              )),
+                                          ],
+                                        ),
+                                    if (controller.proxyConfig.value?.mode ==
+                                            RequestProxyMode.custom) ...[
                                             SizedBox(
                                               width: 150,
                                               child: DropdownButtonFormField<
@@ -1789,8 +1806,7 @@ class CreateViewState extends State<CreateView> {
                                                 ),
                                               ),
                                             ])
-                                          ]
-                                        : const []),
+                                    ],
                                   ],
                                 ),
                                 const Divider(),
@@ -2075,7 +2091,10 @@ class CreateViewState extends State<CreateView> {
                                                 radius: 7)
                                             : Text('confirm'.tr)))
                                     : RoundedLoadingButton(
-                                        color: Get.theme.colorScheme.secondary,
+                                        color: palette.accent,
+                                        height: 38,
+                                        borderRadius: 999,
+                                        elevation: 0,
                                         onPressed: _doConfirm,
                                         controller: _confirmController,
                                         child: Text('confirm'.tr),
@@ -2089,11 +2108,13 @@ class CreateViewState extends State<CreateView> {
                 ),
               ),
             ),
+            ),
+            ),
           ),
         ),
       ),
     );
-    if (!Util.isMacos()) return content;
+    if (!Util.isMacos()) return LiquidCanvasBackdrop(child: content);
     return _buildMacPanel(context, content);
   }
 
@@ -2304,11 +2325,11 @@ class CreateViewState extends State<CreateView> {
                   final recent =
                       MacPanel.taskResult.value?.taskIds ?? const <String>[];
                   final tasks = <Task>[
-                    if (!showCompleted)
-                      for (final id in recent)
-                        ...allTasks.where((t) => t.id == id),
+                    for (final id in recent)
+                      ...allTasks.where((t) =>
+                          t.id == id && (t.status == Status.done) == showCompleted),
                     ...allTasks.where((t) =>
-                        (showCompleted || !recent.contains(t.id)) &&
+                        !recent.contains(t.id) &&
                         (t.status == Status.done) == showCompleted),
                   ].take(3).toList();
                   final error = _panelError.value;
@@ -2328,7 +2349,7 @@ class CreateViewState extends State<CreateView> {
                       textDirection: Directionality.of(context),
                       maxLines: 3)
                     ..layout(maxWidth: input.text.isEmpty ? 430 : 402);
-                  final inputHeight = 68.0 +
+                  final inputHeight = 58.0 +
                       (painter.computeLineMetrics().length.clamp(1, 3) - 1) *
                           24;
                   painter.dispose();
@@ -2342,12 +2363,13 @@ class CreateViewState extends State<CreateView> {
                       MacPanel.resize(expanded
                           ? 700
                           : inputHeight +
-                              76 +
-                              (tasks.isEmpty ? 70 : tasks.length * 58) +
-                              (error == null ? 0 : 44) +
+                              68 +
+                              (tasks.isEmpty ? 68 : tasks.length * 60) +
+                              (error == null ? 0 : 48) +
                               (manualVisible ? 72 : 0));
                     }
                   });
+                  final dragActive = _panelDragActive.value;
                   return CallbackShortcuts(
                     bindings: {
                       const SingleActivator(LogicalKeyboardKey.comma,
@@ -2359,303 +2381,395 @@ class CreateViewState extends State<CreateView> {
                         }
                       },
                     },
-                    child: Material(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
                         color: appearance.reduceTransparency
                             ? c.background
                             : c.panelTint,
-                        child: Column(children: [
-                          if (expanded)
-                            Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(20, 8, 12, 0),
-                                child: Row(children: [
-                                  Text('下载选项',
-                                      style: TextStyle(
-                                          fontSize: 13, color: c.secondary)),
-                                  const Spacer(),
-                                  _panelIcon(c, CupertinoIcons.gear, '设置',
-                                      () => MacPanel.showSettings()),
-                                ]))
-                          else
-                            SizedBox(
-                                height: inputHeight,
-                                child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 20),
-                                    child: Row(children: [
-                                      MacSymbol('link',
-                                          fallback: CupertinoIcons.link,
-                                          size: 18,
-                                          color: c.secondary),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                          child: DropTarget(
-                                              onDragDone: (details) {
-                                                if (details.files.isNotEmpty) {
-                                                  _urlController.text =
-                                                      details.files.first.path;
-                                                  _originalRequest = null;
-                                                  MacPanel.cancelAutoHide();
-                                                }
-                                              },
-                                              child: Form(
-                                                  key: _confirmFormKey,
-                                                  child: TextFormField(
-                                                    key: const ValueKey(
-                                                        'panel-download-input'),
-                                                    controller: _urlController,
-                                                    focusNode: _inputFocus,
-                                                    autofocus: true,
-                                                    minLines: 1,
-                                                    maxLines: 3,
-                                                    textInputAction:
-                                                        TextInputAction.done,
-                                                    style: TextStyle(
-                                                        fontFamily:
-                                                            '.AppleSystemUIFont',
-                                                        fontSize: 20,
-                                                        height: 1.2,
-                                                        fontWeight:
-                                                            FontWeight.w400,
-                                                        color: c.text),
-                                                    cursorColor: c.accent,
-                                                    decoration: InputDecoration(
-                                                      hintText: '粘贴下载链接…',
-                                                      hintStyle: TextStyle(
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: dragActive
+                              ? c.accent.withValues(alpha: .72)
+                              : c.specular,
+                          width: dragActive ? 1.5 : 0.75,
+                        ),
+                      ),
+                      child: Material(
+                          color: Colors.transparent,
+                          child: Column(children: [
+                            if (expanded)
+                              Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(20, 10, 14, 4),
+                                  child: Row(children: [
+                                    Text('下载选项',
+                                        style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: -0.1,
+                                            color: c.text)),
+                                    const Spacer(),
+                                    _panelIcon(c, CupertinoIcons.gear, '设置',
+                                        () => MacPanel.showSettings()),
+                                  ]))
+                            else
+                              AnimatedContainer(
+                                  duration: AppleMotion.duration(
+                                      context, AppleMotion.fast),
+                                  curve: AppleMotion.snappy,
+                                  height: inputHeight,
+                                  decoration: BoxDecoration(
+                                    color: dragActive
+                                        ? c.accent.withValues(
+                                            alpha: c.dark ? .14 : .08)
+                                        : Colors.transparent,
+                                    borderRadius: const BorderRadius.vertical(
+                                        top: Radius.circular(22)),
+                                  ),
+                                  child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 20),
+                                      child: Row(children: [
+                                        SizedBox(
+                                          width: 22,
+                                          child: Center(
+                                            child: MacSymbol(
+                                                dragActive
+                                                    ? 'arrow.down.doc'
+                                                    : 'link',
+                                                fallback: dragActive
+                                                    ? CupertinoIcons
+                                                        .arrow_down_doc
+                                                    : CupertinoIcons.link,
+                                                size: 18,
+                                                weight: 'regular',
+                                                color: (hasInput || dragActive)
+                                                    ? c.accent
+                                                    : c.secondary
+                                                        .withValues(alpha: .68)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                            child: DropTarget(
+                                                onDragEntered: (_) {
+                                                  _panelDragActive.value = true;
+                                                  MacPanel.haptic('alignment');
+                                                },
+                                                onDragExited: (_) {
+                                                  _panelDragActive.value =
+                                                      false;
+                                                },
+                                                onDragDone: (details) {
+                                                  _panelDragActive.value =
+                                                      false;
+                                                  if (details
+                                                      .files.isNotEmpty) {
+                                                    MacPanel.haptic('generic');
+                                                    _urlController.text =
+                                                        details
+                                                            .files.first.path;
+                                                    _originalRequest = null;
+                                                    MacPanel.cancelAutoHide();
+                                                  }
+                                                },
+                                                child: Form(
+                                                    key: _confirmFormKey,
+                                                    child: TextFormField(
+                                                      key: const ValueKey(
+                                                          'panel-download-input'),
+                                                      controller:
+                                                          _urlController,
+                                                      focusNode: _inputFocus,
+                                                      autofocus: true,
+                                                      minLines: 1,
+                                                      maxLines: 3,
+                                                      textInputAction:
+                                                          TextInputAction.done,
+                                                      style: TextStyle(
                                                           fontFamily:
                                                               '.AppleSystemUIFont',
-                                                          fontSize: 20,
-                                                          color: c.secondary),
-                                                      filled: false,
-                                                      isDense: true,
-                                                      contentPadding:
-                                                          const EdgeInsets
-                                                              .symmetric(
-                                                              vertical: 8),
-                                                      border: InputBorder.none,
-                                                      enabledBorder:
-                                                          InputBorder.none,
-                                                      focusedBorder:
-                                                          InputBorder.none,
-                                                      errorBorder:
-                                                          InputBorder.none,
-                                                      focusedErrorBorder:
-                                                          InputBorder.none,
-                                                    ),
-                                                    validator: (v) =>
-                                                        v?.trim().isNotEmpty ==
-                                                                true
-                                                            ? null
-                                                            : '请填写下载链接或选择种子',
-                                                    onFieldSubmitted: (_) =>
-                                                        _doConfirm(),
-                                                    onChanged: (value) {
-                                                      MacPanel.cancelAutoHide();
-                                                      _clearCapturedHeadersFor(
-                                                          value);
-                                                      _originalRequest = null;
-                                                      _netdiskRequest.value =
-                                                          null;
-                                                      _panelError.value = null;
-                                                      controller
-                                                          .clearFileDataUri();
-                                                      recognizeMagnetUri(value);
-                                                    },
-                                                  )))),
-                                      const SizedBox(width: 8),
-                                      if (input.text.isNotEmpty)
-                                        _panelIcon(
-                                            c,
-                                            CupertinoIcons.xmark_circle_fill,
-                                            '清空', () {
-                                          _urlController.clear();
-                                          controller.clearFileDataUri();
-                                          _inputFocus.requestFocus();
-                                        }),
-                                      const SizedBox(width: 8),
-                                      Tooltip(
-                                          message: '开始下载',
-                                          child: MacButton(
-                                              primary: hasInput,
-                                              onPressed: hasInput &&
-                                                      !controller
+                                                          fontSize: 19,
+                                                          height: 1.2,
+                                                          letterSpacing: -0.35,
+                                                          fontWeight:
+                                                              FontWeight.w400,
+                                                          color: c.text),
+                                                      cursorColor: c.accent,
+                                                      decoration:
+                                                          InputDecoration(
+                                                        hintText: dragActive
+                                                            ? '松开以添加种子或文件…'
+                                                            : '粘贴下载链接…',
+                                                        hintStyle: TextStyle(
+                                                            fontFamily:
+                                                                '.AppleSystemUIFont',
+                                                            fontSize: 19,
+                                                            letterSpacing:
+                                                                -0.35,
+                                                            color: dragActive
+                                                                ? c.accent
+                                                                : c.secondary),
+                                                        filled: false,
+                                                        isDense: true,
+                                                        contentPadding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                                vertical: 6),
+                                                        border:
+                                                            InputBorder.none,
+                                                        enabledBorder:
+                                                            InputBorder.none,
+                                                        focusedBorder:
+                                                            InputBorder.none,
+                                                        errorBorder:
+                                                            InputBorder.none,
+                                                        focusedErrorBorder:
+                                                            InputBorder.none,
+                                                      ),
+                                                      validator: (v) =>
+                                                          v?.trim().isNotEmpty ==
+                                                                  true
+                                                              ? null
+                                                              : '请填写下载链接或选择种子',
+                                                      onFieldSubmitted: (_) =>
+                                                          _doConfirm(),
+                                                      onChanged: (value) {
+                                                        MacPanel
+                                                            .cancelAutoHide();
+                                                        _clearCapturedHeadersFor(
+                                                            value);
+                                                        _originalRequest = null;
+                                                        _netdiskRequest.value =
+                                                            null;
+                                                        _panelError.value =
+                                                            null;
+                                                        controller
+                                                            .clearFileDataUri();
+                                                        recognizeMagnetUri(
+                                                            value);
+                                                      },
+                                                    )))),
+                                        if (input.text.isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          _panelIcon(
+                                              c,
+                                              CupertinoIcons.xmark_circle_fill,
+                                              '清空', () {
+                                            _urlController.clear();
+                                            controller.clearFileDataUri();
+                                            _inputFocus.requestFocus();
+                                          }),
+                                        ],
+                                        const SizedBox(width: 6),
+                                        if (hasInput)
+                                          Tooltip(
+                                              message: '开始下载',
+                                              child: MacButton(
+                                                  primary: true,
+                                                  pill: true,
+                                                  height: 28,
+                                                  onPressed: !controller
                                                           .isConfirming.value
-                                                  ? _doConfirm
-                                                  : null,
-                                              child: controller
-                                                      .isConfirming.value
-                                                  ? const CupertinoActivityIndicator(
-                                                      radius: 7)
-                                                  : Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                          Text(
-                                                              _isManualTextBatch(input.text)
-                                                                  ? '预览'
-                                                                  : '下载',
-                                                              style: const TextStyle(
-                                                                  fontSize:
-                                                                      12)),
-                                                          const SizedBox(
-                                                              width: 8),
-                                                          ExcludeSemantics(
-                                                              child: Icon(
-                                                                  CupertinoIcons
-                                                                      .return_icon,
-                                                                  size: 11,
-                                                                  color: hasInput
-                                                                      ? c.primaryText.withValues(
-                                                                          alpha:
-                                                                              .75)
-                                                                      : c.secondary.withValues(
-                                                                          alpha:
-                                                                              .5))),
-                                                        ]))),
-                                      const SizedBox(width: 8),
-                                      _panelIcon(c, CupertinoIcons.gear, '设置',
-                                          () => MacPanel.showSettings()),
-                                    ]))),
-                          if (!expanded) ...[
-                            Divider(color: c.border, height: 1, thickness: .5),
-                            SizedBox(
-                                height: 36,
-                                child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 14),
-                                    child: Row(children: [
-                                      _panelFilter(
+                                                      ? () {
+                                                          MacPanel.haptic(
+                                                              'generic');
+                                                          _doConfirm();
+                                                        }
+                                                      : null,
+                                                  child: controller
+                                                          .isConfirming.value
+                                                      ? const CupertinoActivityIndicator(
+                                                          radius: 7)
+                                                      : Text(
+                                                          _isManualTextBatch(
+                                                                  input.text)
+                                                              ? '预览'
+                                                              : '下载',
+                                                          style: const TextStyle(
+                                                              fontSize: 12))))
+                                        else
+                                          _panelTextAction(c, '粘贴',
+                                              tooltip: '粘贴',
+                                              onPressed: () async {
+                                            final value =
+                                                await Clipboard.getData(
+                                                    'text/plain');
+                                            if (!mounted) return;
+                                            _urlController.text =
+                                                value?.text ?? '';
+                                            _originalRequest = null;
+                                            MacPanel.cancelAutoHide();
+                                            _inputFocus.requestFocus();
+                                          }),
+                                        const SizedBox(width: 2),
+                                        _panelOverflowMenu(c),
+                                      ]))),
+                            if (!expanded) ...[
+                              Divider(
+                                  color: c.hairline,
+                                  height: 1,
+                                  thickness: .5,
+                                  indent: 20,
+                                  endIndent: 20),
+                              SizedBox(
+                                  height: 36,
+                                  child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 20),
+                                      child: Row(children: [
+                                        AppleSegmentedControl<bool>(
+                                          height: 24,
+                                          compact: true,
+                                          radius: 999,
+                                          itemPadding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 10),
+                                          selectedValue: showCompleted,
+                                          selectedForeground: c.text,
+                                          unselectedForeground: c.secondary,
+                                          onChanged: (next) {
+                                            if (next == showCompleted) return;
+                                            MacPanel.haptic('alignment');
+                                            _panelShowCompleted.value = next;
+                                          },
+                                          items: [
+                                            AppleSegmentItem<bool>(
+                                              value: false,
+                                              child: _panelFilterLabel(
+                                                  c, '未完成', active,
+                                                  selected: !showCompleted),
+                                            ),
+                                            AppleSegmentItem<bool>(
+                                              value: true,
+                                              child: _panelFilterLabel(
+                                                  c, '已完成', completed,
+                                                  selected: showCompleted),
+                                            ),
+                                          ],
+                                        ),
+                                        const Spacer(),
+                                        _webMediaPreviewAction(colors: c),
+                                        _panelTextAction(
                                           c,
-                                          '未完成',
-                                          active,
-                                          !showCompleted,
-                                          () => _panelShowCompleted.value =
-                                              false),
-                                      const SizedBox(width: 6),
-                                      _panelFilter(
-                                          c,
-                                          '已完成',
-                                          completed,
-                                          showCompleted,
-                                          () =>
-                                              _panelShowCompleted.value = true),
-                                      const Spacer(),
-                                      _webMediaPreviewAction(colors: c),
-                                      _panelIcon(
-                                          c,
-                                          CupertinoIcons.doc_on_clipboard,
-                                          '粘贴', () async {
-                                        final value = await Clipboard.getData(
-                                            'text/plain');
-                                        if (!mounted) return;
-                                        _urlController.text = value?.text ?? '';
-                                        _originalRequest = null;
-                                        MacPanel.cancelAutoHide();
-                                        _inputFocus.requestFocus();
-                                      }),
-                                      _panelIcon(
-                                          c, CupertinoIcons.folder, '选择种子',
-                                          () async {
-                                        final paths =
-                                            await MacPanel.chooseFiles(
-                                                extensions: const ['torrent']);
-                                        if (mounted &&
-                                            paths != null &&
-                                            paths.isNotEmpty) {
-                                          _urlController.text = paths.first;
-                                          _originalRequest = null;
-                                          MacPanel.cancelAutoHide();
-                                          _inputFocus.requestFocus();
-                                        }
-                                      }),
-                                      _panelAction(
-                                          c,
-                                          CupertinoIcons.slider_horizontal_3,
                                           '更多选项',
-                                          () => controller.showAdvanced.value =
-                                              true),
-                                    ]))),
-                          ],
-                          _manualBatchStatus(),
-                          if (error != null)
-                            SizedBox(
-                                height: 44,
-                                child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 20, vertical: 6),
-                                    child: Align(
-                                        alignment: Alignment.centerLeft,
+                                          onPressed: () => controller
+                                              .showAdvanced.value = true,
+                                        ),
+                                      ]))),
+                            ],
+                            _manualBatchStatus(),
+                            AppleAnimatedCollapse(
+                              expanded: error != null,
+                              child: error == null
+                                  ? const SizedBox.shrink()
+                                  : Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          20, 4, 20, 4),
+                                      child: Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 7),
+                                        decoration: BoxDecoration(
+                                          color: c.danger.withValues(
+                                              alpha: c.dark ? .16 : .08),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                              color: c.danger
+                                                  .withValues(alpha: .28),
+                                              width: .6),
+                                        ),
                                         child: Text(error,
                                             maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                                fontSize: 12,
-                                                color: CupertinoColors
-                                                    .systemRed))))),
-                          if (expanded)
-                            Expanded(child: fullForm)
-                          else ...[
-                            Expanded(
-                                child: tasks.isEmpty
-                                    ? Center(
-                                        child: Text(
-                                            showCompleted
-                                                ? '暂无已完成的下载'
-                                                : '暂无未完成的下载',
                                             style: TextStyle(
-                                                fontSize: 12,
-                                                color: c.secondary)))
-                                    : ListView(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 20),
-                                        children: [
-                                            for (final task in tasks)
-                                              _compactTask(c, task, taskList!)
-                                          ])),
-                            Divider(color: c.border, height: 1, thickness: .5),
-                            SizedBox(
-                                height: 36,
-                                child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 20),
-                                    child: Row(children: [
-                                      Expanded(
-                                          child: ValueListenableBuilder<
-                                                  String?>(
-                                              valueListenable: MacPanel.notice,
-                                              builder: (_, message, __) => Text(
-                                                  message ??
+                                                fontSize: 12, color: c.danger)),
+                                      ),
+                                    ),
+                            ),
+                            if (expanded)
+                              Expanded(child: fullForm)
+                            else ...[
+                              Expanded(
+                                  child: tasks.isEmpty
+                                      ? Center(
+                                          child: Text(
+                                              showCompleted
+                                                  ? '暂无已完成的下载'
+                                                  : '暂无未完成的下载',
+                                              style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: c.secondary)))
+                                      : ListView(
+                                          physics:
+                                              const BouncingScrollPhysics(),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 2),
+                                          children: [
+                                              for (final task in tasks)
+                                                _compactTask(
+                                                    c, task, taskList!)
+                                            ])),
+                              Divider(
+                                  color: c.hairline,
+                                  height: 1,
+                                  thickness: .5,
+                                  indent: 20,
+                                  endIndent: 20),
+                              SizedBox(
+                                  height: 30,
+                                  child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 20),
+                                      child: Row(children: [
+                                        Expanded(
+                                            child: ValueListenableBuilder<
+                                                    String?>(
+                                                valueListenable:
+                                                    MacPanel.notice,
+                                                builder: (_, message, __) {
+                                                  final statusText = message ??
                                                       (runningCount > 0
                                                           ? '$runningCount 个任务运行中'
                                                           : active > 0
                                                               ? '当前无运行任务'
-                                                              : '准备下载'),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                      fontSize: 11,
-                                                      color: message == null
-                                                          ? c.secondary
-                                                          : c.accent)))),
-                                      ValueListenableBuilder<String>(
-                                          valueListenable: MacPanel.hotKeyLabel,
-                                          builder: (_, label, __) => Text(
-                                              '$label 唤起 · esc 收起',
-                                              style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: c.secondary))),
-                                      const SizedBox(width: 10),
-                                      _panelAction(
+                                                              : '准备下载');
+                                                  return AppleStatusSwitcher(
+                                                    child: Align(
+                                                      key: ValueKey(statusText),
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      child: Text(statusText,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                              fontSize: 11,
+                                                              fontWeight:
+                                                                  message != null
+                                                                      ? FontWeight
+                                                                          .w500
+                                                                      : FontWeight
+                                                                          .w400,
+                                                              color: message ==
+                                                                          null
+                                                                      ? c.secondary
+                                                                      : c.accent)),
+                                                    ),
+                                                  );
+                                                })),
+                                        _panelTextAction(
                                           c,
-                                          CupertinoIcons.list_bullet,
-                                          '全部下载',
-                                          () => MacPanel.showSettings(
-                                              section: 'tasks')),
-                                      const SizedBox(width: 6),
-                                    ]))),
-                          ],
-                        ])),
+                                          '全部下载 ›',
+                                          onPressed: () =>
+                                              MacPanel.showSettings(
+                                                  section: 'tasks'),
+                                        ),
+                                      ]))),
+                            ],
+                          ])),
+                    ),
                   );
                 })));
   }
@@ -2664,52 +2778,132 @@ class CreateViewState extends State<CreateView> {
           MacColors c, IconData icon, String label, VoidCallback? action) =>
       Tooltip(
           message: label,
-          child: CupertinoButton(
+          child: ApplePressable(
+              radius: 999,
               padding: const EdgeInsets.all(6),
-              minimumSize: const Size(28, 28),
+              hoverColor: c.hoverFill,
               onPressed: action,
-              child: icon == CupertinoIcons.gear
-                  ? MacSymbol('gearshape',
-                      fallback: icon, size: 15, color: c.secondary)
-                  : Icon(icon, size: 15, color: c.secondary)));
+              child: AppleSymbolMorph(
+                child: icon == CupertinoIcons.gear
+                    ? MacSymbol('gearshape',
+                        key: const ValueKey('gearshape'),
+                        fallback: icon,
+                        size: 15,
+                        weight: 'medium',
+                        color: action == null
+                            ? c.secondary.withValues(alpha: .42)
+                            : c.secondary)
+                    : Icon(icon,
+                        key: ValueKey(icon.codePoint),
+                        size: 15,
+                        color: action == null
+                            ? c.secondary.withValues(alpha: .42)
+                            : c.secondary),
+              )));
 
-  Widget _panelFilter(MacColors c, String label, int count, bool selected,
-          VoidCallback action) =>
-      CupertinoButton(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(0, 26),
-          onPressed: action,
-          child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                  color: selected
-                      ? c.text.withValues(alpha: .065)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12)),
-              child: Text.rich(
-                  TextSpan(children: [
-                    TextSpan(
-                        text: label,
-                        style: TextStyle(
-                            fontWeight:
-                                selected ? FontWeight.w500 : FontWeight.w400,
-                            color: selected ? c.text : c.secondary)),
-                    TextSpan(
-                        text: ' $count', style: TextStyle(color: c.secondary)),
-                  ]),
-                  style: const TextStyle(fontSize: 11.5))));
+  Widget _panelFilterLabel(MacColors c, String label, int count,
+          {required bool selected}) =>
+      Text.rich(
+          TextSpan(children: [
+            TextSpan(
+                text: label,
+                style: TextStyle(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? c.text : c.secondary)),
+            TextSpan(
+                text: ' $count',
+                style: TextStyle(
+                    fontWeight: FontWeight.w500,
+                    color: selected ? c.text : c.secondary,
+                    fontFeatures: const [FontFeature.tabularFigures()])),
+          ]),
+          style: const TextStyle(fontSize: 11.5));
 
-  Widget _panelAction(
-          MacColors c, IconData icon, String label, VoidCallback action) =>
-      CupertinoButton(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-          minimumSize: const Size(0, 28),
-          onPressed: action,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 13, color: c.secondary),
-            const SizedBox(width: 4),
-            Text(label, style: TextStyle(fontSize: 11, color: c.secondary)),
-          ]));
+  Widget _panelOverflowMenu(MacColors c) => PopupMenuButton<String>(
+        tooltip: '更多操作',
+        style: IconButton.styleFrom(
+            focusColor: c.accent.withValues(alpha: .24)),
+        padding: EdgeInsets.zero,
+        splashRadius: 14,
+        offset: const Offset(0, 32),
+        color: c.surface,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: c.border, width: .6),
+        ),
+        icon: MacSymbol(
+          'ellipsis',
+          fallback: CupertinoIcons.ellipsis,
+          size: 15,
+          weight: 'medium',
+          color: c.secondary,
+        ),
+        onSelected: (value) async {
+          if (value == 'paste') {
+            final data = await Clipboard.getData('text/plain');
+            if (!mounted) return;
+            _urlController.text = data?.text ?? '';
+            _originalRequest = null;
+            MacPanel.cancelAutoHide();
+            _inputFocus.requestFocus();
+          } else if (value == 'torrent') {
+            final paths =
+                await MacPanel.chooseFiles(extensions: const ['torrent']);
+            if (mounted && paths != null && paths.isNotEmpty) {
+              _urlController.text = paths.first;
+              _originalRequest = null;
+              MacPanel.cancelAutoHide();
+              _inputFocus.requestFocus();
+            }
+          } else if (value == 'settings') {
+            MacPanel.showSettings();
+          }
+        },
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: 'paste',
+            height: 32,
+            child: Text('粘贴链接', style: TextStyle(fontSize: 12.5, color: c.text)),
+          ),
+          PopupMenuItem(
+            value: 'torrent',
+            height: 32,
+            child:
+                Text('选择种子文件…', style: TextStyle(fontSize: 12.5, color: c.text)),
+          ),
+          const PopupMenuDivider(height: 8),
+          PopupMenuItem(
+            value: 'settings',
+            height: 32,
+            child: Text('设置…', style: TextStyle(fontSize: 12.5, color: c.text)),
+          ),
+        ],
+      );
+
+  Widget _panelTextAction(
+    MacColors c,
+    String label, {
+    String? tooltip,
+    required VoidCallback onPressed,
+  }) {
+    final child = ApplePressable(
+      radius: 999,
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      hoverColor: c.hoverFill,
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w400,
+          color: c.secondary,
+        ),
+      ),
+    );
+    if (tooltip == null) return child;
+    return Tooltip(message: tooltip, child: child);
+  }
 
   Widget _compactTask(MacColors c, Task task, MacTaskListController list) {
     final running = task.status == Status.running;
@@ -2720,18 +2914,59 @@ class CreateViewState extends State<CreateView> {
     final total = task.meta.res?.size ?? 0;
     final progress =
         total > 0 ? (task.progress.downloaded / total).clamp(0.0, 1.0) : 0.0;
-    final extension = path.extension(task.name).toLowerCase();
-    final icon = ['.mp4', '.mkv', '.mov', '.webm'].contains(extension)
-        ? CupertinoIcons.film
-        : ['.zip', '.rar', '.7z', '.gz'].contains(extension)
-            ? CupertinoIcons.archivebox
-            : ['.jpg', '.png', '.heic', '.gif'].contains(extension)
-                ? CupertinoIcons.photo
-                : CupertinoIcons.doc;
-    return SizedBox(
+    final showProgress = !done &&
+        task.handoff?.blocked != true &&
+        (running || task.progress.downloaded > 0);
+    final etaMinutes = (running &&
+            total > task.progress.downloaded &&
+            task.progress.speed > 0)
+        ? ((total - task.progress.downloaded) / task.progress.speed / 60).ceil()
+        : null;
+    final metaLine = [
+      if (list.recovery.stage(task) case final stage?) stage.label,
+      diskImageLabel ??
+          (task.handoff?.blocked == true
+              ? task.handoff!.label
+              : completion != null
+                  ? completion.labelFor(task.status)
+                  : failed
+                      ? '下载失败 · 查看详情'
+                      : done
+                          ? '已完成 · ${Util.fmtByte(task.progress.downloaded)}'
+                          : task.fetchingTorrentInfo
+                              ? '正在获取种子信息'
+                              : running
+                                  ? (total > 0
+                                      ? '${Util.fmtByte(task.progress.downloaded)} / ${Util.fmtByte(total)}'
+                                      : Util.fmtByte(task.progress.downloaded))
+                                  : task.status == Status.pause
+                                      ? (total > 0
+                                          ? '已暂停 · ${Util.fmtByte(task.progress.downloaded)} / ${Util.fmtByte(total)}'
+                                          : '已暂停')
+                                      : '等待下载'),
+      if (running && task.progress.speed > 0)
+        '${Util.fmtByte(task.progress.speed)}/s',
+      if (etaMinutes != null) '约 $etaMinutes 分钟',
+    ].join(' · ');
+
+    return AppleHoverSurface(
+      builder: (context, hovered) => AnimatedContainer(
+        duration: AppleMotion.duration(context, AppleMotion.fast),
+        curve: AppleMotion.snappy,
         height: 58,
+        margin: const EdgeInsets.symmetric(vertical: 1),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: hovered ? c.hoverFill : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
         child: Row(children: [
-          SizedBox(width: 28, child: Icon(icon, size: 24, color: c.secondary)),
+          MacFileIcon(
+            name: task.name,
+            isFolder: task.meta.res?.name.isNotEmpty ?? false,
+            size: 32,
+            fallbackColor: failed ? c.danger : c.secondary,
+          ),
           const SizedBox(width: 12),
           Expanded(
               child: Column(
@@ -2742,87 +2977,49 @@ class CreateViewState extends State<CreateView> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
+                        fontSize: 13.5,
+                        letterSpacing: -0.1,
+                        fontWeight: FontWeight.w500,
                         color: c.text)),
-                const SizedBox(height: 3),
+                if (showProgress) ...[
+                  const SizedBox(height: 5),
+                  AppleSmoothProgress(
+                    value: progress,
+                    height: 3,
+                    color: failed
+                        ? c.danger
+                        : (running
+                            ? c.accent
+                            : c.secondary.withValues(alpha: .36)),
+                    trackColor: c.text.withValues(alpha: c.dark ? .09 : .065),
+                  ),
+                ],
+                const SizedBox(height: 4),
                 if (failed && completion == null && diskImageLabel == null)
                   MacTaskFailure(
                       key: ValueKey('failure-${task.id}'),
                       task: task,
                       stage: list.recovery.stage(task),
                       afterLinkUpdate: list.recovery.isLinkUpdate(task),
-                      style: const TextStyle(
-                          fontSize: 11, color: CupertinoColors.systemRed))
+                      style: TextStyle(fontSize: 11, color: c.danger))
                 else
                   Text(
-                      [
-                        if (list.recovery.stage(task) case final stage?)
-                          stage.label,
-                        diskImageLabel ?? (task.handoff?.blocked == true
-                            ? task.handoff!.label
-                            : completion != null
-                                ? completion.labelFor(task.status)
-                                : failed
-                                    ? '下载失败 · 查看详情'
-                                    : done
-                                        ? '已完成 · ${Util.fmtByte(task.progress.downloaded)}'
-                                        : task.fetchingTorrentInfo
-                                            ? '正在获取种子信息'
-                                            : running
-                                                ? (total > 0
-                                                    ? '${Util.fmtByte(task.progress.downloaded)} / ${Util.fmtByte(total)}'
-                                                    : Util.fmtByte(task
-                                                        .progress.downloaded))
-                                                : task.status == Status.pause
-                                                    ? '已暂停'
-                                                    : '等待下载'),
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: failed
-                              ? CupertinoColors.systemRed
-                              : c.secondary)),
-                if (!done &&
-                    task.handoff?.blocked != true &&
-                    (running || task.progress.downloaded > 0)) ...[
-                  const SizedBox(height: 5),
-                  LinearProgressIndicator(
-                      minHeight: 2,
-                      borderRadius: BorderRadius.circular(1),
-                      value: progress,
-                      backgroundColor: c.text.withValues(alpha: .06),
-                      color: c.accent),
-                ],
+                    metaLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      letterSpacing: 0.02,
+                      color: failed
+                          ? c.danger
+                          : c.secondary.withValues(alpha: .82),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
               ])),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           SizedBox(
-              width: 100,
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                        running ? '${Util.fmtByte(task.progress.speed)}/s' : '',
-                        maxLines: 1,
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: c.text,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures()
-                            ])),
-                    if (running &&
-                        total > task.progress.downloaded &&
-                        task.progress.speed > 0)
-                      Text(
-                          '${((total - task.progress.downloaded) / task.progress.speed / 60).ceil()} 分钟剩余',
-                          maxLines: 1,
-                          style: TextStyle(fontSize: 11, color: c.secondary)),
-                  ])),
-          SizedBox(
-              width: 56,
+              width: failed ? 58 : 32,
               child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 if (failed)
                   _panelIcon(
@@ -2848,13 +3045,19 @@ class CreateViewState extends State<CreateView> {
                     }
                   })
                 else if (done)
-                  Icon(
-                      completion == null ||
-                              completion.isConfirmedDoneFor(task.status)
-                          ? CupertinoIcons.checkmark_circle
-                          : CupertinoIcons.question_circle,
-                      size: 17,
-                      color: c.secondary)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Icon(
+                        completion == null ||
+                                completion.isConfirmedDoneFor(task.status)
+                            ? CupertinoIcons.checkmark_circle_fill
+                            : CupertinoIcons.question_circle,
+                        size: 17,
+                        color: completion == null ||
+                                completion.isConfirmedDoneFor(task.status)
+                            ? c.success
+                            : c.secondary),
+                  )
                 else if (failed && task.protocol == Protocol.http)
                   HttpTaskRetryButton(
                       key: ValueKey('retry-${task.id}'),
@@ -2869,42 +3072,39 @@ class CreateViewState extends State<CreateView> {
                       },
                       notice: (message) => MacPanel.notice.value = message)
                 else if (failed && canSyncTaskLogin(task))
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(24, 28),
-                    onPressed: list.recovery.blocksWrite(task)
+                  _panelIcon(
+                    c,
+                    CupertinoIcons.person_crop_circle,
+                    'taskRecoverySyncDrive'.tr,
+                    list.recovery.blocksWrite(task)
                         ? null
                         : () => openTaskLogin(task),
-                    child: Tooltip(
-                      message: 'taskRecoverySyncDrive'.tr,
-                      child: Icon(Icons.login, size: 15, color: c.secondary),
-                    ),
                   )
                 else if (failed &&
                     (task.protocol == Protocol.media ||
                         task.protocol == Protocol.netdisk))
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(24, 28),
-                    onPressed: list.recovery.blocksWrite(task)
+                  _panelIcon(
+                    c,
+                    CupertinoIcons.arrow_clockwise,
+                    'httpRetry'.tr,
+                    list.recovery.blocksWrite(task)
                         ? null
                         : () => continueFailedTask(
                             task, list.recovery, list.getTasksState),
-                    child: Tooltip(
-                      message: 'httpRetry'.tr,
-                      child: Icon(Icons.refresh, size: 15, color: c.secondary),
-                    ),
                   )
                 else
                   _panelIcon(
                       c,
-                      running ? CupertinoIcons.pause : CupertinoIcons.play,
+                      running
+                          ? CupertinoIcons.pause_fill
+                          : CupertinoIcons.play_fill,
                       running ? 'pause'.tr : 'continue'.tr,
                       !running &&
                               (list.recovery.blocksWrite(task) ||
                                   hasUnconfirmedHttpRetry(task))
                           ? null
                           : () async {
+                              MacPanel.haptic('alignment');
                               try {
                                 running
                                     ? await pauseTask(task.id)
@@ -2915,7 +3115,9 @@ class CreateViewState extends State<CreateView> {
                               }
                             }),
               ])),
-        ]));
+        ]),
+      ),
+    );
   }
 
   // parse protocol from url

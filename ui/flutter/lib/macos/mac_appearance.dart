@@ -6,24 +6,25 @@ class MacAppearanceState {
   final bool reduceTransparency;
   final bool reduceMotion;
   final bool supportsGlass;
+  final bool nativeToolbar;
   const MacAppearanceState(
       {this.reduceTransparency = false,
       this.reduceMotion = false,
-      this.supportsGlass = false});
+      this.supportsGlass = false,
+      this.nativeToolbar = false});
 }
 
 class MacAppearance {
   static const _channel = MethodChannel('gopeed/macos_appearance');
   static final state = ValueNotifier(const MacAppearanceState());
   static final searchRequests = ValueNotifier(0);
+  static final toolbarSearchQuery = ValueNotifier('');
   static final selectAllRequests = ValueNotifier(0);
   static final inspectorRequests = ValueNotifier(0);
   static bool pointerShift = false;
   static bool pointerMeta = false;
   static String _toolbarState = '';
   static ValueChanged<String>? onCommand;
-  static double _sidebarWidth = -1;
-  static String _windowTint = '';
   static Future<void> initialize() async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'appearanceChanged') _read(call.arguments);
@@ -33,6 +34,9 @@ class MacAppearance {
       }
       if (call.method == 'command' && call.arguments is String)
         onCommand?.call(call.arguments as String);
+      if (call.method == 'toolbarSearch' && call.arguments is String) {
+        toolbarSearchQuery.value = call.arguments as String;
+      }
     });
     try {
       _read(await _channel.invokeMethod('appearance'));
@@ -44,28 +48,28 @@ class MacAppearance {
     state.value = MacAppearanceState(
         reduceTransparency: data['reduceTransparency'] == true,
         reduceMotion: data['reduceMotion'] == true,
-        supportsGlass: data['supportsGlass'] == true);
+        supportsGlass: data['supportsGlass'] == true,
+        nativeToolbar: data['nativeToolbar'] == true);
   }
 
   static Future<void> setToolbarState(
       {required String section,
-      required bool sidebarVisible,
-      bool inspectorVisible = false,
-      bool inspectorEnabled = false,
       required bool dark,
       bool modal = false}) async {
-    final next = '$section/$sidebarVisible/$dark/$modal';
+    final next = '$section/$dark/$modal';
     if (_toolbarState == next) return;
     _toolbarState = next;
     try {
       await _channel.invokeMethod('toolbar', {
         'section': section,
-        'sidebarVisible': sidebarVisible,
         'dark': dark,
         'modal': modal
       });
     } on MissingPluginException {/* Tests. */}
   }
+
+  static Future<void> focusToolbarSearch() =>
+      _channel.invokeMethod<void>('focusToolbarSearch');
 
   static Future<void> setInspectorState(
       {required bool visible, required bool enabled}) async {
@@ -81,34 +85,30 @@ class MacAppearance {
     } on MissingPluginException {/* Tests. */}
   }
 
-  static Future<void> setSidebarWidth(double width) async {
-    if (_sidebarWidth == width) return;
-    _sidebarWidth = width;
-    try {
-      await _channel.invokeMethod('sidebar', {'width': width});
-    } on MissingPluginException {/* Tests. */}
-  }
-
   static Future<void> setGlassRegions(List<Map<String, Object>> regions) async {
     try {
       await _channel.invokeMethod('glassRegions', regions);
     } on MissingPluginException {/* Tests. */}
   }
 
-  static Future<Uint8List?> symbol(String name, double size) async {
+  static Future<Uint8List?> symbol(String name, double size,
+      {String weight = 'regular'}) async {
     try {
-      return await _channel
-          .invokeMethod<Uint8List>('symbol', {'name': name, 'size': size});
+      return await _channel.invokeMethod<Uint8List>(
+          'symbol', {'name': name, 'size': size, 'weight': weight});
     } on MissingPluginException {
       return null;
     }
   }
 
-  static Future<void> setWindowTint(int top, int bottom) async {
-    if (_windowTint == '$top/$bottom') return;
-    _windowTint = '$top/$bottom';
+  static Future<Uint8List?> fileIcon(String ext,
+      {bool folder = false, double size = 64}) async {
     try {
-      await _channel.invokeMethod('windowTint', {'top': top, 'bottom': bottom});
-    } on MissingPluginException {/* Tests. */}
+      return await _channel.invokeMethod<Uint8List>(
+          'fileIcon', {'ext': ext, 'folder': folder, 'size': size});
+    } on MissingPluginException {
+      return null;
+    }
   }
+
 }

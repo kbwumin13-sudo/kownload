@@ -6,6 +6,18 @@ import 'package:gopeed/macos/mac_glass.dart';
 import 'package:gopeed/macos/mac_widgets.dart';
 
 void main() {
+  test('light panel keeps action text readable over dark glass', () {
+    const colors = MacColors(false);
+    final desktopGlass = Color.alphaBlend(colors.panelTint, const Color(0xff888888));
+    final hovered = Color.alphaBlend(colors.hoverFill, desktopGlass);
+    for (final background in [desktopGlass, hovered]) {
+      expect(
+        (background.computeLuminance() + .05) /
+            (colors.secondary.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+  });
   testWidgets('empty, search, error and extension states have distinct symbols', (tester) async {
     for (final pair in <IconData, String>{
       CupertinoIcons.arrow_down_to_line: 'tray.and.arrow.down',

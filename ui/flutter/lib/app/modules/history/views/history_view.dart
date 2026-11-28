@@ -1,6 +1,9 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:gopeed/database/database.dart';
+import 'package:gopeed/theme/apple_motion.dart';
+import 'package:gopeed/theme/liquid_glass.dart';
 
 class HistoryView extends StatefulWidget {
   const HistoryView({
@@ -19,89 +22,77 @@ class HistoryView extends StatefulWidget {
 class _HistoryViewState extends State<HistoryView> {
   @override
   Widget build(BuildContext context) {
-    final Size size = MediaQuery.sizeOf(context);
+    final size = MediaQuery.sizeOf(context);
+    final palette = LiquidPalette.of(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         elevation: 0,
         backgroundColor: Colors.transparent,
-        child: Container(
-          width: size.width * 0.8,
-          height: size.height * 0.8,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(10.0),
-          ),
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.start,
-                      children: <Widget>[
-                        Icon(
-                          Icons.history_rounded,
-                          size: Theme.of(context)
-                              .textTheme
-                              .headlineSmall
-                              ?.fontSize,
-                        ),
-                        const SizedBox(width: 8.0),
-                        Text(
+        child: SizedBox(
+          width: (size.width * 0.8).clamp(300.0, 560.0),
+          height: (size.height * 0.72).clamp(320.0, 620.0),
+          child: LiquidGlassBox(
+            radius: 18,
+            blurSigma: 26,
+            elevated: true,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 12, 10),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
                           'history'.tr,
-                          style: Theme.of(context).textTheme.headlineSmall,
+                          style: LiquidType.title(palette.text),
                         ),
-                      ],
-                    ),
-                    Row(
-                      children: <Widget>[
-                        IconButton(
-                          onPressed: () {
-                            Database.instance.clearCreateHistory();
-                            Navigator.pop(context);
-                          },
-                          tooltip: "clearHistory".tr,
-                          icon: const Icon(
-                            Icons.history_toggle_off_rounded,
+                      ),
+                      if (!widget.isHistoryListEmpty)
+                        Tooltip(
+                          message: 'clearHistory'.tr,
+                          child: ApplePressable(
+                            radius: 999,
+                            padding: const EdgeInsets.all(6),
+                            hoverColor: palette.hoverFill,
+                            onPressed: () {
+                              Database.instance.clearCreateHistory();
+                              Navigator.pop(context);
+                            },
+                            child: Icon(
+                              CupertinoIcons.trash,
+                              size: 15,
+                              color: palette.secondary,
+                            ),
                           ),
                         ),
-                        IconButton(
-                          onPressed: () => Navigator.pop(context),
-                          icon: const Icon(
-                            Icons.close_rounded,
-                          ),
+                      const SizedBox(width: 4),
+                      ApplePressable(
+                        radius: 999,
+                        padding: const EdgeInsets.all(6),
+                        hoverColor: palette.hoverFill,
+                        onPressed: () => Navigator.pop(context),
+                        child: Icon(
+                          CupertinoIcons.xmark,
+                          size: 14,
+                          color: palette.secondary,
                         ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: widget.isHistoryListEmpty
-                        ? <Widget>[
-                            const Icon(
-                              Icons.manage_history_rounded,
-                            ),
-                            const SizedBox(height: 10.0),
-                            Text(
-                              'noHistoryFound'.tr,
-                            ),
-                          ]
-                        : <Widget>[
-                            Expanded(child: widget.historyList),
-                          ],
+                      ),
+                    ],
                   ),
                 ),
-              ),
-            ],
+                Divider(color: palette.hairline, height: 1, thickness: .5),
+                Expanded(
+                  child: widget.isHistoryListEmpty
+                      ? LiquidEmptyState(
+                          icon: CupertinoIcons.clock,
+                          title: 'noHistoryFound'.tr,
+                        )
+                      : widget.historyList,
+                ),
+              ],
+            ),
           ),
         ),
       ),

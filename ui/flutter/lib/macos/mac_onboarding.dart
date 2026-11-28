@@ -291,10 +291,10 @@ class _DownloadTutorialState extends State<_DownloadTutorial> {
         child: Dialog(
           insetPadding:
               const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          backgroundColor: c.background,
+          backgroundColor: c.surface,
           shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border, width: .5)),
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: c.border, width: .6)),
           child: ConstrainedBox(
             key: const ValueKey('onboarding-content'),
             constraints: const BoxConstraints(maxWidth: 440),
@@ -605,10 +605,10 @@ class _BrowserDownloadGuideState extends State<_BrowserDownloadGuide> {
     final c = MacColors.of(context);
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      backgroundColor: c.background,
+      backgroundColor: c.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: c.border, width: .5),
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: c.border, width: .6),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),

@@ -10,6 +10,8 @@ import 'package:gopeed/macos/mac_widgets.dart';
 
 import '../../../../api/model/extension.dart';
 import '../../../../api/model/store_extension.dart';
+import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 import '../../../../util/message.dart';
 import '../../../../util/util.dart';
 import '../controllers/extension_controller.dart';
@@ -30,15 +32,16 @@ class ExtensionDetailDrawer extends GetView<ExtensionController> {
   Widget build(BuildContext context) {
     final mac = Util.isMacos();
     final colors = MacColors.of(context);
+    final palette = LiquidPalette.of(context);
     return Material(
-      color: mac ? colors.surface : Theme.of(context).colorScheme.surface,
+      color: mac ? colors.surface : Colors.transparent,
       child: SafeArea(
         child: Column(
           children: [
             Padding(
               padding: mac
                   ? const EdgeInsets.fromLTRB(18, 12, 12, 10)
-                  : const EdgeInsets.fromLTRB(16, 14, 12, 10),
+                  : const EdgeInsets.fromLTRB(18, 14, 12, 10),
               child: Row(
                 children: [
                   Expanded(
@@ -49,20 +52,26 @@ class ExtensionDetailDrawer extends GetView<ExtensionController> {
                               color: colors.text,
                               fontSize: 15,
                               fontWeight: FontWeight.w600)
-                          : Theme.of(context).textTheme.titleLarge,
+                          : LiquidType.title(palette.text),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  IconButton(
+                  ApplePressable(
+                    radius: 999,
+                    padding: const EdgeInsets.all(6),
+                    hoverColor: palette.hoverFill,
                     onPressed: onClose,
-                    icon: Icon(mac ? CupertinoIcons.xmark : Icons.close,
-                        size: mac ? 16 : 24),
+                    child: Icon(CupertinoIcons.xmark,
+                        size: 14, color: mac ? colors.secondary : palette.secondary),
                   )
                 ],
               ),
             ),
-            const Divider(height: 1),
+            Divider(
+                height: 1,
+                thickness: .5,
+                color: mac ? colors.hairline : palette.hairline),
             Expanded(
               child: Obx(() {
                 final localInstalled =

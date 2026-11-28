@@ -1,4 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+
+import '../../theme/apple_motion.dart';
 
 import '../modules/create/bindings/create_binding.dart';
 import '../modules/create/views/create_view.dart';
@@ -46,24 +49,28 @@ class AppPages {
                 GetPage(
                     name: _Paths.TASK,
                     page: () => const TaskView(),
-                    transition: Transition.noTransition,
+                    transition: Transition.fadeIn,
+                    transitionDuration: const Duration(milliseconds: 160),
                     binding: TaskBinding(),
                     children: [
                       GetPage(
                           name: _Paths.TASK_FILES,
                           page: () => const TaskFilesView(),
-                          transition: Transition.noTransition,
+                          transition: Transition.fadeIn,
+                          transitionDuration: const Duration(milliseconds: 160),
                           binding: TaskFilesBinding()),
                     ]),
                 GetPage(
                     name: _Paths.EXTENSION,
                     page: () => ExtensionView(),
-                    transition: Transition.noTransition,
+                    transition: Transition.fadeIn,
+                    transitionDuration: const Duration(milliseconds: 160),
                     binding: ExtensionBinding()),
                 GetPage(
                   name: _Paths.SETTING,
                   page: () => const SettingView(),
-                  transition: Transition.noTransition,
+                  transition: Transition.fadeIn,
+                  transitionDuration: const Duration(milliseconds: 160),
                   binding: SettingBinding(),
                 ),
               ]),
@@ -75,10 +82,12 @@ class AppPages {
           ),
           GetPage(
             name: _Paths.CREATE,
-            transition:
-                Util.isMacos() ? Transition.fadeIn : Transition.downToUp,
-            transitionDuration:
-                Util.isMacos() ? const Duration(milliseconds: 150) : null,
+            transition: Util.isMacos() ? Transition.fadeIn : null,
+            customTransition:
+                Util.isMacos() ? null : _AppleSheetPageTransition(),
+            transitionDuration: Util.isMacos()
+                ? const Duration(milliseconds: 150)
+                : const Duration(milliseconds: 260),
             opaque: !Util.isMacos(),
             // preventDuplicates: true,
             page: () => CreateView(),
@@ -91,4 +100,38 @@ class AppPages {
           ),
         ]),
   ];
+}
+
+class _AppleSheetPageTransition extends CustomTransition {
+  @override
+  Widget buildTransition(
+    BuildContext context,
+    Curve? curve,
+    Alignment? alignment,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (AppleMotion.reduced(context)) {
+      return FadeTransition(opacity: animation, child: child);
+    }
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: AppleMotion.easeOut,
+      reverseCurve: Curves.easeIn,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.045),
+          end: Offset.zero,
+        ).animate(curved),
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.982, end: 1.0).animate(curved),
+          child: child,
+        ),
+      ),
+    );
+  }
 }

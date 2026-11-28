@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+import 'package:path/path.dart' as p;
 import 'mac_appearance.dart';
 
 class MacMetrics {
@@ -160,13 +161,18 @@ class MacSymbol extends StatelessWidget {
   final IconData fallback;
   final double size;
   final Color? color;
+  final String weight;
   static final Map<String, Future<Uint8List?>> _cache = {};
   const MacSymbol(this.name,
-      {super.key, required this.fallback, this.size = 18, this.color});
+      {super.key,
+      required this.fallback,
+      this.size = 18,
+      this.color,
+      this.weight = 'regular'});
   @override
   Widget build(BuildContext context) {
-    final request = _cache.putIfAbsent(
-        '$name/$size', () => MacAppearance.symbol(name, size * 2));
+    final request = _cache.putIfAbsent('$name/$size/$weight',
+        () => MacAppearance.symbol(name, size * 2, weight: weight));
     return SizedBox(
         width: size,
         height: size,
@@ -182,5 +188,103 @@ class MacSymbol extends StatelessWidget {
                   colorBlendMode: BlendMode.srcIn,
                   filterQuality: FilterQuality.high);
             }));
+  }
+}
+
+/// Renders macOS's native Finder file icon via AppKit's `NSWorkspace.icon(for:)`
+/// floating directly on the glass without artificial colored square boxes.
+class MacFileIcon extends StatelessWidget {
+  final String name;
+  final bool isFolder;
+  final double size;
+  final Color? fallbackColor;
+  static final Map<String, Future<Uint8List?>> _cache = {};
+
+  const MacFileIcon({
+    super.key,
+    required this.name,
+    this.isFolder = false,
+    this.size = 32,
+    this.fallbackColor,
+  });
+
+  static void clearCache() => _cache.clear();
+
+  static IconData _fallbackGlyph(String ext, bool isFolder) {
+    if (isFolder) return CupertinoIcons.folder;
+    switch (ext) {
+      case 'mp4':
+      case 'mkv':
+      case 'mov':
+      case 'webm':
+      case 'avi':
+        return CupertinoIcons.film;
+      case 'mp3':
+      case 'flac':
+      case 'wav':
+      case 'aac':
+      case 'm4a':
+        return CupertinoIcons.music_note;
+      case 'zip':
+      case 'rar':
+      case '7z':
+      case 'gz':
+      case 'tar':
+      case 'dmg':
+      case 'pkg':
+      case 'iso':
+        return CupertinoIcons.archivebox;
+      case 'jpg':
+      case 'jpeg':
+      case 'png':
+      case 'heic':
+      case 'gif':
+      case 'webp':
+        return CupertinoIcons.photo;
+      default:
+        return CupertinoIcons.doc;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rawExt = p.extension(name).toLowerCase();
+    final ext = rawExt.startsWith('.') ? rawExt.substring(1) : rawExt;
+    final pixelSize = (size * 2).roundToDouble();
+    final key = '${isFolder ? 'folder' : ext}/$pixelSize';
+    final request = _cache.putIfAbsent(
+        key, () => MacAppearance.fileIcon(ext, folder: isFolder, size: pixelSize));
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tint = fallbackColor ??
+        (dark
+            ? Colors.white.withValues(alpha: .64)
+            : Colors.black.withValues(alpha: .50));
+
+    return SizedBox(
+      width: size,
+      height: size,
+      child: FutureBuilder<Uint8List?>(
+        future: request,
+        builder: (context, result) {
+          final bytes = result.data;
+          if (bytes == null || bytes.isEmpty) {
+            return Center(
+              child: Icon(
+                _fallbackGlyph(ext, isFolder),
+                size: size * 0.64,
+                color: tint,
+              ),
+            );
+          }
+          return Image.memory(
+            bytes,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+          );
+        },
+      ),
+    );
   }
 }

@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../app/routes/app_pages.dart';
+import '../theme/apple_motion.dart';
 import 'mac_appearance.dart';
+import 'mac_glass.dart';
 import 'mac_widgets.dart';
 import 'mac_panel.dart';
 
@@ -22,6 +24,13 @@ class _MacShellState extends State<MacShell> {
     super.initState();
     MacAppearance.state.addListener(_appearanceChanged);
     _commandHandler = (command) {
+      if (command.startsWith('section:')) {
+        final section = command.substring('section:'.length);
+        if (_sections.containsKey(section) &&
+            section != MacPanel.settingsSection.value) {
+          MacPanel.showSettings(section: section);
+        }
+      }
       if (command == 'newTask') _newTask();
       if (command == 'settings') MacPanel.showSettings();
       if (command == 'search') _search();
@@ -60,6 +69,10 @@ class _MacShellState extends State<MacShell> {
     // Get navigation futures complete when the destination is later popped.
     // Dispatch focus after the task view has mounted without waiting for that.
     MacPanel.showSettings(section: 'tasks');
+    if (MacAppearance.state.value.nativeToolbar) {
+      MacAppearance.focusToolbarSearch();
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       MacAppearance.searchRequests.value++;
     });
@@ -87,12 +100,8 @@ class _MacShellState extends State<MacShell> {
                     : 'general';
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
-          MacAppearance.setWindowTint(
-              c.windowTop.toARGB32(), c.windowBottom.toARGB32());
-          MacAppearance.setSidebarWidth(0);
           MacAppearance.setToolbarState(
-              section: _sections[selected] ?? '通用',
-              sidebarVisible: false,
+              section: selected,
               dark: c.dark,
               modal: Get.rootDelegate.currentConfiguration?.uri.path ==
                   Routes.CREATE);
@@ -108,77 +117,81 @@ class _MacShellState extends State<MacShell> {
           child: Focus(
             autofocus: true,
             child: Material(
-              color: Colors.transparent,
-              child: Column(children: [
-                Container(
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: c.background,
-                    border:
-                        Border(bottom: BorderSide(color: c.border, width: .5)),
-                  ),
-                  child: Row(children: [
-                    const SizedBox(width: 8),
-                    const IconButton(
-                      tooltip: '返回轻面板',
-                      onPressed: MacPanel.showPanel,
-                      icon: Icon(CupertinoIcons.chevron_left, size: 14),
-                    ),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Container(
-                          padding: const EdgeInsets.all(2),
-                          decoration: BoxDecoration(
-                            color: c.text.withValues(alpha: .045),
-                            borderRadius: BorderRadius.circular(8),
+              color: c.background,
+              child: MacAppearance.state.value.nativeToolbar
+                  ? widget.child
+                  : Column(children: [
+                      Container(
+                        height: 48,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.transparent,
+                          border: Border(
+                              bottom: BorderSide(color: c.hairline, width: .5)),
+                        ),
+                        child: Row(children: [
+                          Tooltip(
+                            message: '返回轻面板',
+                            child: ApplePressable(
+                              radius: 999,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              hoverColor: c.hoverFill,
+                              onPressed: () {
+                                MacPanel.haptic('alignment');
+                                MacPanel.showPanel();
+                              },
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MacSymbol('chevron.left',
+                                        fallback: CupertinoIcons.chevron_left,
+                                        size: 12,
+                                        weight: 'semibold',
+                                        color: c.secondary),
+                                    const SizedBox(width: 4),
+                                    Text('轻面板',
+                                        style: TextStyle(
+                                            fontFamily: '.AppleSystemUIFont',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: c.secondary)),
+                                  ]),
+                            ),
                           ),
-                          child: Row(children: [
-                            for (final entry in _sections.entries)
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 1),
-                                child: Semantics(
-                                  selected: selected == entry.key,
-                                  button: true,
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      minimumSize: const Size(0, 25),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 14),
-                                      foregroundColor: selected == entry.key
-                                          ? c.text
-                                          : c.secondary,
-                                      backgroundColor: selected == entry.key
-                                          ? c.surface
-                                          : Colors.transparent,
-                                      shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(6)),
-                                      textStyle: TextStyle(
-                                          fontFamily: '.AppleSystemUIFont',
-                                          fontSize: 12,
-                                          fontWeight: selected == entry.key
-                                              ? FontWeight.w500
-                                              : FontWeight.w400),
-                                    ),
-                                    onPressed: () => MacPanel.showSettings(
-                                        section: entry.key),
-                                    child: Text(entry.value),
-                                  ),
+                          Expanded(
+                            child: Center(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: AppleSegmentedControl<String>(
+                                  height: 30,
+                                  radius: 999,
+                                  itemPadding: const EdgeInsets.symmetric(
+                                      horizontal: 15),
+                                  selectedValue: selected,
+                                  selectedForeground: c.text,
+                                  unselectedForeground: c.secondary,
+                                  onChanged: (next) {
+                                    if (next == selected) return;
+                                    MacPanel.haptic('alignment');
+                                    MacPanel.showSettings(section: next);
+                                  },
+                                  items: [
+                                    for (final entry in _sections.entries)
+                                      AppleSegmentItem<String>(
+                                        value: entry.key,
+                                        child: Text(entry.value),
+                                      ),
+                                  ],
                                 ),
                               ),
-                          ]),
-                        ),
+                            ),
+                          ),
+                          const SizedBox(width: 64),
+                        ]),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                  ]),
-                ),
-                Expanded(child: widget.child),
-              ]),
+                      Expanded(child: widget.child),
+                    ]),
             ),
           ),
         );

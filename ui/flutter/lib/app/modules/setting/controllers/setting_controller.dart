@@ -5,6 +5,7 @@ import '../../../../util/release_updates.dart';
 class SettingController extends GetxController {
   final tapStatues = <String, bool>{}.obs;
   final latestVersion = Rxn<VersionInfo>();
+  final tabIndex = 0.obs;
 
   @override
   void onInit() {

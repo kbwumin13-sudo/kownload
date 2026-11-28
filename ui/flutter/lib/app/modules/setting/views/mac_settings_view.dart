@@ -12,6 +12,7 @@ import '../../../../identity/app_identity.dart';
 import '../../../../macos/mac_onboarding.dart';
 import '../../../../macos/mac_panel.dart';
 import '../../../../macos/mac_widgets.dart';
+import '../../../../theme/apple_motion.dart';
 import '../../../../util/locale_manager.dart';
 import '../../../../util/package_info.dart';
 import '../../../../util/release_updates.dart';
@@ -431,65 +432,92 @@ class _MacSettingsViewState extends State<MacSettingsView> {
           });
         }
         return Scaffold(
-          backgroundColor: c.background,
+          backgroundColor: Colors.transparent,
           body: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
+              constraints: const BoxConstraints(maxWidth: 560),
               child: ListView(
                 key: ValueKey(
                     'mac-settings-${download ? 'download' : 'general'}'),
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+                physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics()),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Row(children: [
-                      Image.asset('assets/icon/icon_macos_1024.png',
-                          width: 40, height: 40),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(download ? '下载设置' : '通用设置',
-                                  style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.text)),
-                              const SizedBox(height: 4),
-                              Text(download ? '保存位置与下载行为' : '外观、浏览器助手与使用习惯',
-                                  style: TextStyle(
-                                      fontSize: 12, color: c.secondary)),
-                            ]),
-                      ),
-                    ]),
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 18),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(download ? '下载设置' : '通用设置',
+                              style: TextStyle(
+                                  fontSize: 18,
+                                  letterSpacing: -0.3,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.text)),
+                          const SizedBox(height: 2),
+                          Text(download ? '保存位置与下载行为' : '外观、浏览器助手与使用习惯',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: c.secondary.withValues(alpha: .82))),
+                        ]),
                   ),
                   if (_saveError != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(children: [
-                        Expanded(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(_saveError!,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color:
-                                        Theme.of(context).colorScheme.error)),
-                          ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: c.danger.withValues(alpha: c.dark ? .16 : .08),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                              color: c.danger.withValues(alpha: .32),
+                              width: .6),
                         ),
-                        const SizedBox(width: 12),
-                        MacButton(onPressed: _save, child: const Text('重试')),
-                      ]),
+                        child: Row(children: [
+                          Expanded(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(_saveError!,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color:
+                                          Theme.of(context).colorScheme.error)),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          MacButton(onPressed: _save, child: const Text('重试')),
+                        ]),
+                      ),
                     ),
                   if (download) ..._download(context) else ..._general(context),
                   SizedBox(
-                    height: 16,
+                    height: 20,
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: Text(
-                        _saving ? '正在保存…' : (_saved ? '已保存' : ''),
-                        style: TextStyle(fontSize: 11, color: c.secondary),
+                      child: AppleStatusSwitcher(
+                        child: _saving
+                            ? Text('正在保存…',
+                                key: const ValueKey('saving'),
+                                style:
+                                    TextStyle(fontSize: 11, color: c.secondary))
+                            : _saved
+                                ? Row(
+                                    key: const ValueKey('saved'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(CupertinoIcons.checkmark_circle_fill,
+                                          size: 12, color: c.success),
+                                      const SizedBox(width: 4),
+                                      Text('已保存',
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              color: c.secondary)),
+                                    ],
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('idle')),
                       ),
                     ),
                   ),
@@ -528,10 +556,14 @@ class _MacSettingsViewState extends State<MacSettingsView> {
             minVerticalPadding: 8,
             minTileHeight: 52,
             contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-            titleTextStyle:
-                TextStyle(fontSize: 13, color: MacColors.of(context).text),
-            subtitleTextStyle:
-                TextStyle(fontSize: 11, color: MacColors.of(context).secondary),
+            titleTextStyle: TextStyle(
+                fontFamily: '.AppleSystemUIFont',
+                fontSize: 13,
+                color: MacColors.of(context).text),
+            subtitleTextStyle: TextStyle(
+                fontFamily: '.AppleSystemUIFont',
+                fontSize: 11,
+                color: MacColors.of(context).secondary),
           ),
           child: widget.hotKeyEditor,
         ),
@@ -1054,32 +1086,38 @@ class _MacSettingsViewState extends State<MacSettingsView> {
   Widget _group(BuildContext context, String title, List<Widget> rows) {
     final c = MacColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.only(bottom: 22),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
-          padding: const EdgeInsets.only(left: 12, bottom: 8),
+          padding: const EdgeInsets.only(left: 14, bottom: 8),
           child: Text(title,
               style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
+                  fontSize: 12.5,
+                  letterSpacing: -0.05,
+                  fontWeight: FontWeight.w600,
+                  color: c.secondary)),
         ),
         Container(
           decoration: BoxDecoration(
-            color: c.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: c.border, width: .5),
+            color: c.cardGlass,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: c.hairline, width: .5),
           ),
-          child: Column(children: [
-            for (var i = 0; i < rows.length; i++) ...[
-              rows[i],
-              if (i < rows.length - 1)
-                Divider(
-                    height: .5,
-                    thickness: .5,
-                    indent: 14,
-                    endIndent: 14,
-                    color: c.border),
-            ],
-          ]),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(11),
+            child: Column(children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                rows[i],
+                if (i < rows.length - 1)
+                  Divider(
+                      height: .5,
+                      thickness: .5,
+                      indent: 14,
+                      endIndent: 14,
+                      color: c.hairline),
+              ],
+            ]),
+          ),
         ),
       ]),
     );
@@ -1089,9 +1127,9 @@ class _MacSettingsViewState extends State<MacSettingsView> {
       {String? detail, Widget? control}) {
     final c = MacColors.of(context);
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 48),
+      constraints: const BoxConstraints(minHeight: 42),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         child: Row(children: [
           Expanded(
             child:
@@ -1165,22 +1203,23 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     return Container(
       width: width,
       height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: Color.alphaBlend(c.text.withValues(alpha: .025), c.surface),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: c.border, width: .5),
+        color: Color.alphaBlend(c.text.withValues(alpha: .03), c.surface),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.border, width: .6),
       ),
       child: DropdownButton<T>(
         value: value,
         isDense: true,
         isExpanded: true,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(10),
         icon: Icon(CupertinoIcons.chevron_up_chevron_down,
             size: 11, color: c.secondary),
         underline: const SizedBox.shrink(),
         hint: const Text('请选择'),
-        style: TextStyle(fontSize: 12, color: c.text),
+        style: TextStyle(
+            fontFamily: '.AppleSystemUIFont', fontSize: 12, color: c.text),
         items: [
           for (final entry in options.entries)
             DropdownMenuItem(

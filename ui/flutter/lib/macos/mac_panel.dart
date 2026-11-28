@@ -231,6 +231,12 @@ class MacPanel {
     }
   }
 
+  /// Subtle trackpad haptic feedback for key Apple-style causal moments
+  /// (alignment / generic / levelChange). Safe no-op outside macOS.
+  static void haptic([String style = 'alignment']) {
+    unawaited(_invoke('haptic', {'style': style}));
+  }
+
   static Future<T> transient<T>(Future<T> Function() operation) async {
     _transientCount++;
     await _invoke('setTransient', {'active': true});

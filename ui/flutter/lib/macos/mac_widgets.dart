@@ -1,5 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import '../theme/apple_motion.dart';
+import 'mac_appearance.dart';
 import 'mac_glass.dart';
 
 class MacColors {
@@ -9,29 +11,61 @@ class MacColors {
   static MacColors of(BuildContext context) =>
       MacColors(Theme.of(context).brightness == Brightness.dark,
           highContrast: MediaQuery.maybeOf(context)?.highContrast ?? false);
+
+  bool get reduceTransparency => MacAppearance.state.value.reduceTransparency;
+
   Color get background =>
-      dark ? const Color(0xff1c1c1e) : const Color(0xfff5f5f7);
-  Color get surface => dark ? const Color(0xff28282a) : Colors.white;
-  Color get sidebar => dark ? const Color(0xff1c1c1e) : const Color(0xffededf0);
-  Color get text => dark ? const Color(0xffefeff1) : const Color(0xff242426);
+      dark ? const Color(0xff161618) : const Color(0xfff3f4f7);
+  Color get surface =>
+      dark ? const Color(0xff232428) : Colors.white;
+  /// Translucent elevated card/group surface over native desktop glass.
+  Color get cardGlass => reduceTransparency
+      ? surface
+      : (dark
+          ? Colors.white.withValues(alpha: highContrast ? .14 : .065)
+          : Colors.white.withValues(alpha: highContrast ? .92 : .56));
+  Color get inspectorSurface => reduceTransparency
+      ? surface
+      : (dark
+          ? Colors.white.withValues(alpha: highContrast ? .10 : .035)
+          : Colors.white.withValues(alpha: highContrast ? .88 : .36));
+  Color get surfaceGlass => dark
+      ? Colors.white.withValues(alpha: highContrast ? .14 : .075)
+      : Colors.white.withValues(alpha: highContrast ? .94 : .64);
+  Color get sidebar =>
+      dark ? const Color(0xff1a1b1e) : const Color(0xffeceef2);
+  Color get text =>
+      dark ? const Color(0xfff3f3f6) : const Color(0xff1d1d1f);
   Color get secondary =>
-      dark ? const Color(0xffb0b0b6) : const Color(0xff4c4c50);
+      dark ? const Color(0xffa7a8b2) : const Color(0xff52535a);
   Color get border => (dark ? Colors.white : Colors.black)
-      .withValues(alpha: highContrast ? .38 : .10);
-  Color get accent => dark ? const Color(0xff0a84ff) : const Color(0xff007aff);
+      .withValues(alpha: highContrast ? .34 : (dark ? .10 : .085));
+  Color get hairline => (dark ? Colors.white : Colors.black)
+      .withValues(alpha: highContrast ? .30 : (dark ? .095 : .08));
+  Color get specular => dark
+      ? Colors.white.withValues(alpha: highContrast ? .34 : .16)
+      : Colors.white.withValues(alpha: highContrast ? .92 : .54);
+  Color get hoverFill => (dark ? Colors.white : Colors.black)
+      .withValues(alpha: dark ? .07 : .05);
+  Color get accent =>
+      dark ? const Color(0xff0a84ff) : const Color(0xff007aff);
+  Color get success =>
+      dark ? const Color(0xff30d158) : const Color(0xff28cd41);
+  Color get warning =>
+      dark ? const Color(0xffff9f0a) : const Color(0xffff9500);
+  Color get danger =>
+      dark ? const Color(0xffff453a) : const Color(0xffff3b30);
   Color get primaryFill => accent;
   Color get primaryText => Colors.white;
-  Color get windowTop =>
-      (dark ? const Color(0xff1d1d1f) : const Color(0xfff5f5f7))
-          .withValues(alpha: .08);
-  Color get windowBottom => windowTop;
-  Color get selection => accent.withValues(alpha: dark ? .18 : .085);
+  Color get selection => accent.withValues(alpha: dark ? .20 : .10);
+  /// Sheer tint layered over AppKit's native `NSGlassEffectView` so the
+  /// underlying desktop refracts cleanly like Spotlight / Miji.
   Color get panelTint => dark
-      ? background.withValues(alpha: .025)
-      : Colors.white.withValues(alpha: highContrast ? .88 : .68);
-  Color get separator => border;
+      ? Colors.white.withValues(alpha: highContrast ? .14 : .02)
+      : Colors.white.withValues(alpha: highContrast ? .82 : .64);
+  Color get separator => hairline;
   Color get field => (dark ? Colors.white : Colors.black)
-      .withValues(alpha: highContrast ? .09 : .035);
+      .withValues(alpha: highContrast ? .11 : (dark ? .06 : .045));
 }
 
 class MacToolbar extends StatelessWidget {
@@ -71,14 +105,15 @@ class MacToolbar extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
+                                    fontSize: 13.5,
+                                    letterSpacing: -0.1,
+                                    fontWeight: FontWeight.w600,
                                     color: c.text))),
                     ...actions.expand((w) => [const SizedBox(width: 8), w]),
                   ]))),
           if (bottom != null)
             Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 9),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                 child: bottom!),
         ]));
   }
@@ -101,7 +136,7 @@ class MacPage extends StatelessWidget {
       this.headerHeight = MacMetrics.toolbarHeight});
   @override
   Widget build(BuildContext context) => Material(
-      color: MacColors.of(context).background,
+      color: Colors.transparent,
       child: Column(children: [
         MacToolbar(
             title: title,
@@ -113,17 +148,23 @@ class MacPage extends StatelessWidget {
       ]));
 }
 
+/// Liquid Glass button with immediate pointer-down scale depression, subtle
+/// specular rim, and spring release.
 class MacButton extends StatefulWidget {
   final Widget child;
   final VoidCallback? onPressed;
   final bool primary;
   final IconData? icon;
+  final bool pill;
+  final double height;
   const MacButton(
       {super.key,
       required this.child,
       this.onPressed,
       this.primary = false,
-      this.icon});
+      this.icon,
+      this.pill = false,
+      this.height = MacMetrics.controlHeight});
   @override
   State<MacButton> createState() => _MacButtonState();
 }
@@ -131,85 +172,147 @@ class MacButton extends StatefulWidget {
 class _MacButtonState extends State<MacButton> {
   bool hover = false;
   bool focused = false;
+  bool pressed = false;
+
   @override
   Widget build(BuildContext context) {
     final c = MacColors.of(context);
+    final reduced = AppleMotion.reduced(context);
     final foreground = widget.primary ? c.primaryText : c.text;
     final enabled = widget.onPressed != null;
-    final fill = widget.primary && enabled
+    final radius = widget.pill ? 999.0 : 8.0;
+
+    final baseFill = widget.primary && enabled
         ? c.primaryFill
         : enabled
-            ? c.surface
+            ? c.cardGlass
             : c.field;
-    return SizedBox(
-      height: MacMetrics.controlHeight,
+    final resolvedFill = !enabled
+        ? baseFill
+        : pressed
+            ? Color.alphaBlend(
+                (widget.primary ? Colors.black : c.text)
+                    .withValues(alpha: widget.primary ? .12 : .08),
+                baseFill)
+            : hover
+                ? Color.alphaBlend(
+                    (widget.primary ? Colors.white : c.text)
+                        .withValues(alpha: widget.primary ? .10 : .045),
+                    baseFill)
+                : baseFill;
+
+    Widget button = SizedBox(
+      height: widget.height,
       child: MouseRegion(
         cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
         onEnter: (_) => setState(() => hover = true),
-        onExit: (_) => setState(() => hover = false),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(MacMetrics.controlRadius),
-            boxShadow: enabled && !widget.primary
-                ? [
-                    BoxShadow(
-                        color:
-                            Colors.black.withValues(alpha: c.dark ? .10 : .055),
-                        blurRadius: 2,
-                        offset: const Offset(0, 1))
-                  ]
-                : null,
-          ),
-          child: TextButton(
-            onPressed: widget.onPressed,
-            onFocusChange: (value) => setState(() => focused = value),
-            style: TextButton.styleFrom(
-              foregroundColor: foreground,
-              disabledForegroundColor: c.secondary.withValues(alpha: .42),
-              backgroundColor: hover && enabled
-                  ? Color.alphaBlend(c.text.withValues(alpha: .04), fill)
-                  : fill,
-              minimumSize: const Size(28, MacMetrics.controlHeight),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              textStyle: const TextStyle(
-                  fontFamily: '.AppleSystemUIFont', fontSize: 12, height: 1.15),
-              side: BorderSide(
-                  color: focused
-                      ? c.accent
-                      : widget.primary && enabled
-                          ? Colors.transparent
-                          : c.border,
-                  width: focused ? 1.5 : .5),
-              shape: RoundedRectangleBorder(
-                  borderRadius:
-                      BorderRadius.circular(MacMetrics.controlRadius)),
+        onExit: (_) => setState(() {
+          hover = false;
+          pressed = false;
+        }),
+        child: Listener(
+          onPointerDown: enabled ? (_) => setState(() => pressed = true) : null,
+          onPointerUp: enabled ? (_) => setState(() => pressed = false) : null,
+          onPointerCancel:
+              enabled ? (_) => setState(() => pressed = false) : null,
+          child: AnimatedContainer(
+            duration: pressed
+                ? AppleMotion.instant
+                : AppleMotion.duration(context, AppleMotion.fast),
+            curve: AppleMotion.snappy,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              gradient: widget.primary && enabled
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color.alphaBlend(
+                            Colors.white.withValues(alpha: pressed ? .04 : .14),
+                            resolvedFill),
+                        resolvedFill,
+                      ],
+                    )
+                  : null,
+              color: widget.primary && enabled ? null : resolvedFill,
+              border: Border.all(
+                color: focused
+                    ? c.accent
+                    : widget.primary && enabled
+                        ? Colors.white.withValues(alpha: .20)
+                        : (hover && enabled ? c.specular : c.border),
+                width: focused ? 1.5 : .6,
+              ),
+              boxShadow: enabled
+                  ? [
+                      BoxShadow(
+                        color: (widget.primary ? c.accent : Colors.black)
+                            .withValues(
+                                alpha: widget.primary
+                                    ? (pressed ? .16 : .24)
+                                    : (c.dark ? .14 : .045)),
+                        blurRadius: widget.primary ? (hover ? 10 : 7) : 3,
+                        offset: Offset(0, widget.primary ? 2 : 1),
+                      ),
+                    ]
+                  : null,
             ),
-            child: DefaultTextStyle.merge(
-              style: TextStyle(
-                  fontFamily: '.AppleSystemUIFont',
-                  fontSize: 12,
-                  height: 1.15,
-                  fontWeight: FontWeight.w500,
-                  color: enabled
-                      ? foreground
-                      : c.secondary.withValues(alpha: .42)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon,
-                      size: 14,
-                      color: enabled
-                          ? foreground
-                          : c.secondary.withValues(alpha: .42)),
-                  const SizedBox(width: 5),
-                ],
-                widget.child,
-              ]),
+            child: TextButton(
+              onPressed: widget.onPressed,
+              onFocusChange: (value) => setState(() => focused = value),
+              style: TextButton.styleFrom(
+                foregroundColor: foreground,
+                disabledForegroundColor: c.secondary.withValues(alpha: .42),
+                backgroundColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                minimumSize: Size(28, widget.height),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: EdgeInsets.symmetric(horizontal: widget.pill ? 14 : 11),
+                textStyle: const TextStyle(
+                    fontFamily: '.AppleSystemUIFont',
+                    fontSize: 12,
+                    letterSpacing: -0.05,
+                    height: 1.15),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(radius)),
+              ),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(
+                    fontFamily: '.AppleSystemUIFont',
+                    fontSize: 12,
+                    height: 1.15,
+                    letterSpacing: -0.05,
+                    fontWeight: FontWeight.w500,
+                    color: enabled
+                        ? foreground
+                        : c.secondary.withValues(alpha: .42)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (widget.icon != null) ...[
+                    Icon(widget.icon,
+                        size: 13.5,
+                        color: enabled
+                            ? foreground
+                            : c.secondary.withValues(alpha: .42)),
+                    const SizedBox(width: 5),
+                  ],
+                  widget.child,
+                ]),
+              ),
             ),
           ),
         ),
       ),
     );
+
+    if (!reduced) {
+      button = AnimatedScale(
+        scale: (enabled && pressed) ? 0.965 : 1.0,
+        duration: pressed ? AppleMotion.instant : AppleMotion.fast,
+        curve: pressed ? Curves.easeOutCubic : AppleMotion.snappy,
+        child: button,
+      );
+    }
+    return button;
   }
 }
 
@@ -234,8 +337,8 @@ class MacPopupField<T> extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
           color: c.field,
-          borderRadius: BorderRadius.circular(MacMetrics.controlRadius),
-          border: Border.all(color: c.border, width: c.highContrast ? 1 : .5)),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: c.border, width: c.highContrast ? 1 : .6)),
       child: DropdownButtonHideUnderline(
           child: DropdownButton<T>(
         value: value,
@@ -243,6 +346,7 @@ class MacPopupField<T> extends StatelessWidget {
         onChanged: onChanged,
         isExpanded: true,
         isDense: true,
+        borderRadius: BorderRadius.circular(10),
         hint: Text(hint, style: TextStyle(color: c.secondary, fontSize: 13)),
         icon: Icon(CupertinoIcons.chevron_up_chevron_down,
             size: 11, color: c.secondary),
@@ -257,7 +361,7 @@ class MacPopupField<T> extends StatelessWidget {
   }
 }
 
-class MacSearchField extends StatelessWidget {
+class MacSearchField extends StatefulWidget {
   final TextEditingController controller;
   final String hint;
   final ValueChanged<String>? onChanged;
@@ -270,39 +374,95 @@ class MacSearchField extends StatelessWidget {
       this.onChanged,
       this.focusNode,
       this.prominent = false});
+
+  @override
+  State<MacSearchField> createState() => _MacSearchFieldState();
+}
+
+class _MacSearchFieldState extends State<MacSearchField> {
+  FocusNode? _ownedFocus;
+  bool _focused = false;
+
+  FocusNode get _focus => widget.focusNode ?? (_ownedFocus ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChange);
+    _focused = _focus.hasFocus;
+  }
+
+  @override
+  void didUpdateWidget(covariant MacSearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownedFocus)?.removeListener(_onFocusChange);
+      _focus.addListener(_onFocusChange);
+      _focused = _focus.hasFocus;
+    }
+  }
+
+  void _onFocusChange() {
+    if (mounted && _focused != _focus.hasFocus) {
+      setState(() => _focused = _focus.hasFocus);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChange);
+    _ownedFocus?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = MacColors.of(context);
-    return SizedBox(
-        height: prominent ? 40 : MacMetrics.controlHeight,
-        child: CupertinoTextField(
-          controller: controller,
-          focusNode: focusNode,
-          onChanged: onChanged,
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          prefix: Padding(
-              padding: EdgeInsets.only(left: prominent ? 0 : 8),
-              child: MacSymbol('magnifyingglass',
-                  fallback: CupertinoIcons.search,
-                  size: prominent ? 19 : 14,
-                  color: c.secondary)),
-          placeholder: hint,
-          placeholderStyle: TextStyle(
-              fontSize: prominent ? 20 : 12,
-              fontWeight: FontWeight.w400,
-              color: c.secondary),
-          style: TextStyle(
-              fontFamily: '.AppleSystemUIFont',
-              fontSize: prominent ? 20 : 12,
-              fontWeight: FontWeight.w400,
-              color: c.text),
-          cursorColor: c.accent,
-          decoration: BoxDecoration(
-              color: prominent ? Colors.transparent : c.surface,
-              border: prominent ? null : Border.all(color: c.border, width: .5),
-              borderRadius: BorderRadius.circular(MacMetrics.controlRadius)),
-          clearButtonMode: OverlayVisibilityMode.editing,
-        ));
+    final prominent = widget.prominent;
+    return AnimatedContainer(
+      duration: AppleMotion.duration(context, AppleMotion.fast),
+      curve: AppleMotion.snappy,
+      height: prominent ? 34 : MacMetrics.controlHeight,
+      decoration: BoxDecoration(
+        color: prominent
+            ? (_focused ? c.cardGlass : c.field)
+            : c.cardGlass,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: _focused ? c.accent.withValues(alpha: .65) : c.border,
+          width: _focused ? 1.1 : .6,
+        ),
+      ),
+      child: CupertinoTextField(
+        controller: widget.controller,
+        focusNode: _focus,
+        onChanged: widget.onChanged,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        prefix: Padding(
+            padding: const EdgeInsets.only(left: 11),
+            child: MacSymbol('magnifyingglass',
+                fallback: CupertinoIcons.search,
+                size: prominent ? 14.5 : 13,
+                weight: 'regular',
+                color: _focused ? c.accent : c.secondary)),
+        placeholder: widget.hint,
+        placeholderStyle: TextStyle(
+            fontFamily: '.AppleSystemUIFont',
+            fontSize: prominent ? 13.5 : 12.5,
+            letterSpacing: -0.1,
+            fontWeight: FontWeight.w400,
+            color: c.secondary),
+        style: TextStyle(
+            fontFamily: '.AppleSystemUIFont',
+            fontSize: prominent ? 13.5 : 12.5,
+            letterSpacing: -0.1,
+            fontWeight: FontWeight.w400,
+            color: c.text),
+        cursorColor: c.accent,
+        decoration: const BoxDecoration(color: Colors.transparent),
+        clearButtonMode: OverlayVisibilityMode.editing,
+      ),
+    );
   }
 }
 
@@ -328,23 +488,25 @@ class MacEmptyState extends StatelessWidget {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               MacSymbol(symbol ?? _symbolForIcon(icon),
                   fallback: icon,
-                  size: 32,
-                  color: c.secondary.withValues(alpha: .75)),
-              const SizedBox(height: 13),
+                  size: 28,
+                  weight: 'light',
+                  color: c.secondary.withValues(alpha: .55)),
+              const SizedBox(height: 12),
               Text(title,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                       fontSize: 14,
-                      fontWeight: FontWeight.w500,
+                      letterSpacing: -0.15,
+                      fontWeight: FontWeight.w600,
                       color: c.text)),
               if (message != null) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 Text(message!,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                        fontSize: 12, color: c.secondary, height: 1.4))
+                        fontSize: 12, color: c.secondary, height: 1.45))
               ],
-              if (action != null) ...[const SizedBox(height: 18), action!],
+              if (action != null) ...[const SizedBox(height: 16), action!],
             ])));
   }
 
@@ -353,8 +515,9 @@ class MacEmptyState extends StatelessWidget {
     if (icon == CupertinoIcons.exclamationmark_circle ||
         icon == Icons.error_outline) return 'exclamationmark.triangle';
     if (icon == CupertinoIcons.square_stack ||
-        icon == CupertinoIcons.square_stack_3d_up)
+        icon == CupertinoIcons.square_stack_3d_up) {
       return 'puzzlepiece.extension';
+    }
     return 'tray.and.arrow.down';
   }
 }

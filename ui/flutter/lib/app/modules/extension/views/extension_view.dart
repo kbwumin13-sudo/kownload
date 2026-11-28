@@ -14,6 +14,8 @@ import '../../../../api/model/extension.dart';
 import '../../../../api/model/install_extension.dart';
 import '../../../../api/model/update_extension_settings.dart';
 import '../../../../macos/mac_panel.dart';
+import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 import '../../../../util/message.dart';
 import '../../../../util/util.dart';
 import '../../../views/icon_button_loading.dart';
@@ -106,27 +108,80 @@ class _ExtensionViewState extends State<ExtensionView> {
     }
 
     if (Util.isMacos()) return _buildMacView(context);
+    final palette = LiquidPalette.of(context);
+    final topInset = MediaQuery.of(context).padding.top;
+    final isNarrow = ResponsiveBuilder.isNarrow(context);
     return Scaffold(
-        body: SafeArea(
-            child: Obx(() => ListView(
-                  padding: const EdgeInsets.all(20),
-                  children: [
-                    Wrap(spacing: 8, children: [
-                      TextButton.icon(
-                          onPressed: controller.toggleInstallTools,
-                          icon: const Icon(Icons.link),
-                          label: Text('extensionManualInstall'.tr)),
-                      TextButton.icon(
-                          onPressed: () =>
-                              controller.loadInstalled(refreshUpdates: true),
-                          icon: const Icon(Icons.refresh),
-                          label: Text('update'.tr)),
-                    ]),
-                    if (controller.showInstallTools.value)
-                      _buildInstallPanel(context),
-                    _buildUnifiedGrid(context),
-                  ],
-                ))));
+      backgroundColor: Colors.transparent,
+      body: Column(
+        children: [
+          Container(
+            padding: EdgeInsets.fromLTRB(20, topInset + 10, 20, 10),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: palette.hairline, width: .5),
+              ),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'extensions'.tr,
+                  style: LiquidType.title(palette.text).copyWith(fontSize: 15),
+                ),
+                const Spacer(),
+                LiquidPillButton(
+                  height: 28,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  onPressed: controller.toggleInstallTools,
+                  child: Text('extensionManualInstall'.tr),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: 'update'.tr,
+                  child: ApplePressable(
+                    radius: 999,
+                    padding: const EdgeInsets.all(6),
+                    hoverColor: palette.hoverFill,
+                    onPressed: () =>
+                        controller.loadInstalled(refreshUpdates: true),
+                    child: Icon(
+                      CupertinoIcons.arrow_clockwise,
+                      size: 15,
+                      color: palette.secondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Obx(
+              () => ListView(
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                padding: EdgeInsets.fromLTRB(
+                  isNarrow ? 14 : 20,
+                  14,
+                  isNarrow ? 14 : 20,
+                  isNarrow ? 96 : 24,
+                ),
+                children: [
+                  AppleAnimatedCollapse(
+                    expanded: controller.showInstallTools.value,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: _buildInstallPanel(context),
+                    ),
+                  ),
+                  _buildUnifiedGrid(context),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildMacView(BuildContext context) {
@@ -304,9 +359,15 @@ class _ExtensionViewState extends State<ExtensionView> {
       return const Center(child: CircularProgressIndicator());
     }
     if (items.isEmpty) {
+      if (Util.isMacos()) {
+        return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 36),
+            child: MacEmptyState(
+                icon: CupertinoIcons.square_stack, title: '还没有安装扩展'));
+      }
       return const Padding(
           padding: EdgeInsets.symmetric(vertical: 36),
-          child: MacEmptyState(
+          child: LiquidEmptyState(
               icon: CupertinoIcons.square_stack, title: '还没有安装扩展'));
     }
 
@@ -448,30 +509,44 @@ class _ExtensionViewState extends State<ExtensionView> {
       context: Get.context!,
       barrierDismissible: true,
       barrierLabel: 'close',
-      barrierColor: Colors.black54,
-      transitionDuration: const Duration(milliseconds: 180),
+      barrierColor: Colors.black.withValues(alpha: .36),
+      transitionDuration: const Duration(milliseconds: 240),
       pageBuilder: (context, animation, secondaryAnimation) {
         return Align(
           alignment: Alignment.centerRight,
-          child: Material(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
             child: SizedBox(
-              width: (MediaQuery.of(context).size.width * 0.5)
-                  .clamp(320.0, 1200.0),
-              child: ExtensionDetailDrawer(
-                extension: store,
-                installed: item.installed,
-                onClose: () => Navigator.of(context).pop(),
+              width: (MediaQuery.of(context).size.width * 0.48)
+                  .clamp(320.0, 680.0),
+              child: LiquidGlassBox(
+                radius: 18,
+                blurSigma: 26,
+                elevated: true,
+                child: ExtensionDetailDrawer(
+                  extension: store,
+                  installed: item.installed,
+                  onClose: () => Navigator.of(context).pop(),
+                ),
               ),
             ),
           ),
         );
       },
       transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: AppleMotion.easeOut,
+          reverseCurve: Curves.easeIn,
+        );
         final offset = Tween<Offset>(
-          begin: const Offset(1, 0),
+          begin: const Offset(0.14, 0),
           end: Offset.zero,
-        ).animate(animation);
-        return SlideTransition(position: offset, child: child);
+        ).animate(curved);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(position: offset, child: child),
+        );
       },
     );
   }

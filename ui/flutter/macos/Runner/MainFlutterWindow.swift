@@ -103,16 +103,38 @@ final class PanelHotKey {
   deinit { unregister() }
 }
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   enum Presentation: String { case panel, settings }
+  private struct PresentationTransition {
+    let start: NSRect
+    let end: NSRect
+    let startTime: TimeInterval
+    let duration: TimeInterval
+  }
+  private enum ManagementToolbar {
+    static let back = NSToolbarItem.Identifier("kownload.back")
+    static let sections = NSToolbarItem.Identifier("kownload.sections")
+    static let search = NSToolbarItem.Identifier("kownload.search")
+    static let newTask = NSToolbarItem.Identifier("kownload.newTask")
+    static let destinations = ["tasks", "general", "download"]
+    static let labels = ["下载列表", "通用", "下载"]
+  }
   private(set) var presentation: Presentation = .panel
   private var panelSize = NSSize(width: 640, height: 260)
   private var settingsSize = NSSize(width: 1100, height: 720)
   private var settingsOrigin: NSPoint?
   private var changingPresentation = false
+  private var presentationTransition: PresentationTransition?
+  private var presentationTimer: Timer?
   private var transientActive = false
   private var trackingMenus = Set<ObjectIdentifier>()
   private var lastVisibility: Bool?
+  private var toolbarSection = "general"
+  private var toolbarModal = false
+  private var toolbarSearchText = ""
+  private var toolbarSearchRequested = false
+  private weak var sectionControl: NSSegmentedControl?
+  private weak var searchItem: NSSearchToolbarItem?
   private let pointerRouter = MouseEventRouter()
   private weak var pointerController: NSViewController?
   private var containerController: NSViewController?
@@ -247,6 +269,10 @@ class MainFlutterWindow: NSWindow {
   }
 
   func observePresentationEvents() {
+    observe(.default, NSControl.textDidChangeNotification) { [weak self] notification in
+      guard let field = notification.object as? NSSearchField else { return }
+      self?.changeToolbarQuery(field)
+    }
     observe(.default, NSMenu.didBeginTrackingNotification) { [weak self] notification in
       if let menu = notification.object as? NSMenu { self?.trackingMenus.insert(ObjectIdentifier(menu)) }
     }
@@ -327,17 +353,33 @@ class MainFlutterWindow: NSWindow {
     container.view.addSubview(surface)
     flutterView.frame = surface.bounds
     flutterView.autoresizingMask = [.width, .height]
+    if let transition = presentationTransition {
+      layoutPresentationContent(transition)
+    }
     if hadFocus { makeFirstResponder(flutterView) }
     invalidateShadow()
   }
 
   func setPresentation(_ mode: Presentation, width: CGFloat? = nil, height: CGFloat? = nil, show: Bool? = nil) {
+    if mode == .settings, presentation == .settings, toolbar != nil,
+       width == nil, height == nil {
+      if show == true && (!isVisible || !isKeyWindow) { showPanel() }
+      if show == false { hidePanel() }
+      return
+    }
+    let previousMode = presentation
+    let startFrame = frame
+    let animate = mode != previousMode && show == true && visibleToUser && isKeyWindow &&
+      attachedSheet == nil && !styleMask.contains(.fullScreen) && shouldAnimateWindow
+    let settledFrame = presentationTransition?.end ?? startFrame
+    if previousMode == .settings, !styleMask.contains(.fullScreen) {
+      settingsSize = presentationTransition.map { contentRect(forFrameRect: $0.end).size }
+        ?? contentView?.bounds.size ?? settingsSize
+      settingsOrigin = settledFrame.origin
+    }
+    stopPresentationTransition()
     changingPresentation = true
     defer { changingPresentation = false }
-    if presentation == .settings {
-      settingsSize = contentView?.bounds.size ?? settingsSize
-      settingsOrigin = frame.origin
-    }
     presentation = mode
     pointerRouter.reset()
     // Reset every layout constraint before changing style: settings' minimum
@@ -346,10 +388,16 @@ class MainFlutterWindow: NSWindow {
     minSize = .zero
     maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
     contentMaxSize = maxSize
-    toolbar = nil
-    toolbarStyle = .automatic
+    if mode == .panel {
+      toolbar = nil
+      searchItem = nil
+      sectionControl = nil
+      toolbarModal = false
+      toolbarSearchRequested = false
+    }
+    toolbarStyle = mode == .settings ? .unified : .automatic
     titlebarAppearsTransparent = false
-    titleVisibility = mode == .panel ? .hidden : .visible
+    titleVisibility = .hidden
     title = mode == .panel ? "kownload" : "kownload — 设置"
     isMovableByWindowBackground = false
     isOpaque = false
@@ -374,15 +422,197 @@ class MainFlutterWindow: NSWindow {
       styleMask = [.titled, .closable, .miniaturizable, .resizable]
       level = .normal
       collectionBehavior = [.managed, .moveToActiveSpace, .fullScreenPrimary, .participatesInCycle]
+      if toolbar == nil { installManagementToolbar() }
       settingsSize = NSSize(width: max(800, width ?? settingsSize.width), height: max(560, height ?? settingsSize.height))
-      contentMinSize = NSSize(width: 800, height: 560)
+      if !animate { contentMinSize = NSSize(width: 800, height: 560) }
       setContentSize(settingsSize)
       if let origin = settingsOrigin { setFrameOrigin(origin) } else { center() }
     }
+    let destination = frame
+    if animate { setFrame(startFrame, display: false) }
     rebuildSurface()
     focusFlutter()
-    if show == true { showPanel() }
+    if show == true {
+      if animate {
+        startPresentationTransition(to: destination, duration: mode == .settings ? 0.26 : 0.22)
+        showPanel(reposition: false)
+      } else {
+        showPanel()
+      }
+    }
     if show == false { hidePanel() }
+  }
+
+  private func startPresentationTransition(to destination: NSRect, duration: TimeInterval) {
+    presentationTimer?.invalidate()
+    let transition = PresentationTransition(start: frame, end: destination,
+      startTime: ProcessInfo.processInfo.systemUptime, duration: duration)
+    let entering = presentationTransition == nil
+    presentationTransition = transition
+    if entering { pointerController?.view.alphaValue = 0.48 }
+    layoutPresentationContent(transition)
+    let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+      guard let self else { timer.invalidate(); return }
+      self.advancePresentationTransition()
+    }
+    presentationTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  private func advancePresentationTransition() {
+    guard let transition = presentationTransition else { return }
+    let time = (ProcessInfo.processInfo.systemUptime - transition.startTime) / transition.duration
+    if time >= 1 || prefersReducedWindowMotion {
+      stopPresentationTransition(settle: true)
+      return
+    }
+    let progress = 1 - pow(1 - time, 2.4)
+    func blend(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * progress }
+    let start = transition.start
+    let end = transition.end
+    setFrame(NSRect(x: blend(start.minX, end.minX), y: blend(start.minY, end.minY),
+                    width: blend(start.width, end.width), height: blend(start.height, end.height)),
+             display: true)
+    layoutPresentationContent(transition)
+    if let view = pointerController?.view { view.alphaValue = max(view.alphaValue, 0.48 + 0.52 * progress) }
+  }
+
+  private func layoutPresentationContent(_ transition: PresentationTransition) {
+    guard presentation == .settings, let view = pointerController?.view,
+          let bounds = view.superview?.bounds else { return }
+    // Clip the settled management layout while the window grows. Flutter never
+    // has to lay out the toolbar's page inside a 194-point-high panel.
+    let size = contentRect(forFrameRect: transition.end).size
+    view.autoresizingMask = []
+    view.frame = NSRect(x: (bounds.width - size.width) / 2, y: bounds.height - size.height,
+                        width: size.width, height: size.height)
+  }
+
+  private func stopPresentationTransition(settle: Bool = false) {
+    guard let transition = presentationTransition else { return }
+    presentationTimer?.invalidate()
+    presentationTimer = nil
+    presentationTransition = nil
+    if settle { setFrame(transition.end, display: true) }
+    if let view = pointerController?.view, let surface = view.superview {
+      view.autoresizingMask = [.width, .height]
+      view.frame = surface.bounds
+      view.alphaValue = 1
+    }
+    if settle {
+      if presentation == .settings { contentMinSize = NSSize(width: 800, height: 560) }
+      invalidateShadow()
+    }
+  }
+
+  private func installManagementToolbar() {
+    let navigation = NSToolbar(identifier: "kownload.management")
+    navigation.delegate = self
+    navigation.displayMode = .iconOnly
+    if #available(macOS 13.0, *) {
+      navigation.centeredItemIdentifiers = [ManagementToolbar.sections]
+    } else {
+      navigation.centeredItemIdentifier = ManagementToolbar.sections
+    }
+    toolbar = navigation
+    updateManagementToolbar()
+  }
+
+  private func updateManagementToolbar() {
+    guard presentation == .settings, let toolbar else { return }
+    sectionControl?.selectedSegment = ManagementToolbar.destinations.firstIndex(of: toolbarSection) ?? 1
+    let taskItems = [ManagementToolbar.search, ManagementToolbar.newTask]
+    if toolbarSection == "tasks" {
+      for id in taskItems where !toolbar.items.contains(where: { $0.itemIdentifier == id }) {
+        toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
+      }
+    } else {
+      searchItem?.endSearchInteraction()
+      for (index, item) in toolbar.items.enumerated().reversed()
+          where taskItems.contains(item.itemIdentifier) {
+        toolbar.removeItem(at: index)
+      }
+    }
+    sectionControl?.isEnabled = !toolbarModal
+    for item in toolbar.items where item.itemIdentifier != .flexibleSpace {
+      item.autovalidates = false
+      item.isEnabled = !toolbarModal
+    }
+    focusToolbarSearchIfReady()
+  }
+
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [ManagementToolbar.back, .flexibleSpace, ManagementToolbar.sections,
+     ManagementToolbar.search, ManagementToolbar.newTask]
+  }
+
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [ManagementToolbar.back, .flexibleSpace, ManagementToolbar.sections, .flexibleSpace]
+  }
+
+  func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+               willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    switch id {
+    case ManagementToolbar.back, ManagementToolbar.newTask:
+      let isBack = id == ManagementToolbar.back
+      let label = isBack ? "返回轻面板" : "新建下载"
+      let item = NSToolbarItem(itemIdentifier: id)
+      item.label = label
+      item.toolTip = label
+      item.image = NSImage(systemSymbolName: isBack ? "chevron.backward" : "plus",
+                           accessibilityDescription: label)
+      item.target = self
+      item.action = isBack ? #selector(returnToPanel) : #selector(newTask)
+      return item
+    case ManagementToolbar.sections:
+      let control = NSSegmentedControl(labels: ManagementToolbar.labels, trackingMode: .selectOne,
+                                       target: self, action: #selector(selectToolbarSection(_:)))
+      control.setAccessibilityLabel("主导航")
+      control.selectedSegment = ManagementToolbar.destinations.firstIndex(of: toolbarSection) ?? 1
+      let item = NSToolbarItem(itemIdentifier: id)
+      item.label = "主导航"
+      item.view = control
+      sectionControl = control
+      return item
+    case ManagementToolbar.search:
+      let item = NSSearchToolbarItem(itemIdentifier: id)
+      item.label = "搜索下载"
+      item.toolTip = "搜索下载"
+      item.preferredWidthForSearchField = 190
+      let field = NSSearchField()
+      field.placeholderString = "搜索下载"
+      field.setAccessibilityLabel("搜索下载")
+      field.stringValue = toolbarSearchText
+      field.target = self
+      field.action = #selector(changeToolbarQuery(_:))
+      field.sendsSearchStringImmediately = true
+      item.searchField = field
+      searchItem = item
+      return item
+    default:
+      return nil
+    }
+  }
+
+  @objc private func returnToPanel() { openPanel() }
+
+  @objc private func selectToolbarSection(_ control: NSSegmentedControl) {
+    let index = control.selectedSegment
+    guard !toolbarModal, ManagementToolbar.destinations.indices.contains(index) else { return }
+    appearanceChannel?.invokeMethod("command", arguments: "section:" + ManagementToolbar.destinations[index])
+  }
+
+  @objc private func changeToolbarQuery(_ field: NSSearchField) {
+    guard field === searchItem?.searchField, field.stringValue != toolbarSearchText else { return }
+    toolbarSearchText = field.stringValue
+    appearanceChannel?.invokeMethod("toolbarSearch", arguments: toolbarSearchText)
+  }
+
+  private func focusToolbarSearchIfReady() {
+    guard toolbarSearchRequested, toolbarSection == "tasks", !toolbarModal,
+          let searchItem, searchItem.toolbar === toolbar else { return }
+    toolbarSearchRequested = false
+    searchItem.beginSearchInteraction()
   }
 
   private func positionPanel() {
@@ -392,9 +622,16 @@ class MainFlutterWindow: NSWindow {
     setFrameOrigin(NSPoint(x: area.midX - frame.width / 2, y: area.maxY - frame.height - 64))
   }
 
-  func showPanel() {
+  var prefersReducedWindowMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  var shouldAnimateWindow: Bool {
+    alphaValue > 0.01 && !prefersReducedWindowMotion
+  }
+
+  func showPanel() { showPanel(reposition: presentationTransition == nil) }
+
+  private func showPanel(reposition: Bool) {
     if isMiniaturized { deminiaturize(nil) }
-    if presentation == .panel { positionPanel() }
+    if presentation == .panel && reposition { positionPanel() }
     NSApp.unhide(nil)
     NSApp.activate(ignoringOtherApps: true)
     makeKeyAndOrderFront(nil)
@@ -507,6 +744,7 @@ class MainFlutterWindow: NSWindow {
   }
   override func orderOut(_ sender: Any?) {
     super.orderOut(sender)
+    stopPresentationTransition(settle: true)
     pointerRouter.reset()
     publishVisibility()
   }
@@ -538,10 +776,41 @@ class MainFlutterWindow: NSWindow {
       let availableHeight = (screen ?? NSScreen.main)?.visibleFrame.height ?? (height + 80)
       panelSize.height = min(height, max(180, availableHeight - 80))
       if presentation == .panel {
-        let top = frame.maxY
-        setContentSize(panelSize)
-        setFrameOrigin(NSPoint(x: frame.minX, y: top - frame.height))
-        invalidateShadow()
+        let anchor = presentationTransition?.end ?? frame
+        let top = anchor.maxY
+        let targetFrame = frameRect(forContentRect: NSRect(origin: .zero, size: panelSize))
+        let anchored = NSRect(x: anchor.minX, y: top - targetFrame.height,
+                              width: targetFrame.width, height: targetFrame.height)
+        if presentationTransition != nil {
+          if abs(anchor.height - anchored.height) > 1 {
+            startPresentationTransition(to: anchored, duration: 0.16)
+          }
+        } else if isVisible && shouldAnimateWindow && abs(frame.height - anchored.height) > 1 {
+          NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+            ctx.allowsImplicitAnimation = true
+            self.animator().setFrame(anchored, display: true)
+          }, completionHandler: { [weak self] in
+            self?.invalidateShadow()
+          })
+        } else {
+          setContentSize(panelSize)
+          setFrameOrigin(NSPoint(x: frame.minX, y: top - frame.height))
+          invalidateShadow()
+        }
+      }
+      result(nil)
+    case "haptic":
+      if alphaValue > 0.01 {
+        let style = args["style"] as? String ?? "alignment"
+        let pattern: NSHapticFeedbackManager.FeedbackPattern
+        switch style {
+        case "generic": pattern = .generic
+        case "levelChange": pattern = .levelChange
+        default: pattern = .alignment
+        }
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
       }
       result(nil)
     case "show": showPanel(); result(nil)
@@ -560,7 +829,8 @@ class MainFlutterWindow: NSWindow {
       let status = hotKey.register(keyCode: code, modifiers: modifiers)
       result(["registered": status == noErr, "status": Int(status)])
     case "getState":
-      let size = contentView?.bounds.size ?? .zero
+      let size = presentationTransition.map { contentRect(forFrameRect: $0.end).size }
+        ?? contentView?.bounds.size ?? .zero
       result(["visible": visibleToUser, "mode": presentation.rawValue,
               "width": size.width, "height": size.height])
     case "chooseDirectory", "chooseFiles":
@@ -595,7 +865,13 @@ class MainFlutterWindow: NSWindow {
       }
       choose(with: picker) { urls in
         guard let urls = urls, !urls.isEmpty else { result(nil); return }
-        result(directories ? urls[0].path : urls.map { $0.path })
+        if directories {
+          let selectedPath: String = urls[0].path
+          result(selectedPath)
+        } else {
+          let selectedPaths: [String] = urls.map { $0.path }
+          result(selectedPaths)
+        }
       }
     case "getShowInDock": result(DockPreference.showInDock())
     case "setShowInDock":
@@ -670,8 +946,20 @@ class MainFlutterWindow: NSWindow {
     switch call.method {
     case "appearance": result(appearanceValues())
     case "toolbar":
-      appearance = NSAppearance(named: args["dark"] as? Bool == true ? .darkAqua : .aqua)
-      rebuildSurface()
+      let name: NSAppearance.Name = args["dark"] as? Bool == true ? .darkAqua : .aqua
+      if appearance?.name != name {
+        appearance = NSAppearance(named: name)
+        rebuildSurface()
+      }
+      if let section = args["section"] as? String, ManagementToolbar.destinations.contains(section) {
+        toolbarSection = section
+      }
+      toolbarModal = args["modal"] as? Bool == true
+      updateManagementToolbar()
+      result(nil)
+    case "focusToolbarSearch":
+      toolbarSearchRequested = true
+      focusToolbarSearchIfReady()
       result(nil)
     // The panel channel exclusively owns presentation. Legacy Dart layout
     // messages cannot recreate old overlapping materials or constraints.
@@ -679,10 +967,43 @@ class MainFlutterWindow: NSWindow {
     case "symbol":
       let name = args["name"] as? String ?? ""
       let size = (args["size"] as? NSNumber)?.doubleValue ?? 36
+      let weightName = args["weight"] as? String ?? "regular"
+      let weight: NSFont.Weight
+      switch weightName {
+      case "light": weight = .light
+      case "medium": weight = .medium
+      case "semibold": weight = .semibold
+      case "bold": weight = .bold
+      default: weight = .regular
+      }
       guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil),
-            let styled = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: CGFloat(size), weight: .regular)),
+            let styled = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: CGFloat(size), weight: weight)),
             let data = styled.tiffRepresentation, let rep = NSBitmapImageRep(data: data),
             let png = rep.representation(using: .png, properties: [:]) else { result(nil); return }
+      result(FlutterStandardTypedData(bytes: png))
+    case "fileIcon":
+      let ext = (args["ext"] as? String ?? "").lowercased()
+      let folder = args["folder"] as? Bool == true
+      let px = max(16, min(128, Int(((args["size"] as? NSNumber)?.doubleValue ?? 64).rounded())))
+      let icon: NSImage
+      if #available(macOS 11.0, *) {
+        let type: UTType = folder ? .folder : (ext.isEmpty ? .data : (UTType(filenameExtension: ext) ?? .data))
+        icon = NSWorkspace.shared.icon(for: type)
+      } else {
+        icon = NSWorkspace.shared.icon(forFileType: folder ? NSFileTypeForHFSTypeCode(OSType(kGenericFolderIcon)) : ext)
+      }
+      guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+      ) else { result(nil); return }
+      rep.size = NSSize(width: px, height: px)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      NSGraphicsContext.current?.imageInterpolation = .high
+      icon.draw(in: NSRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .sourceOver, fraction: 1.0)
+      NSGraphicsContext.restoreGraphicsState()
+      guard let png = rep.representation(using: .png, properties: [:]) else { result(nil); return }
       result(FlutterStandardTypedData(bytes: png))
     default: result(FlutterMethodNotImplemented)
     }
@@ -759,17 +1080,25 @@ class MainFlutterWindow: NSWindow {
   @objc private func openSettings() { sendPanelEvent?("command", "settings") }
   @objc private func toggleSidebar() { appearanceChannel?.invokeMethod("command", arguments: "sidebar") }
   @objc private func searchTasks() { focusFlutter(); appearanceChannel?.invokeMethod("command", arguments: "search") }
-  @objc private func selectAllItems() { appearanceChannel?.invokeMethod("command", arguments: "selectAll") }
+  @objc private func selectAllItems() {
+    if let editor = searchItem?.searchField.currentEditor(), firstResponder === editor {
+      editor.selectAll(nil)
+      return
+    }
+    appearanceChannel?.invokeMethod("command", arguments: "selectAll")
+  }
 
   private func appearanceValues() -> [String: Bool] {
     let supportsGlass: Bool
     if #available(macOS 26.0, *) { supportsGlass = true } else { supportsGlass = false }
     return ["reduceTransparency": NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
             "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            "supportsGlass": supportsGlass]
+            "supportsGlass": supportsGlass,
+            "nativeToolbar": true]
   }
 
   deinit {
+    presentationTimer?.invalidate()
     hotKey.unregister()
     for (center, observer) in observers { center.removeObserver(observer) }
   }

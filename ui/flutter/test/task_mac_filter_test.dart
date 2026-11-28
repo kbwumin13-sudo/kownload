@@ -72,6 +72,33 @@ void main() {
     expect(filterMacTasks(tasks, 1, 'archive'), isEmpty);
   });
 
+  testWidgets('native toolbar search filters the current task segment',
+      (tester) async {
+    if (!Platform.isMacOS) return;
+    final appearance = MacAppearance.state.value;
+    addTearDown(() {
+      MacAppearance.state.value = appearance;
+      MacAppearance.toolbarSearchQuery.value = '';
+      Get.reset();
+    });
+    MacAppearance.state.value = const MacAppearanceState(nativeToolbar: true);
+    Get.put<AppController>(_FakeAppController());
+    Get.put<TaskController>(TaskController());
+    Get.put<MacTaskListController>(_FakeMacTaskListController(tasks));
+    await tester.pumpWidget(const GetMaterialApp(home: Scaffold(body: TaskView())));
+    await tester.pump();
+    expect(find.byType(CupertinoTextField), findsNothing);
+    expect(find.text('Archive.ZIP'), findsOneWidget);
+    MacAppearance.toolbarSearchQuery.value = 'missing';
+    await tester.pump();
+    expect(find.text('Archive.ZIP'), findsNothing);
+    expect(find.text('没有匹配的任务'), findsOneWidget);
+    MacAppearance.toolbarSearchQuery.value = 'two';
+    await tester.pump();
+    expect(find.text('Video'), findsOneWidget);
+    expect(find.text('Archive.ZIP'), findsNothing);
+  });
+
   test('macOS selection keeps an anchor across ranges and keyboard moves', () {
     final list = _FakeMacTaskListController(tasks);
     final ids = tasks.map((task) => task.id).toList();

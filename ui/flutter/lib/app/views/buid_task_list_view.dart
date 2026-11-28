@@ -1,11 +1,9 @@
-import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:gopeed/macos/mac_panel.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_context_menu/flutter_context_menu.dart';
 import 'package:get/get.dart';
-import 'package:styled_widget/styled_widget.dart';
 
 import '../../api/api.dart';
 import '../../api/model/request.dart';
@@ -19,6 +17,8 @@ import '../../util/util.dart';
 import 'package:gopeed/macos/mac_widgets.dart';
 import 'package:gopeed/macos/mac_glass.dart';
 import 'package:gopeed/macos/mac_appearance.dart';
+import '../../theme/apple_motion.dart';
+import '../../theme/liquid_glass.dart';
 import 'package:flutter/gestures.dart';
 import '../modules/app/controllers/app_controller.dart';
 import '../modules/task/controllers/task_controller.dart';
@@ -26,7 +26,6 @@ import '../modules/task/controllers/task_downloaded_controller.dart';
 import '../modules/task/controllers/task_downloading_controller.dart';
 import '../modules/task/views/task_view.dart';
 import '../routes/app_pages.dart';
-import 'file_icon.dart';
 import 'mac_task_failure.dart';
 
 /// Compact diagnostics for a running row: streams in use against the limit,
@@ -59,34 +58,50 @@ class BuildTaskListView extends GetView {
     if (macos && Util.isMacos()) {
       return buildTaskList(context, tasks);
     }
-    return Scaffold(
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          if (Util.isMacos()) {
-            MacPanel.showPanel();
-          } else {
-            Get.rootDelegate.toNamed(Routes.CREATE);
-          }
-        },
-        tooltip: 'create'.tr,
-        child: const Icon(Icons.add),
-      ),
-      body: Obx(() {
-        return buildTaskList(context, tasks);
-      }),
-    );
+    return Obx(() {
+      if (tasks.isEmpty) {
+        return LiquidEmptyState(
+          icon: CupertinoIcons.arrow_down_to_line,
+          title: 'noTasks'.tr == 'noTasks' ? '暂无任务' : 'noTasks'.tr,
+          action: LiquidPillButton(
+            primary: true,
+            height: 30,
+            onPressed: () => Get.rootDelegate.toNamed(Routes.CREATE),
+            child: Text('create'.tr),
+          ),
+        );
+      }
+      return buildTaskList(context, tasks);
+    });
   }
 
   Widget buildTaskList(BuildContext context, tasks) {
-    return ListView.builder(
-      padding: macos ? const EdgeInsets.fromLTRB(10, 8, 10, 12) : null,
-      itemCount: tasks.length + (macos ? 0 : 1),
-      itemBuilder: (context, index) {
-        if (index == tasks.length) {
-          return const SizedBox(height: 75);
-        }
-        return item(context, tasks[index]);
-      },
+    if (macos) {
+      return ListView.builder(
+        physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics()),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+        itemCount: tasks.length,
+        itemBuilder: (context, index) => item(context, tasks[index]),
+      );
+    }
+    final isNarrow = MediaQuery.sizeOf(context).width < 600;
+    final palette = LiquidPalette.of(context);
+    return ListView.separated(
+      physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics()),
+      padding: EdgeInsets.fromLTRB(
+        isNarrow ? 10 : 16,
+        10,
+        isNarrow ? 10 : 16,
+        isNarrow ? 96 : 20,
+      ),
+      itemCount: tasks.length,
+      separatorBuilder: (context, index) => Padding(
+        padding: const EdgeInsets.only(left: 52, right: 10),
+        child: Divider(color: palette.hairline, height: 1, thickness: .5),
+      ),
+      itemBuilder: (context, index) => item(context, tasks[index]),
     );
   }
 
@@ -339,74 +354,6 @@ class BuildTaskListView extends GetView {
           },
         ),
       );
-    }
-
-    List<Widget> buildActions() {
-      final list = <Widget>[];
-      if (isDone()) {
-        list.add(
-          IconButton(
-            icon: const Icon(Icons.folder_open),
-            onPressed: () {
-              task.explorer();
-            },
-          ),
-        );
-      } else {
-        if (isRunning()) {
-          list.add(
-            IconButton(
-              icon: const Icon(Icons.pause),
-              onPressed: () async {
-                try {
-                  await pauseTask(task.id);
-                } catch (e) {
-                  showErrorMessage(e);
-                }
-              },
-            ),
-          );
-        } else {
-          list.add(
-            task.protocol == Protocol.http &&
-                    task.status == Status.error &&
-                    task.handoff?.blocked != true
-                ? HttpTaskRetryButton(
-                    key: ValueKey('retry-${task.id}'),
-                    task: task,
-                    legacyContinue: () => continueTask(task.id),
-                    refresh: () async {
-                      await taskListController.getTasksState();
-                    },
-                    notice: (message) => showMessage('重试', message))
-                : IconButton(
-                    icon: const Icon(Icons.play_arrow),
-                    onPressed: () async {
-                      try {
-                        if (task.handoff?.blocked == true) {
-                          final result = await Get.find<AppController>()
-                              .checkBrowserHandoff(task);
-                          showMessage('浏览器交接', result.message);
-                        } else {
-                          await continueTask(task.id);
-                        }
-                      } catch (e) {
-                        showErrorMessage(e);
-                      }
-                    },
-                  ),
-          );
-        }
-      }
-      list.add(
-        IconButton(
-          icon: const Icon(Icons.delete),
-          onPressed: () {
-            showDeleteDialog([task.id]);
-          },
-        ),
-      );
-      return list;
     }
 
     double getProgress() {
@@ -703,461 +650,608 @@ class BuildTaskListView extends GetView {
         taskController.selectTask.value = task;
       }
 
+      Widget rowAction({
+        required String tooltip,
+        required String symbol,
+        required IconData fallback,
+        required Color color,
+        required VoidCallback? onPressed,
+      }) =>
+          Tooltip(
+            message: tooltip,
+            child: ApplePressable(
+              radius: 999,
+              padding: const EdgeInsets.all(6),
+              hoverColor: isSelect()
+                  ? Colors.white.withValues(alpha: .16)
+                  : colors.hoverFill,
+              onPressed: onPressed,
+              child: AppleSymbolMorph(
+                child: MacSymbol(
+                  symbol,
+                  key: ValueKey(symbol),
+                  fallback: fallback,
+                  size: 15,
+                  weight: 'medium',
+                  color:
+                      onPressed == null ? color.withValues(alpha: .38) : color,
+                ),
+              ),
+            ),
+          );
+
       return ContextMenuRegion(
         contextMenu: contextMenu,
         child: Obx(
-          () => Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            decoration: BoxDecoration(
-              color: isSelect() ? colors.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Listener(
-              onPointerDown: (event) {
-                if (event.buttons & kPrimaryMouseButton != 0) {
-                  selectRow(pointer: true);
-                }
-              },
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () {
-                  if (taskController.selectTask.value?.id != task.id) {
-                    selectRow();
-                  }
-                },
-                onDoubleTap: task.open,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 30,
-                        height: 32,
-                        child: MacSymbol(
-                            isFolderTask() ? 'folder.fill' : 'doc.text',
-                            fallback:
-                                fileIcon(task.name, isFolder: isFolderTask()),
-                            size: 25,
-                            color: isFolderTask()
-                                ? (isSelect() ? Colors.white : colors.accent)
-                                : (isSelect()
-                                    ? Colors.white
-                                    : colors.secondary)),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+          () {
+            final selected = isSelect();
+            return AppleHoverSurface(
+              builder: (context, hovered) => AnimatedContainer(
+                duration: AppleMotion.duration(context, AppleMotion.fast),
+                curve: AppleMotion.snappy,
+                margin: const EdgeInsets.symmetric(vertical: 1.5),
+                constraints: const BoxConstraints(minHeight: 62),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? colors.accent
+                      : (hovered ? colors.hoverFill : Colors.transparent),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Listener(
+                  onPointerDown: (event) {
+                    if (event.buttons & kPrimaryMouseButton != 0) {
+                      selectRow(pointer: true);
+                    }
+                  },
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      if (taskController.selectTask.value?.id != task.id) {
+                        selectRow();
+                      }
+                    },
+                    onDoubleTap: task.open,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                      child: Row(
+                        children: [
+                          MacFileIcon(
+                            name: task.name,
+                            isFolder: isFolderTask(),
+                            size: 32,
+                            fallbackColor: selected
+                                ? Colors.white
+                                : (task.status == Status.error
+                                    ? colors.danger
+                                    : colors.secondary),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    task.name,
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        task.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: selected
+                                              ? Colors.white
+                                              : colors.text,
+                                          fontSize: 13.5,
+                                          letterSpacing: -0.1,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    if (appController
+                                            .pendingUpdateTask.value?.id ==
+                                        task.id)
+                                      Tooltip(
+                                        message: 'updateUrlListeningTip'.tr,
+                                        child: Icon(
+                                          Icons.hearing,
+                                          size: 14,
+                                          color: selected
+                                              ? Colors.white
+                                              : colors.accent,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                if (!isDone() &&
+                                    task.handoff?.blocked != true &&
+                                    (isRunning() ||
+                                        task.progress.downloaded > 0)) ...[
+                                  const SizedBox(height: 5),
+                                  AppleSmoothProgress(
+                                    value: getProgress()
+                                        .clamp(0.0, 1.0)
+                                        .toDouble(),
+                                    height: 3,
+                                    highlighted: selected,
+                                    color: selected
+                                        ? Colors.white
+                                        : (task.status == Status.error
+                                            ? colors.danger
+                                            : (isRunning()
+                                                ? colors.accent
+                                                : colors.secondary
+                                                    .withValues(alpha: .36))),
+                                    trackColor: selected
+                                        ? Colors.white.withValues(alpha: .28)
+                                        : colors.hairline,
+                                  ),
+                                ],
+                                if (task.progress.extractStatus ==
+                                    ExtractStatus.extracting) ...[
+                                  const SizedBox(height: 4),
+                                  AppleSmoothProgress(
+                                    value: (task.progress.extractProgress / 100)
+                                        .clamp(0.0, 1.0)
+                                        .toDouble(),
+                                    height: 2.5,
+                                    highlighted: selected,
+                                    color: selected
+                                        ? Colors.white
+                                        : colors.success,
+                                  ),
+                                ],
+                                const SizedBox(height: 4),
+                                if (task.status == Status.error &&
+                                    httpCompletion == null &&
+                                    task.diskImageStatusKey == null)
+                                  MacTaskFailure(
+                                      key: ValueKey('failure-${task.id}'),
+                                      task: task,
+                                      stage: macList!.recovery.stage(task),
+                                      afterLinkUpdate:
+                                          macList.recovery.isLinkUpdate(task),
+                                      suffix: getProgressText(),
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: selected
+                                              ? Colors.white
+                                              : colors.danger))
+                                else
+                                  Text(
+                                    [
+                                      if (macList!.recovery.stage(task)
+                                          case final stage?)
+                                        stage.label,
+                                      task.diskImageStatusKey?.tr ?? status,
+                                      getProgressText(),
+                                      getPercentText(),
+                                      if (isRunning() && task.progress.speed > 0)
+                                        '${Util.fmtByte(task.progress.speed)}/s',
+                                      if (getEtaText().isNotEmpty)
+                                        '剩余 ${getEtaText()}',
+                                      if (isRunning())
+                                        streamsLabel((taskListController
+                                                as MacTaskListController)
+                                            .stats[task.id]),
+                                      if (extraction.isNotEmpty) extraction,
+                                    ]
+                                        .where((part) => part.isNotEmpty)
+                                        .join(' · '),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: isSelect()
-                                          ? Colors.white
-                                          : colors.text,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w400,
-                                    ),
-                                  ),
-                                ),
-                                if (appController.pendingUpdateTask.value?.id ==
-                                    task.id)
-                                  Tooltip(
-                                    message: 'updateUrlListeningTip'.tr,
-                                    child: Icon(
-                                      Icons.hearing,
-                                      size: 15,
-                                      color: isSelect()
-                                          ? Colors.white
-                                          : colors.accent,
+                                      color: selected
+                                          ? Colors.white.withValues(alpha: .85)
+                                          : task.status == Status.error
+                                              ? colors.danger
+                                              : colors.secondary
+                                                  .withValues(alpha: .84),
+                                      fontSize: 11.5,
+                                      letterSpacing: 0.02,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures()
+                                      ],
                                     ),
                                   ),
                               ],
                             ),
-                            const SizedBox(height: 3),
-                            if (task.status == Status.error &&
-                                httpCompletion == null &&
-                                task.diskImageStatusKey == null)
-                              MacTaskFailure(
-                                  key: ValueKey('failure-${task.id}'),
-                                  task: task,
-                                  stage: macList!.recovery.stage(task),
-                                  afterLinkUpdate:
-                                      macList.recovery.isLinkUpdate(task),
-                                  suffix: getProgressText(),
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: isSelect()
-                                          ? Colors.white
-                                          : CupertinoColors.systemRed))
-                            else
-                              Text(
-                                [
-                                  if (macList!.recovery.stage(task)
-                                      case final stage?)
-                                    stage.label,
-                                  task.diskImageStatusKey?.tr ?? status,
-                                  getProgressText(),
-                                  getPercentText(),
-                                  if (isRunning())
-                                    streamsLabel((taskListController
-                                            as MacTaskListController)
-                                        .stats[task.id]),
-                                  if (extraction.isNotEmpty) extraction,
-                                ].where((part) => part.isNotEmpty).join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: isSelect()
-                                      ? Colors.white.withValues(alpha: .82)
-                                      : task.status == Status.error
-                                          ? CupertinoColors.systemRed
-                                          : colors.secondary,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            if (!isDone() &&
-                                task.handoff?.blocked != true &&
-                                (isRunning() ||
-                                    task.progress.downloaded > 0)) ...[
-                              const SizedBox(height: 6),
-                              LinearProgressIndicator(
-                                value: getProgress().clamp(0.0, 1.0).toDouble(),
-                                minHeight: 2,
-                                borderRadius: BorderRadius.circular(1),
-                                backgroundColor: colors.border,
-                                color:
-                                    isSelect() ? Colors.white : colors.accent,
-                              ),
-                            ],
-                            if (task.progress.extractStatus ==
-                                ExtractStatus.extracting) ...[
-                              const SizedBox(height: 3),
-                              LinearProgressIndicator(
-                                value: (task.progress.extractProgress / 100)
-                                    .clamp(0.0, 1.0)
-                                    .toDouble(),
-                                minHeight: 2,
-                                color:
-                                    isSelect() ? Colors.white : colors.accent,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 100,
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                  isRunning()
-                                      ? '${Util.fmtByte(task.progress.speed)}/s'
-                                      : '',
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color: isSelect()
-                                          ? Colors.white
-                                          : colors.text,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures()
-                                      ])),
-                              if (getEtaText().isNotEmpty)
-                                Text('剩余 ${getEtaText()}',
-                                    maxLines: 1,
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        color: isSelect()
-                                            ? Colors.white
-                                                .withValues(alpha: .82)
-                                            : colors.secondary)),
-                            ]),
-                      ),
-                      const SizedBox(width: 8),
-                      if (task.status == Status.error)
-                        IconButton(
-                          tooltip: 'taskRecoveryDetails'.tr,
-                          color: isSelect() ? Colors.white : colors.secondary,
-                          icon: const Icon(Icons.info_outline, size: 17),
-                          onPressed: openRecovery,
-                        ),
-                      if (isDone())
-                        IconButton(
-                          color: isSelect() ? Colors.white : colors.secondary,
-                          tooltip: 'downloadPath'.tr,
-                          icon: const Icon(Icons.folder_open, size: 18),
-                          onPressed: task.explorer,
-                        )
-                      else if (task.protocol == Protocol.http &&
-                          task.status == Status.error &&
-                          task.handoff?.blocked != true)
-                        HttpTaskRetryButton(
-                            key: ValueKey('retry-${task.id}'),
-                            task: task,
-                            feedback: macList.recovery,
-                            color: isSelect() ? Colors.white : colors.secondary,
-                            legacyContinue: () => continueTask(task.id,
-                                distinguishRejection: true),
-                            refresh: () async {
-                              await taskListController.getTasksState();
-                            },
-                            notice: (message) =>
-                                showMessage('httpRetry'.tr, message))
-                      else if (task.status == Status.error &&
-                          task.handoff?.blocked != true &&
-                          (task.protocol == Protocol.media ||
-                              task.protocol == Protocol.netdisk))
-                        IconButton(
-                          tooltip: (canSyncTaskLogin(task)
-                                  ? 'taskRecoverySyncDrive'
-                                  : 'httpRetry')
-                              .tr,
-                          color: isSelect() ? Colors.white : colors.secondary,
-                          icon: Icon(
-                              canSyncTaskLogin(task)
-                                  ? Icons.login
-                                  : Icons.refresh,
-                              size: 18),
-                          onPressed: macList.recovery.blocksWrite(task)
-                              ? null
-                              : () {
-                                  if (canSyncTaskLogin(task)) {
-                                    openTaskLogin(task);
-                                  } else {
-                                    continueFailedTask(task, macList.recovery,
-                                        taskListController.getTasksState);
-                                  }
-                                },
-                        )
-                      else
-                        IconButton(
-                          color: isSelect() ? Colors.white : colors.secondary,
-                          tooltip: task.handoff?.blocked == true
-                              ? '检查交接'
-                              : isRunning()
-                                  ? 'pause'.tr
-                                  : 'continue'.tr,
-                          icon: Icon(
-                            task.handoff?.blocked == true
-                                ? Icons.refresh
-                                : isRunning()
-                                    ? Icons.pause
-                                    : Icons.play_arrow,
-                            size: 18,
                           ),
-                          onPressed: !isRunning() &&
-                                  task.handoff?.blocked != true &&
-                                  (macList.recovery.blocksWrite(task) ||
-                                      hasUnconfirmedHttpRetry(task))
-                              ? null
-                              : () async {
-                                  try {
-                                    if (isRunning()) {
-                                      await pauseTask(task.id);
-                                    } else {
-                                      if (task.handoff?.blocked == true) {
-                                        final result = await Get.find<AppController>()
-                                            .checkBrowserHandoff(task);
-                                        showMessage('浏览器交接', result.message);
+                          const SizedBox(width: 10),
+                          if (task.status == Status.error)
+                            rowAction(
+                              tooltip: 'taskRecoveryDetails'.tr,
+                              symbol: 'info.circle',
+                              fallback: CupertinoIcons.info_circle,
+                              color: selected ? Colors.white : colors.secondary,
+                              onPressed: openRecovery,
+                            ),
+                          if (isDone())
+                            rowAction(
+                              tooltip: 'downloadPath'.tr,
+                              symbol: 'folder',
+                              fallback: CupertinoIcons.folder,
+                              color: selected ? Colors.white : colors.secondary,
+                              onPressed: task.explorer,
+                            )
+                          else if (task.protocol == Protocol.http &&
+                              task.status == Status.error &&
+                              task.handoff?.blocked != true)
+                            HttpTaskRetryButton(
+                                key: ValueKey('retry-${task.id}'),
+                                task: task,
+                                feedback: macList.recovery,
+                                color:
+                                    selected ? Colors.white : colors.secondary,
+                                legacyContinue: () => continueTask(task.id,
+                                    distinguishRejection: true),
+                                refresh: () async {
+                                  await taskListController.getTasksState();
+                                },
+                                notice: (message) =>
+                                    showMessage('httpRetry'.tr, message))
+                          else if (task.status == Status.error &&
+                              task.handoff?.blocked != true &&
+                              (task.protocol == Protocol.media ||
+                                  task.protocol == Protocol.netdisk))
+                            rowAction(
+                              tooltip: (canSyncTaskLogin(task)
+                                      ? 'taskRecoverySyncDrive'
+                                      : 'httpRetry')
+                                  .tr,
+                              symbol: canSyncTaskLogin(task)
+                                  ? 'person.crop.circle'
+                                  : 'arrow.clockwise',
+                              fallback: canSyncTaskLogin(task)
+                                  ? CupertinoIcons.person_crop_circle
+                                  : CupertinoIcons.arrow_clockwise,
+                              color: selected ? Colors.white : colors.secondary,
+                              onPressed: macList.recovery.blocksWrite(task)
+                                  ? null
+                                  : () {
+                                      MacPanel.haptic('alignment');
+                                      if (canSyncTaskLogin(task)) {
+                                        openTaskLogin(task);
                                       } else {
-                                        await continueTask(task.id);
+                                        continueFailedTask(
+                                            task,
+                                            macList.recovery,
+                                            taskListController.getTasksState);
                                       }
-                                    }
-                                    await taskListController.getTasksState();
-                                  } catch (e) {
-                                    showErrorMessage(e);
-                                  }
-                              },
-                        ),
-                    ],
+                                    },
+                            )
+                          else
+                            rowAction(
+                              tooltip: task.handoff?.blocked == true
+                                  ? '检查交接'
+                                  : isRunning()
+                                      ? 'pause'.tr
+                                      : 'continue'.tr,
+                              symbol: task.handoff?.blocked == true
+                                  ? 'arrow.clockwise'
+                                  : isRunning()
+                                      ? 'pause.fill'
+                                      : 'play.fill',
+                              fallback: task.handoff?.blocked == true
+                                  ? CupertinoIcons.arrow_clockwise
+                                  : isRunning()
+                                      ? CupertinoIcons.pause_fill
+                                      : CupertinoIcons.play_fill,
+                              color: selected ? Colors.white : colors.secondary,
+                              onPressed: !isRunning() &&
+                                      task.handoff?.blocked != true &&
+                                      (macList.recovery.blocksWrite(task) ||
+                                          hasUnconfirmedHttpRetry(task))
+                                  ? null
+                                  : () async {
+                                      MacPanel.haptic('alignment');
+                                      try {
+                                        if (isRunning()) {
+                                          await pauseTask(task.id);
+                                        } else {
+                                          if (task.handoff?.blocked == true) {
+                                            final result = await Get.find<
+                                                    AppController>()
+                                                .checkBrowserHandoff(task);
+                                            showMessage(
+                                                '浏览器交接', result.message);
+                                          } else {
+                                            await continueTask(task.id);
+                                          }
+                                        }
+                                        await taskListController
+                                            .getTasksState();
+                                      } catch (e) {
+                                        showErrorMessage(e);
+                                      }
+                                    },
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       );
     }
 
+    final palette = LiquidPalette.of(context);
+    final extraction = getExtractionStatusText();
+
+    Widget quietAction({
+      required String tooltip,
+      required IconData icon,
+      required Color color,
+      required VoidCallback? onPressed,
+    }) =>
+        Tooltip(
+          message: tooltip,
+          child: ApplePressable(
+            radius: 999,
+            padding: const EdgeInsets.all(6),
+            hoverColor: isSelect()
+                ? Colors.white.withValues(alpha: .16)
+                : palette.hoverFill,
+            onPressed: onPressed,
+            child: AppleSymbolMorph(
+              child: Icon(
+                icon,
+                key: ValueKey(icon.codePoint),
+                size: 15.5,
+                color: onPressed == null ? color.withValues(alpha: .35) : color,
+              ),
+            ),
+          ),
+        );
+
     return ContextMenuRegion(
       contextMenu: contextMenu,
       child: Obx(
-        () => Card(
-          elevation: 4.0,
-          shape: isSelect()
-              ? RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8.0),
-                  side: BorderSide(
-                    color: Theme.of(context).colorScheme.primary,
-                    width: 2.0,
-                  ),
-                )
-              : null,
-          child: InkWell(
-            onTap: () {
-              taskController.scaffoldKey.currentState?.openEndDrawer();
-              taskController.selectTask.value = task;
-            },
-            onDoubleTap: () {
-              task.open();
-            },
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  title: Row(
-                    children: [
-                      Expanded(child: Text(task.name)),
-                      // Show pending update indicator
-                      if (appController.pendingUpdateTask.value?.id == task.id)
-                        Tooltip(
-                          message: 'updateUrlListeningTip'.tr,
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: Icon(
-                              Icons.hearing,
-                              size: 16,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  leading: Icon(
-                    fileIcon(
-                      task.name,
-                      isFolder: isFolderTask(),
-                      isBitTorrent: task.protocol == Protocol.bt,
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    // Left side: Progress text + Percentage
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              getProgressText(),
-                              style: Get.textTheme.bodyLarge?.copyWith(
-                                color: Get.theme.disabledColor,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          // Hide percentage on mobile
-                          if (!Util.isMobile() &&
-                              getPercentText().isNotEmpty) ...[
-                            const SizedBox(width: 4),
-                            Text(
-                              getPercentText(),
-                              style: Get.textTheme.bodyLarge?.copyWith(
-                                color: Get.theme.disabledColor,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ).padding(left: 18),
-                    ),
-                    // Right side: ETA + Speed + Actions
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+        () {
+          final selected = isSelect();
+          final isPendingUpdate =
+              appController.pendingUpdateTask.value?.id == task.id;
+          final showProgressBar = !isDone() &&
+              task.handoff?.blocked != true &&
+              (isRunning() || task.progress.downloaded > 0);
+          final statusText = task.handoff?.blocked == true
+              ? task.handoff!.label
+              : isDone()
+                  ? ''
+                  : isRunning()
+                      ? ''
+                      : task.status == Status.pause
+                          ? 'pause'.tr
+                          : task.status == Status.error
+                              ? 'error'.tr
+                              : '';
+
+          final metaLine = [
+            if (statusText.isNotEmpty) statusText,
+            getProgressText(),
+            if (isRunning() && task.progress.speed > 0)
+              '${Util.fmtByte(task.progress.speed)}/s',
+            if (getEtaText().isNotEmpty) getEtaText(),
+            if (extraction.isNotEmpty) extraction,
+          ].where((part) => part.isNotEmpty).join(' · ');
+
+          return AppleHoverSurface(
+            builder: (context, hovered) => AnimatedContainer(
+              duration: AppleMotion.duration(context, AppleMotion.fast),
+              curve: AppleMotion.snappy,
+              margin: const EdgeInsets.symmetric(vertical: 1.5),
+              constraints: const BoxConstraints(minHeight: 58),
+              decoration: BoxDecoration(
+                color: selected
+                    ? palette.accent
+                    : (hovered ? palette.hoverFill : Colors.transparent),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    taskController.scaffoldKey.currentState?.openEndDrawer();
+                    taskController.selectTask.value = task;
+                  },
+                  onDoubleTap: () {
+                    task.open();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 9),
+                    child: Row(
                       children: [
-                        // Only show ETA on wider screens
-                        if (!Util.isMobile() && getEtaText().isNotEmpty) ...[
-                          Text(getEtaText(), style: Get.textTheme.titleSmall),
-                          Text(
-                            " | ",
-                            style: Get.textTheme.titleSmall?.copyWith(
-                              color: Get.theme.disabledColor,
-                              fontWeight: FontWeight.w300,
-                            ),
-                          ).padding(horizontal: 4),
-                        ],
-                        Text(
-                          "${Util.fmtByte(task.progress.speed)}/s",
-                          style: Get.textTheme.titleSmall,
+                        LiquidFileGlyph(
+                          name: task.name,
+                          isFolder: isFolderTask(),
+                          isBitTorrent: task.protocol == Protocol.bt,
+                          size: 30,
+                          color: selected
+                              ? Colors.white
+                              : (task.status == Status.error
+                                  ? palette.danger
+                                  : null),
                         ),
-                        ...buildActions(),
-                      ],
-                    ),
-                  ],
-                ),
-                isDone()
-                    ? Container()
-                    : LinearProgressIndicator(value: getProgress()),
-                // Extraction status row
-                if (task.progress.extractStatus != ExtractStatus.none)
-                  Builder(
-                    builder: (context) {
-                      final isExtracting = task.progress.extractStatus ==
-                          ExtractStatus.extracting;
-                      final isExtractDone =
-                          task.progress.extractStatus == ExtractStatus.done;
-                      final isWaitingParts = task.progress.extractStatus ==
-                          ExtractStatus.waitingParts;
-                      final statusColor = isExtracting
-                          ? Get.theme.colorScheme.primary
-                          : (isExtractDone
-                              ? Colors.green
-                              : isWaitingParts
-                                  ? Colors.orange
-                                  : Colors.red);
-                      return Column(
-                        children: [
-                          Row(
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    Icon(
-                                      isExtracting
-                                          ? Icons.unarchive
-                                          : (isExtractDone
-                                              ? Icons.check_circle
-                                              : Icons.error),
-                                      size: 16,
-                                      color: statusColor,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      getExtractionStatusText(),
-                                      style: Get.textTheme.bodySmall?.copyWith(
-                                        color: statusColor,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      task.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: LiquidType.rowTitle(
+                                        selected ? Colors.white : palette.text,
                                       ),
                                     ),
-                                  ],
-                                ).padding(left: 18),
+                                  ),
+                                  if (isPendingUpdate)
+                                    Tooltip(
+                                      message: 'updateUrlListeningTip'.tr,
+                                      child: Padding(
+                                        padding:
+                                            const EdgeInsets.only(left: 6),
+                                        child: Icon(
+                                          Icons.hearing,
+                                          size: 14,
+                                          color: selected
+                                              ? Colors.white
+                                              : palette.accent,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              if (showProgressBar) ...[
+                                const SizedBox(height: 5),
+                                AppleSmoothProgress(
+                                  value:
+                                      getProgress().clamp(0.0, 1.0).toDouble(),
+                                  height: 3,
+                                  highlighted: selected,
+                                  color: selected
+                                      ? Colors.white
+                                      : (task.status == Status.error
+                                          ? palette.danger
+                                          : (isRunning()
+                                              ? palette.accent
+                                              : palette.secondary
+                                                  .withValues(alpha: .36))),
+                                  trackColor: selected
+                                      ? Colors.white.withValues(alpha: .28)
+                                      : palette.hairline,
+                                ),
+                              ],
+                              if (task.progress.extractStatus ==
+                                  ExtractStatus.extracting) ...[
+                                const SizedBox(height: 4),
+                                AppleSmoothProgress(
+                                  value: (task.progress.extractProgress / 100.0)
+                                      .clamp(0.0, 1.0),
+                                  height: 2.5,
+                                  highlighted: selected,
+                                  color: selected
+                                      ? Colors.white
+                                      : palette.success,
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              Text(
+                                metaLine,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: LiquidType.numeric(
+                                  selected
+                                      ? Colors.white.withValues(alpha: .86)
+                                      : (task.status == Status.error
+                                          ? palette.danger
+                                          : palette.secondary
+                                              .withValues(alpha: .84)),
+                                  size: 11.5,
+                                ),
                               ),
                             ],
-                          ).padding(top: 4, bottom: 8),
-                          // Extraction progress bar
-                          if (isExtracting)
-                            LinearProgressIndicator(
-                              value: task.progress.extractProgress / 100.0,
-                              backgroundColor:
-                                  Get.theme.colorScheme.surfaceContainerHighest,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Get.theme.colorScheme.secondary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isDone())
+                              quietAction(
+                                tooltip: 'downloadPath'.tr,
+                                icon: CupertinoIcons.folder,
+                                color: selected
+                                    ? Colors.white
+                                    : palette.secondary,
+                                onPressed: () => task.explorer(),
+                              )
+                            else if (isRunning())
+                              quietAction(
+                                tooltip: 'pause'.tr,
+                                icon: CupertinoIcons.pause_fill,
+                                color: selected
+                                    ? Colors.white
+                                    : palette.secondary,
+                                onPressed: () async {
+                                  try {
+                                    await pauseTask(task.id);
+                                  } catch (e) {
+                                    showErrorMessage(e);
+                                  }
+                                },
+                              )
+                            else if (task.protocol == Protocol.http &&
+                                task.status == Status.error &&
+                                task.handoff?.blocked != true)
+                              HttpTaskRetryButton(
+                                key: ValueKey('retry-${task.id}'),
+                                task: task,
+                                color: selected
+                                    ? Colors.white
+                                    : palette.secondary,
+                                legacyContinue: () => continueTask(task.id),
+                                refresh: () async {
+                                  await taskListController.getTasksState();
+                                },
+                                notice: (message) => showMessage('重试', message),
+                              )
+                            else
+                              quietAction(
+                                tooltip: task.handoff?.blocked == true
+                                    ? '检查交接'
+                                    : 'continue'.tr,
+                                icon: task.handoff?.blocked == true
+                                    ? CupertinoIcons.arrow_clockwise
+                                    : CupertinoIcons.play_fill,
+                                color: selected
+                                    ? Colors.white
+                                    : palette.secondary,
+                                onPressed: () async {
+                                  try {
+                                    if (task.handoff?.blocked == true) {
+                                      final result = await Get.find<
+                                              AppController>()
+                                          .checkBrowserHandoff(task);
+                                      showMessage('浏览器交接', result.message);
+                                    } else {
+                                      await continueTask(task.id);
+                                    }
+                                  } catch (e) {
+                                    showErrorMessage(e);
+                                  }
+                                },
                               ),
+                            quietAction(
+                              tooltip: 'delete'.tr,
+                              icon: CupertinoIcons.trash,
+                              color: selected
+                                  ? Colors.white.withValues(alpha: .82)
+                                  : palette.secondary
+                                      .withValues(alpha: hovered ? .85 : .48),
+                              onPressed: () => showDeleteDialog([task.id]),
                             ),
-                        ],
-                      );
-                    },
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-              ],
+                ),
+              ),
             ),
-          ),
-        ).padding(horizontal: 14, top: 8),
+          );
+        },
       ),
     );
   }

@@ -9,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../api/api.dart';
 import '../../../../database/database.dart';
+import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 import '../../../../util/util.dart';
 import '../controllers/extension_controller.dart';
 
@@ -43,156 +45,195 @@ class ExtensionCard extends StatelessWidget {
     final store = item.store;
     final installedFlag = item.isInstalled;
 
-    final content = Stack(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: Theme.of(context).dividerColor.withValues(alpha: 0.2),
+    final palette = LiquidPalette.of(context);
+    Widget cardAction({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback? onPressed,
+      Color? color,
+    }) =>
+        Tooltip(
+          message: tooltip,
+          child: ApplePressable(
+            radius: 999,
+            padding: const EdgeInsets.all(6),
+            hoverColor: palette.hoverFill,
+            onPressed: onPressed,
+            child: Icon(
+              icon,
+              size: 15,
+              color: onPressed == null
+                  ? palette.tertiary
+                  : (color ?? palette.secondary),
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildCardIcon(item),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${item.author} · v${item.version}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (installed != null) ...[
-                    Transform.scale(
-                      scale: 0.82,
-                      child: Switch(
-                        value: !installed.disabled,
-                        onChanged: busy || onToggle == null
-                            ? null
-                            : (value) async {
-                                await onToggle!(value);
-                              },
+        );
+
+    final content = AppleHoverSurface(
+      builder: (context, hovered) => Stack(
+        children: [
+          AnimatedContainer(
+            duration: AppleMotion.duration(context, AppleMotion.fast),
+            curve: AppleMotion.snappy,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: hovered
+                  ? Color.alphaBlend(palette.hoverFill, palette.cardGlass)
+                  : palette.cardGlass,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: hovered ? palette.border : palette.hairline,
+                width: 0.65,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildCardIcon(item),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LiquidType.rowTitle(palette.text)
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${item.author} · v${item.version}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LiquidType.meta(palette.secondary),
+                          ),
+                        ],
                       ),
                     ),
+                    if (installed != null)
+                      Transform.scale(
+                        scale: 0.78,
+                        child: Switch.adaptive(
+                          activeTrackColor: palette.accent,
+                          value: !installed.disabled,
+                          onChanged: busy || onToggle == null
+                              ? null
+                              : (value) async {
+                                  await onToggle!(value);
+                                },
+                        ),
+                      ),
                   ],
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                item.description,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const Spacer(),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        if (store != null) ...[
-                          _metricItem(context, Icons.star_rounded,
-                              item.stars.toString()),
-                          const SizedBox(width: 10),
-                          _metricItem(context, Icons.download_outlined,
-                              item.installCount.toString()),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  item.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.38,
+                    color: palette.secondary,
+                  ),
+                ),
+                const Spacer(),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          if (store != null) ...[
+                            _metricItem(
+                              context,
+                              CupertinoIcons.star,
+                              item.stars.toString(),
+                            ),
+                            const SizedBox(width: 10),
+                            _metricItem(
+                              context,
+                              CupertinoIcons.arrow_down_to_line,
+                              item.installCount.toString(),
+                            ),
+                          ],
                         ],
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (installed != null && canUpdate)
+                          LiquidPillButton(
+                            primary: true,
+                            height: 26,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            onPressed: busy ? null : onUpdate,
+                            child: busy
+                                ? const CupertinoActivityIndicator(radius: 6)
+                                : Text('update'.tr),
+                          ),
+                        if (!installedFlag && store != null)
+                          LiquidPillButton(
+                            primary: true,
+                            height: 26,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            onPressed: busy ? null : onInstall,
+                            child: busy
+                                ? const CupertinoActivityIndicator(radius: 6)
+                                : Text('extensionInstall'.tr),
+                          ),
+                        if ((item.homepage ?? '').isNotEmpty)
+                          cardAction(
+                            tooltip: 'homepage'.tr,
+                            icon: CupertinoIcons.house,
+                            onPressed: () =>
+                                launchUrl(Uri.parse(item.homepage!)),
+                          ),
+                        if ((item.repoUrl ?? '').isNotEmpty)
+                          cardAction(
+                            tooltip: 'GitHub',
+                            icon: CupertinoIcons.chevron_left_slash_chevron_right,
+                            onPressed: () =>
+                                launchUrl(Uri.parse(item.repoUrl!)),
+                          ),
+                        if (installed != null &&
+                            installed.settings?.isNotEmpty == true)
+                          cardAction(
+                            tooltip: 'setting'.tr,
+                            icon: CupertinoIcons.gear,
+                            onPressed: busy ? null : onOpenSetting,
+                          ),
+                        if (installed != null)
+                          cardAction(
+                            tooltip: 'delete'.tr,
+                            icon: CupertinoIcons.trash,
+                            onPressed: busy ? null : onDelete,
+                          ),
                       ],
                     ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (installed != null && canUpdate)
-                        IconButton.filledTonal(
-                          tooltip: 'newVersionUpdate'.tr,
-                          onPressed: busy ? null : onUpdate,
-                          icon: busy
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.refresh_rounded),
-                        ),
-                      if (!installedFlag && store != null)
-                        IconButton.filledTonal(
-                          tooltip: 'extensionInstall'.tr,
-                          onPressed: busy ? null : onInstall,
-                          icon: busy
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.download),
-                        ),
-                      if ((item.homepage ?? '').isNotEmpty)
-                        IconButton(
-                          tooltip: 'homepage'.tr,
-                          onPressed: () => launchUrl(Uri.parse(item.homepage!)),
-                          icon: const Icon(Icons.home_outlined),
-                        ),
-                      if ((item.repoUrl ?? '').isNotEmpty)
-                        IconButton(
-                          tooltip: 'GitHub',
-                          onPressed: () => launchUrl(Uri.parse(item.repoUrl!)),
-                          icon: const Icon(Icons.code),
-                        ),
-                      if (installed != null &&
-                          installed.settings?.isNotEmpty == true)
-                        IconButton(
-                          tooltip: 'setting'.tr,
-                          onPressed: busy ? null : onOpenSetting,
-                          icon: const Icon(Icons.settings),
-                        ),
-                      if (installed != null)
-                        IconButton(
-                          tooltip: 'delete'.tr,
-                          onPressed: busy ? null : onDelete,
-                          icon: const Icon(Icons.delete_outline),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-        if (installedFlag && canUpdate)
-          Positioned(
-            top: 10,
-            right: 10,
-            child: _updateDot(),
-          ),
-      ],
+          if (installedFlag && canUpdate)
+            Positioned(
+              top: 10,
+              right: 10,
+              child: _updateDot(),
+            ),
+        ],
+      ),
     );
 
     if (onTap == null) return content;
     return InkWell(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: content,
     );

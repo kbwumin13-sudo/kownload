@@ -65,11 +65,14 @@ private final class InputController: NSViewController {
 }
 private final class TestWindow: MainFlutterWindow {
   var testKey = true
+  var testReduceMotion = true
   var testSheet: NSWindow?
   var testVisible: Bool?
   override var isKeyWindow: Bool { testKey }
   override var attachedSheet: NSWindow? { testSheet }
   override var isVisible: Bool { testVisible ?? super.isVisible }
+  override var prefersReducedWindowMotion: Bool { testReduceMotion }
+  override var shouldAnimateWindow: Bool { !testReduceMotion }
 }
 // The harness runs while someone uses this Mac: record activation and Dock
 // policy requests instead of taking focus or showing a Dock icon.
@@ -356,8 +359,19 @@ struct PanelHostTest {
     geometry("panel to settings", width: 920, height: 650)
     precondition(window.contentViewController === container && container.children[0] === input)
     precondition(window.styleMask == [.titled, .closable, .resizable, .miniaturizable])
-    precondition(window.level == .normal && window.canBecomeMain && window.titleVisibility == .visible)
-    precondition(window.contentMinSize == NSSize(width: 800, height: 560) && window.toolbar == nil)
+    precondition(window.level == .normal && window.canBecomeMain && window.titleVisibility == .hidden)
+    precondition(window.contentMinSize == NSSize(width: 800, height: 560))
+    let toolbar = window.toolbar!
+    let identifiers = { toolbar.items.map { $0.itemIdentifier.rawValue } }
+    precondition(identifiers().contains("kownload.sections"))
+    precondition(!identifiers().contains("kownload.search"))
+    appearance("toolbar", ["section": "tasks", "dark": true, "modal": false])
+    precondition(identifiers().contains("kownload.search") && identifiers().contains("kownload.newTask"))
+    let nav = toolbar.items.first { $0.itemIdentifier.rawValue == "kownload.sections" }!.view as! NSSegmentedControl
+    precondition(nav.selectedSegment == 0)
+    appearance("toolbar", ["section": "download", "dark": true, "modal": false])
+    precondition(nav.selectedSegment == 2 && !identifiers().contains("kownload.search"))
+    precondition(call("setPresentation", ["mode": "settings"]) == nil && window.toolbar === toolbar)
     precondition(window.collectionBehavior.contains(.fullScreenPrimary) && !window.collectionBehavior.contains(.canJoinAllSpaces))
     precondition(window.title == "kownload — 设置")
     precondition(call("show") == nil)
@@ -389,6 +403,35 @@ struct PanelHostTest {
     call("setPresentation", ["mode": "panel", "show": true])
     geometry("second return to panel", width: 640, height: 350)
     precondition(drop.superview === input.view && drop.bounds == input.view.bounds)
+
+    let panelFrame = window.frame
+    window.testReduceMotion = false
+    call("setPresentation", ["mode": "settings", "show": true])
+    precondition(window.frame.width == panelFrame.width, "expansion begins at the live panel width")
+    drain()
+    let expanding = window.frame
+    precondition(expanding.width > panelFrame.width && expanding.width < 980,
+                 "expansion must actually commit an intermediate window frame")
+    precondition(input.view.bounds.size == NSSize(width: 980, height: 690),
+                 "management content stays at its final layout during expansion")
+    let duringMove = call("getState", nil) as! [String: Any]
+    precondition(duringMove["width"] as? CGFloat == 980 && duringMove["height"] as? CGFloat == 690)
+    call("setPresentation", ["mode": "panel", "show": true])
+    precondition(window.frame.width == expanding.width, "reversal starts from the current frame")
+    drain()
+    precondition(window.frame.width < expanding.width && window.frame.width > panelFrame.width)
+    call("resizePanel", ["height": 360])
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.26))
+    geometry("retargeted animated panel", width: 640, height: 360)
+    precondition(abs(window.frame.maxY - panelFrame.maxY) < 1 && input.view.alphaValue == 1)
+    call("setPresentation", ["mode": "settings", "show": true])
+    window.testReduceMotion = true
+    geometry("reduce motion settles an active transition", width: 980, height: 690)
+    call("setPresentation", ["mode": "panel", "show": true])
+    precondition(window.frame.width == 640, "reduce motion switches immediately")
+    geometry("reduced-motion panel", width: 640, height: 360)
+    print("PASS: visible expand, reversal, panel resize retargeting, and Reduce Motion")
+
     call("setTransient", ["active": true])
     window.testKey = false
     window.resignKey(); drain()

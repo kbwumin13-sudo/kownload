@@ -301,6 +301,7 @@ def main():
                   (' -X main.previewBuild=true' if a.preview else ''))
     run(go, 'build', '-trimpath', '-ldflags=' + host_flags, '-o', host, './cmd/native-host', cwd=source, env=env)
     run(go, 'build', '-trimpath', '-ldflags=-w -s', '-o', migration, './cmd/identity-migrate', cwd=source, env=env)
+    env['KOWNLOAD_MIGRATION_HELPER'] = str(migration)
     if mcp is not None:
         sdk = json.loads(output(go, 'list', '-m', '-json', 'github.com/modelcontextprotocol/go-sdk', cwd=mcp_root))
         mcp_sdk = sdk['Version']
@@ -342,8 +343,9 @@ def main():
     stage.mkdir()
     app = stage / 'kownload.app'
     shutil.copytree(ui / ('build/macos/Build/Products/Release/' + identity['productName'] + '.app'), app, symlinks=True)
-    (app / 'Contents/Helpers').mkdir(exist_ok=True)
-    shutil.copy2(migration, app / ('Contents/Helpers/' + identity['migrationExecutable']))
+    embedded_migration = app / ('Contents/Helpers/' + identity['migrationExecutable'])
+    if not embedded_migration.is_file() or sha256_file(embedded_migration) != sha256_file(migration):
+        raise RuntimeError('Flutter App did not embed the migration helper from the selected source revision')
     if mcp is not None:
         shutil.copy2(mcp, app / MCP_HELPER)
     info_path = app / 'Contents/Info.plist'

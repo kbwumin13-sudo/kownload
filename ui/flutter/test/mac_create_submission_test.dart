@@ -733,7 +733,7 @@ void main() {
     });
 
   testWidgets(
-      'browser result selects ongoing and reveals queued or completed tasks',
+      'browser result selects the tab matching queued or completed tasks',
       (tester) async {
     if (!Platform.isMacOS) return;
     Database.instance.box = _Box()..onboardingCompleted = true;
@@ -790,6 +790,7 @@ void main() {
     await MacPanel.showTaskResult(['new-done'], null);
     await tester.pumpAndSettle();
     expect(find.text('new-done.bin'), findsOneWidget);
+    expect(find.text('new-queued.bin'), findsNothing);
     await MacPanel.showTaskResult([], '添加下载失败：测试原因');
     await tester.pumpAndSettle();
     expect(find.text('添加下载失败：测试原因'), findsOneWidget);

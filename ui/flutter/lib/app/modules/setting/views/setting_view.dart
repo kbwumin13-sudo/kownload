@@ -40,9 +40,10 @@ import 'api_endpoint_draft.dart';
 import 'path_policy_editor.dart';
 import '../../../../api/model/path_policy_config.dart';
 import '../../../../identity/app_identity.dart';
+import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 
 const _padding = SizedBox(height: 10);
-final _divider = const Divider().paddingOnly(left: 10, right: 10);
 
 class SettingView extends GetView<SettingController> {
   final String? section;
@@ -1941,179 +1942,214 @@ class SettingView extends GetView<SettingController> {
     }
 
     return Obx(() {
+      final palette = LiquidPalette.of(context);
+      final topInset = MediaQuery.of(context).padding.top;
+      final isNarrow = MediaQuery.sizeOf(context).width < 600;
+      final activeTab = controller.tabIndex.value;
+
+      Widget settingsGroup(String heading, List<Widget?> rows) {
+        final visible = rows.whereType<Widget>().toList();
+        if (visible.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 6),
+                child: Text(
+                  heading,
+                  style: LiquidType.sectionLabel(palette.secondary),
+                ),
+              ),
+              Container(
+                decoration: BoxDecoration(
+                  color: palette.cardGlass,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: palette.hairline, width: .6),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < visible.length; i++) ...[
+                      if (i > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 16),
+                          child: Divider(
+                            color: palette.hairline,
+                            height: 1,
+                            thickness: .5,
+                          ),
+                        ),
+                      visible[i],
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      Widget scrollablePage(Key key, List<Widget> children) =>
+          SingleChildScrollView(
+            key: key,
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            padding: EdgeInsets.fromLTRB(
+              isNarrow ? 14 : 24,
+              18,
+              isNarrow ? 14 : 24,
+              isNarrow ? 96 : 28,
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              ),
+            ),
+          );
+
       return GestureDetector(
         onTap: () {
           controller.clearTap();
         },
-        child: DefaultTabController(
-          length: 2,
-          child: Scaffold(
-              appBar: PreferredSize(
-                  preferredSize: const Size.fromHeight(56),
-                  child: AppBar(
-                    bottom: TabBar(
-                      tabs: [
-                        Tab(
-                          text: 'basic'.tr,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Column(
+            children: [
+              Container(
+                padding: EdgeInsets.fromLTRB(20, topInset + 10, 20, 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: palette.hairline, width: .5),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    AppleSegmentedControl<int>(
+                      height: 28,
+                      compact: true,
+                      radius: 999,
+                      itemPadding: const EdgeInsets.symmetric(horizontal: 14),
+                      selectedValue: activeTab,
+                      selectedForeground: palette.text,
+                      unselectedForeground: palette.secondary,
+                      onChanged: (next) => controller.tabIndex.value = next,
+                      items: [
+                        AppleSegmentItem<int>(
+                          value: 0,
+                          child: Text('basic'.tr),
                         ),
-                        Tab(
-                          text: 'advanced'.tr,
+                        AppleSegmentItem<int>(
+                          value: 1,
+                          child: Text('advanced'.tr),
                         ),
                       ],
                     ),
-                  )),
-              body: TabBarView(
-                children: [
-                  SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: _addPadding([
-                        Text('general'.tr),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildDownloadDir(),
-                            buildDownloadCategories(),
-                            buildPathPolicy(),
-                            buildMaxRunning(),
-                            buildDefaultDirectDownload(),
-                            buildAutoStartTasks(),
-                            buildAutoTorrentEnable(),
-                            Obx(() => Visibility(
-                                  visible: appController.downloaderConfig.value
-                                      .autoTorrent.enable,
-                                  child: buildAutoTorrentDeleteAfterDownload(),
-                                )),
-                            buildAutoDeleteMissingFileTasks(),
-                            buildBrowserExtension(),
-                            buildAutoStartup(),
-                            buildMenubarMode(),
-                            buildDesktopNotification(),
-                          ]),
-                        )),
-                        Text('archives'.tr),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildAutoExtract(),
-                            Obx(() => Visibility(
-                                  visible: appController.downloaderConfig.value
-                                      .archive.autoExtract,
-                                  child: buildDeleteAfterExtract(),
-                                )),
-                          ]),
-                        )),
-                        const Text('HTTP'),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildHttpUa(),
-                            buildHttpConnections(),
-                            buildHttpUseServerCtime(),
-                          ]),
-                        )),
-                        Text(chinese ? '媒体下载' : 'Media downloads'),
-                        Card(
-                            child: Column(
-                                children: _addDivider([
-                          buildYtDlpPath(),
-                          buildFfmpegPath(),
-                          buildJsRuntimePath(),
-                          buildMediaConnections(),
-                        ]))),
-                        const Text('BitTorrent'),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildBtListenPort(),
-                            buildBtTrackerSubscribeUrls(),
-                            buildBtTrackers(),
-                            buildBtSeedConfig(),
-                            buildBtDefaultClientConfig(),
-                          ]),
-                        )),
-                        Text('ed2k'.tr),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildEd2kListenPort(),
-                            buildEd2kUdpPort(),
-                            buildEd2kServerAddr(),
-                            buildEd2kServerMet(),
-                            buildEd2kNodesDat(),
-                          ]),
-                        )),
-                        Text('ui'.tr),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildTheme(),
-                            buildLocale(),
-                          ]),
-                        )),
-                        Text('about'.tr),
-                        Card(
-                            child: Column(
-                          children: _addDivider([
-                            buildHomepage(),
-                            buildVersion(),
-                            buildAutoCheckUpdate(),
-                            buildThanks(),
-                          ]),
-                        )),
-                      ]),
-                    ),
-                  ),
-                  // Column(
-                  //   children: [
-                  //     Card(
-                  //         child: Column(
-                  //       children: [
-                  //         ..._addDivider([
-                  //           buildApiProtocol(),
-                  //           Util.isDesktop() && startCfg.value.network == 'tcp'
-                  //               ? buildApiToken()
-                  //               : null,
-                  //         ]),
-                  //       ],
-                  //     )),
-                  //   ],
-                  // ),
-                  SingleChildScrollView(
-                      child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: _addPadding([
-                      Text('network'.tr),
-                      Card(
-                          child: Column(
-                        children: _addDivider([
-                          buildProxy(),
-                          buildGithubMirror(),
-                        ]),
-                      )),
-                      const Text('API'),
-                      Card(
-                          child: Column(
-                        children: _addDivider([
-                          buildApiProtocol(),
-                          Util.isDesktop() && startCfg.value.network == 'tcp'
-                              ? buildApiToken()
-                              : null,
-                        ]),
-                      )),
-                      Text('developer'.tr),
-                      Card(
-                          child: Column(
-                        children: _addDivider([
-                          buildWebhook(),
-                          if (Util.isDesktop()) buildScript(),
-                          buildLogsDir(),
-                        ]),
-                      )),
-                    ]),
-                  ))
-                ],
-              ).paddingOnly(left: 16, right: 16, top: 16, bottom: 16)),
+                    const Spacer(),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: AppleDirectionalSwitcher(
+                  index: activeTab,
+                  child: activeTab == 0
+                      ? scrollablePage(
+                          const ValueKey('setting-tab-basic'),
+                          [
+                            settingsGroup('general'.tr, [
+                              buildDownloadDir(),
+                              buildDownloadCategories(),
+                              buildPathPolicy(),
+                              buildMaxRunning(),
+                              buildDefaultDirectDownload(),
+                              buildAutoStartTasks(),
+                              buildAutoTorrentEnable(),
+                              if (appController
+                                  .downloaderConfig.value.autoTorrent.enable)
+                                buildAutoTorrentDeleteAfterDownload(),
+                              buildAutoDeleteMissingFileTasks(),
+                              buildBrowserExtension(),
+                              buildAutoStartup(),
+                              buildMenubarMode(),
+                              buildDesktopNotification(),
+                            ]),
+                            settingsGroup('archives'.tr, [
+                              buildAutoExtract(),
+                              if (appController
+                                  .downloaderConfig.value.archive.autoExtract)
+                                buildDeleteAfterExtract(),
+                            ]),
+                            settingsGroup('HTTP', [
+                              buildHttpUa(),
+                              buildHttpConnections(),
+                              buildHttpUseServerCtime(),
+                            ]),
+                            settingsGroup(
+                              chinese ? '媒体下载' : 'Media downloads',
+                              [
+                                buildYtDlpPath(),
+                                buildFfmpegPath(),
+                                buildJsRuntimePath(),
+                                buildMediaConnections(),
+                              ],
+                            ),
+                            settingsGroup('BitTorrent', [
+                              buildBtListenPort(),
+                              buildBtTrackerSubscribeUrls(),
+                              buildBtTrackers(),
+                              buildBtSeedConfig(),
+                              buildBtDefaultClientConfig(),
+                            ]),
+                            settingsGroup('ed2k'.tr, [
+                              buildEd2kListenPort(),
+                              buildEd2kUdpPort(),
+                              buildEd2kServerAddr(),
+                              buildEd2kServerMet(),
+                              buildEd2kNodesDat(),
+                            ]),
+                            settingsGroup('ui'.tr, [
+                              buildTheme(),
+                              buildLocale(),
+                            ]),
+                            settingsGroup('about'.tr, [
+                              buildHomepage(),
+                              buildVersion(),
+                              buildAutoCheckUpdate(),
+                              buildThanks(),
+                            ]),
+                          ],
+                        )
+                      : scrollablePage(
+                          const ValueKey('setting-tab-advanced'),
+                          [
+                            settingsGroup('network'.tr, [
+                              buildProxy(),
+                              buildGithubMirror(),
+                            ]),
+                            settingsGroup('API', [
+                              buildApiProtocol(),
+                              Util.isDesktop() &&
+                                      startCfg.value.network == 'tcp'
+                                  ? buildApiToken()
+                                  : null,
+                            ]),
+                            settingsGroup('developer'.tr, [
+                              buildWebhook(),
+                              if (Util.isDesktop()) buildScript(),
+                              buildLogsDir(),
+                            ]),
+                          ],
+                        ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     });
@@ -2640,9 +2676,25 @@ class SettingView extends GetView<SettingController> {
           ),
         );
       }
+      final palette = LiquidPalette.of(Get.context!);
+      final editing = tapStatues[label] ?? false;
       return ListTile(
-          title: Text(label.tr),
-          subtitle: tapStatues[label] ?? false ? input(inputKey) : Text(text()),
+          dense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          title: Text(
+            label.tr,
+            style: LiquidType.rowTitle(palette.text).copyWith(fontSize: 13),
+          ),
+          subtitle: editing
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: input(inputKey),
+                )
+              : Text(
+                  text(),
+                  style: LiquidType.meta(palette.secondary),
+                ),
           onTap: open);
     };
   }
@@ -2652,18 +2704,6 @@ class SettingView extends GetView<SettingController> {
     for (var i = 0; i < widgets.length; i++) {
       result.add(widgets[i]);
       result.add(_padding);
-    }
-    return result;
-  }
-
-  List<Widget> _addDivider(List<Widget?> widgets) {
-    final result = <Widget>[];
-    final newArr = widgets.where((e) => e != null).map((e) => e!).toList();
-    for (var i = 0; i < newArr.length; i++) {
-      result.add(newArr[i]);
-      if (i != newArr.length - 1) {
-        result.add(_divider);
-      }
     }
     return result;
   }
