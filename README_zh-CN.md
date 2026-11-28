@@ -2,8 +2,11 @@
 
 常驻菜单栏的 macOS 下载面板，支持 HTTP、BT/磁力、ED2K、网页媒体和网盘文件。
 
+轻面板可以连续展开为下载列表，再从原生工具栏收回。工具栏同时提供搜索、新建下载和设置入口。
+
 本项目当前发行范围是 macOS 12+、Apple Silicon。其他平台源码保留，尚未作为独立版本发行。媒体需要另行安装 yt-dlp、FFmpeg 和 Node；网盘真实验收范围以主文档为准。
 
+- [新版界面与实机动效](README.md#界面演示)
 - [安装与使用](README.md#安装)
 - [正式 Release](https://github.com/kbwumin13-sudo/kownload/releases)
 - [问题反馈](https://github.com/kbwumin13-sudo/kownload/issues)

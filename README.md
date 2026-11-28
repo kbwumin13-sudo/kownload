@@ -16,7 +16,7 @@
 
 A keyboard-first download manager for macOS. One shortcut. Your downloads, in one place.
 
-[**下载 macOS 版 ↗**](https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.40/kownload-v1.9.3-kownload.40-macos-arm64.dmg) · [发行说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v1.9.3-kownload.40) · [三步开始](#安装) · [功能一览](#功能) · [使用指南](docs/GETTING_STARTED.md) · [反馈问题](https://github.com/kbwumin13-sudo/kownload/issues)
+[**下载 macOS 版 ↗**](https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.40/kownload-v1.9.3-kownload.40-macos-arm64.dmg) · [观看演示](#界面演示) · [三步开始](#安装) · [使用指南](docs/GETTING_STARTED.md) · [发行说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v1.9.3-kownload.40)
 
 ![macOS 12+](https://img.shields.io/badge/macOS-12%2B-202b27)
 ![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-arm64-267454)
@@ -24,11 +24,21 @@ A keyboard-first download manager for macOS. One shortcut. Your downloads, in on
 
 </div>
 
+<a id="界面演示"></a>
+
+## 从轻面板展开下载列表
+
+按 **⌃⌥D** 唤起轻面板。点击「全部下载」，窗口会连续展开为下载列表。点工具栏的返回按钮，窗口沿原路收回。列表顶部用原生 macOS 工具栏切换页面、搜索和新建下载。
+
 <p align="center">
-  <img src="docs/images/kownload-panel.png" width="800" alt="kownload build 19 实机轻面板：链接输入、粘贴入口、任务筛选与下载按钮">
+  <a href="https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.40/kownload-macos-motion.mp4">
+    <img src="docs/images/kownload-motion.webp" width="680" alt="kownload 实机录屏：玻璃轻面板展开为下载列表，再收回轻面板">
+  </a>
   <br>
-  <sub>真实轻面板截图 · build 19。展示操作形态，当前版本细节以发行说明为准。</sub>
+  <a href="https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.40/kownload-macos-motion.mp4">观看完整画质 MP4</a>
 </p>
+
+轻面板随系统切换明暗外观。浅色模式提高了次要按钮的文字对比度，Tab 可以聚焦「更多选项」和「全部下载」。开启 macOS「减少动态效果」时，窗口直接切换到目标状态。
 
 <a id="安装"></a>
 
@@ -109,12 +119,12 @@ A keyboard-first download manager for macOS. One shortcut. Your downloads, in on
 | **⌘,** / **⌥⌘I** | 打开设置 / 查看任务详情 |
 
 <details>
-<summary>看看设置界面</summary>
+<summary>看看下载列表和原生工具栏</summary>
 
 <p align="center">
-  <img src="docs/images/kownload-settings.png" width="800" alt="kownload build 19 实机设置界面，含菜单栏、快捷键、外观与使用引导">
+  <img src="docs/images/kownload-downloads.webp" width="800" alt="kownload 下载列表，工具栏包含返回、下载列表、通用、下载设置、搜索及新建">
   <br>
-  <sub>真实设置截图 · build 19。</sub>
+  <sub>macOS 实机截图 · build 53</sub>
 </p>
 
 首次使用引导可在「设置 → 通用 → 使用引导」重新打开。
