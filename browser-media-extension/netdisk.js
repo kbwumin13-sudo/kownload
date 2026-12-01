@@ -154,19 +154,29 @@ export function installNetdiskBridge(chrome,{timeoutMs=45000,readPage=readNetdis
     jobs.get(tabId)?.port?.close();
     jobs.delete(tabId);
   }
-  for (const event of [chrome.webNavigation.onCommitted,chrome.webNavigation.onHistoryStateUpdated,chrome.webNavigation.onReferenceFragmentUpdated]) event.addListener(d=>{if(d.frameId===0) invalidate(d.tabId);});
+  const withoutFragment=raw=>{const u=httpURL(raw);if(!u)return '';u.hash='';return u.href;};
+  chrome.webNavigation.onCommitted.addListener(d=>{if(d.frameId===0) invalidate(d.tabId);});
+  const sameDocumentNavigation=d=>{
+    const scope=jobs.get(d.tabId)?.baiduSyncURL;
+    if(d.frameId===0 && (!scope || scope!==withoutFragment(d.url))) invalidate(d.tabId);
+  };
+  chrome.webNavigation.onHistoryStateUpdated.addListener(sameDocumentNavigation);
+  chrome.webNavigation.onReferenceFragmentUpdated.addListener(sameDocumentNavigation);
   chrome.tabs.onRemoved.addListener(invalidate);
   const documentURL=raw=>{const u=httpURL(raw);if(!u)return '';u.searchParams.delete('gopeed_request');if(detectNetdisk(u.href)?.id==='tcloud' && personalHomeURL('tcloud',u))u.pathname='/web/main/';u.hash='';return u.href;};
   async function live(context) {
     const [tab,frame]=await Promise.all([chrome.tabs.get(context.tabId),chrome.webNavigation.getFrame({tabId:context.tabId,frameId:0})]);
-    if (!frame || tab.id!==context.tabId || frame.documentId!==context.documentId || documentURL(frame.url)!==documentURL(context.url) || tab.url!==context.url || frame.documentLifecycle && frame.documentLifecycle!=='active' || (epochs.get(context.tabId)||0)!==context.epoch) throw new Error('stale_page');
+    const sameTabURL=context.baiduSyncURL ? withoutFragment(tab.url)===context.baiduSyncURL : tab.url===context.url;
+    if (!frame || tab.id!==context.tabId || frame.documentId!==context.documentId || documentURL(frame.url)!==documentURL(context.url) || !sameTabURL || frame.documentLifecycle && frame.documentLifecycle!=='active' || (epochs.get(context.tabId)||0)!==context.epoch) throw new Error('stale_page');
   }
-  async function senderContext(sender) {
+  async function senderContext(sender,type) {
     if (sender.id!==chrome.runtime.id || sender.frameId!==0 || sender.documentLifecycle && sender.documentLifecycle!=='active' || !Number.isInteger(sender.tab?.id) || !text(sender.documentId,256) || !detectNetdisk(sender.url)) throw new Error('stale_page');
     const tab=await chrome.tabs.get(sender.tab.id);
     const provider=detectNetdisk(tab.url);
     if (!provider || provider.id!==detectNetdisk(sender.url).id || documentURL(tab.url)!==documentURL(sender.url)) throw new Error('stale_page');
     const context={provider,url:tab.url,tabId:sender.tab.id,documentId:sender.documentId,epoch:epochs.get(sender.tab.id)||0,browser};
+    // The App can sync a share's login while Baidu initializes its folder route.
+    if (type==='NETDISK_PROBE' && provider.id==='baidu' && netdiskSourceIdentity(tab.url)?.shareId) context.baiduSyncURL=withoutFragment(tab.url);
     await live(context);
     return context;
   }
@@ -211,9 +221,9 @@ export function installNetdiskBridge(chrome,{timeoutMs=45000,readPage=readNetdis
     return [...unique.values()];
   }
   async function run(type,sender) {
-    const context=await senderContext(sender);
+    const context=await senderContext(sender,type);
     if (jobs.has(context.tabId)) return {state:'busy'};
-    const job={operationId:newOperationId()};jobs.set(context.tabId,job);
+    const job={operationId:newOperationId(),baiduSyncURL:context.baiduSyncURL};jobs.set(context.tabId,job);
     try {
       await live(context);
       const port=job.port=taskPort(chrome,timeoutMs);
@@ -249,10 +259,17 @@ export function installNetdiskBridge(chrome,{timeoutMs=45000,readPage=readNetdis
         await port.guard(bindContext(context,sender));
       }
       await check();
-      const results=await port.guard(chrome.scripting.executeScript({target:{tabId:context.tabId,documentIds:[context.documentId]},world:'MAIN',func:readPage,args:[context.provider.id,context.url]}));
+      const extraction=chrome.scripting.executeScript({target:{tabId:context.tabId,documentIds:[context.documentId]},world:'MAIN',func:readPage,args:[context.provider.id,context.url]});
+      const canSyncWithoutPage=claim && context.baiduSyncURL;
+      const results=await port.guard(canSyncWithoutPage ? extraction.catch(()=>[]) : extraction);
       await check();
       const result=results.find(r=>r.frameId===0 && r.documentId===context.documentId);
-      const capture=sanitizeNetdiskCapture(result?.result,context);
+      // Baidu can list the share and obtain fresh request parameters from its
+      // own APIs. The authenticated, still-current Chrome cookie store is
+      // sufficient when the App only asked to sync and the page read failed.
+      const raw=result?.result ?? (canSyncWithoutPage
+        ? {provider:'baidu',sourcePage:context.url,files:[]} : null);
+      const capture=sanitizeNetdiskCapture(raw,context);
       // The site's own SDK initializes these after document_start. Keep the
       // existing bounded handoff polling alive until its current auth is ready.
       if(type==='NETDISK_PROBE' && !netdiskSourceIdentity(context.url).shareId && (

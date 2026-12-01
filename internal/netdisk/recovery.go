@@ -4,17 +4,19 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/GopeedLab/gopeed/internal/transfer"
 )
 
-// A managed Task may use only the captured session named by its raw request.
-// AccountID is an equality tag here, never evidence of a stable provider UID.
-// Losing that session requires explicit reauthorization; another same-source
-// browser session cannot silently become this run's account.
-func (service *Service) recoverySession(ctx context.Context, provider, sessionID, account string) (*Session, error) {
-	if transfer.RecoveryLeaseFromContext(ctx) == nil {
+// A managed task or a task with a frozen connection can only reuse the named
+// live session. AccountID may be a local equality tag, so the tag alone is not
+// sufficient to select a replacement session.
+func (service *Service) recoverySession(ctx context.Context, provider, sessionID, account string, connIDs ...string) (*Session, error) {
+	var connID string
+	if len(connIDs) != 0 {
+		connID = connIDs[0]
+	}
+	if transfer.RecoveryLeaseFromContext(ctx) == nil && len(connIDs) == 0 {
 		return service.session(provider, sessionID, account)
 	}
 	if err := checkRecoveryContext(ctx); err != nil {
@@ -26,7 +28,8 @@ func (service *Service) recoverySession(ctx context.Context, provider, sessionID
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	selected := service.sessions[sessionID]
-	if selected == nil || selected.ID != sessionID || selected.Capture.Provider != provider || selected.Capture.AccountID != account || time.Since(selected.CreatedAt) >= 8*time.Hour {
+	if !service.sessionCurrentLocked(selected) || selected.ID != sessionID || selected.Capture.Provider != provider ||
+		selected.Capture.AccountID != account || (connID != "" && selected.AccountConnectionID != connID) {
 		return nil, LoginRequired(provider)
 	}
 	return clone(selected), nil

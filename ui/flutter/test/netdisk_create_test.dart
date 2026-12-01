@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,10 +20,12 @@ import 'package:gopeed/app/modules/create/views/create_view.dart';
 import 'package:gopeed/app/modules/create/views/netdisk_view.dart';
 import 'package:gopeed/app/routes/app_pages.dart';
 import 'package:gopeed/database/database.dart';
+import 'package:gopeed/database/task_batch_journal_store.dart';
 import 'package:gopeed/macos/mac_theme.dart';
 import 'package:gopeed/i18n/message.dart' as i18n;
 
 import 'netdisk_test_support.dart';
+import 'support/scoped_task_batch_fixture.dart';
 
 class _App extends AppController {
   @override
@@ -51,9 +55,10 @@ Future<_HistoryBox> _mountCreate(
     {CreateTask? request,
     Task? pendingTask,
     MockBrowserTool? browser,
-    _RecoveryList? recoveryList}) async {
+    _RecoveryList? recoveryList,
+    String presentation = 'panel'}) async {
   MacPanel.incoming.value = null;
-  MacPanel.presentation.value = 'panel';
+  MacPanel.presentation.value = presentation;
   MacPanel.cancelAutoHide();
   addTearDown(MacPanel.cancelAutoHide);
   await tester.binding.setSurfaceSize(const Size(800, 600));
@@ -104,9 +109,26 @@ Future<_HistoryBox> _mountCreate(
   return history;
 }
 
+Future<void> _settleNetwork(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 100 && !done(); i++) {
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(done(), isTrue);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final fixture = ScopedBatchFixture();
+  setUpAll(() async {
+    HttpOverrides.global = null;
+    await fixture.start();
+  });
+  tearDownAll(fixture.close);
   setUp(() {
+    fixture.reset();
+    fixture.matchMemberCount = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(MacPanel.channel, (_) async => null);
   });
@@ -154,7 +176,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
     expect(transport.at('/browser/request').single.$3,
-        {'source': mockSource.toJson()});
+        {'source': mockSource.toJson(), 'allowAutoTransfer': false});
     expect(browser.launches.single, contains(mockSource.url));
     expect(transport.at('/tasks/original-task/continue'), isEmpty);
     await tester.tap(find.text('继续原任务'));
@@ -347,15 +369,17 @@ void main() {
     expect(transport.at('/prepare'), isEmpty);
     expect(history.stored, isEmpty);
     await tester.tap(find.text('确认下载'));
-    await tester.pumpAndSettle();
+    await _settleNetwork(
+        tester, () => find.byType(NetdiskView).evaluate().isEmpty);
     expect(transport.at('/prepare').single.$3['sessionId'], 'native');
     expect(transport.at('/prepare').single.$3['opts']['path'],
         '/native-downloads');
-    expect(transport.at('/tasks/batch'), hasLength(1));
+    expect(fixture.posts, 1);
+    expect(transport.at('/tasks/batch'), isEmpty);
     await tester.pump(const Duration(seconds: 1));
     MacPanel.cancelAutoHide();
     await tester.pumpAndSettle();
-    expect(history.stored, isEmpty);
+    expect(history.stored.keys, [TaskBatchJournalStore.storageKey]);
     expect(find.byKey(const ValueKey('panel-download-input')), findsOneWidget);
     expect(
         tester
@@ -365,6 +389,170 @@ void main() {
             .text,
         isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  for (final (presentation, mode, url, shareId, passcode) in [
+    (
+      'panel',
+      'success',
+      'https://pan.baidu.com/s/1baiduFixture',
+      '1baiduFixture',
+      'b123'
+    ),
+    (
+      'main',
+      'lostAck',
+      'https://pan.quark.cn/s/quarkFixture',
+      'quarkFixture',
+      'q123'
+    ),
+  ]) {
+    testWidgets(
+        '$presentation pasted share renders selection and confirms with one Enter ($mode)',
+        (tester) async {
+      fixture.mode = mode;
+      final transport = MockNetdiskTransport();
+      transport.handler = (path, method, data) async {
+        if (!path.endsWith('/list')) return null;
+        expect(data['source']['shareId'], shareId);
+        expect(data['source']['password'], passcode);
+        return transport.envelope({
+          'source': data['source'],
+          'sessionId': 'remembered-session',
+          'accountConnectionId': 'remembered-account',
+          'accountRemembered': true,
+          'files': [mockFile.toJson()],
+        });
+      };
+      final history =
+          await _mountCreate(tester, transport, presentation: presentation);
+      final input = find
+          .descendant(
+              of: find.byType(CreateView), matching: find.byType(TextFormField))
+          .first;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.getData')
+          return {'text': '分享链接 $url 提取码 $passcode'};
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      if (presentation == 'panel') {
+        await tester.tap(find.byTooltip('粘贴'));
+      } else {
+        await tester.tap(input);
+        final editor = tester.state<EditableTextState>(
+            find.descendant(of: input, matching: find.byType(EditableText)));
+        await editor.pasteText(SelectionChangedCause.keyboard);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(NetdiskView), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('netdisk-share-source')), findsOneWidget);
+      expect(find.text(mockFile.name), findsOneWidget);
+      expect(find.textContaining('已选 1 项'), findsOneWidget);
+      expect(transport.at('/prepare'), isEmpty);
+      expect(fixture.posts, 0);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _settleNetwork(
+          tester, () => find.byType(NetdiskView).evaluate().isEmpty);
+      final prepare = transport.at('/prepare').single.$3;
+      final id = prepare['operationId'];
+      final post = fixture.requests.singleWhere((r) => r['method'] == 'POST');
+      expect(post['body']['operationId'], id);
+      expect(post['body']['reqs'], transport.preparedResponses.single['reqs']);
+      expect(post['body']['reqs'].single['req']['extra']['file']['id'],
+          mockFile.id);
+      expect(prepare['allowTemporaryTransfer'], isFalse);
+      expect(fixture.scopedGets, mode == 'lostAck' ? 2 : 1);
+      final scopedPaths = fixture.requests.where((r) =>
+          r['method'] == 'GET' && r['uri'].toString().contains('/operations/'));
+      expect(scopedPaths.every((r) => r['uri'].toString().endsWith('/$id')),
+          isTrue);
+      expect(history.stored.keys, [TaskBatchJournalStore.storageKey]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'partial create reopens the same scoped operation and only reads it back',
+      (tester) async {
+    fixture.mode = 'partial';
+    final transport = MockNetdiskTransport();
+    transport.handler = (path, method, data) async => path.endsWith('/list')
+        ? transport.envelope({
+            'source': data['source'],
+            'sessionId': 'remembered',
+            'files': [mockFile.toJson(), mockFolder.toJson()],
+          })
+        : null;
+    await _mountCreate(tester, transport);
+    final field = find.byKey(const ValueKey('panel-download-input'));
+    const share = 'https://pan.quark.cn/s/partialFixture';
+    await tester.enterText(field, share);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全选 / 取消全选'));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey('netdisk-download-allow-transfer')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    final query = find.byKey(const ValueKey('netdisk-query-original'));
+    await _settleNetwork(
+        tester, () => find.textContaining('已创建 1 个任务').evaluate().isNotEmpty);
+    final prepare = transport.at('/prepare').single.$3;
+    final id = prepare['operationId'] as String;
+    expect(prepare['allowTemporaryTransfer'], isTrue);
+    expect(fixture.posts, 1);
+    expect(fixture.scopedGets, 2);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(field).controller!.text, share);
+    await tester.tap(find.byTooltip('开始下载'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(query, findsOneWidget);
+    fixture.receipts[id] = fixture.receipt(id);
+    await tester.tap(find.descendant(of: query, matching: find.byType(Text)));
+    await _settleNetwork(
+        tester, () => find.byType(NetdiskView).evaluate().isEmpty);
+    expect(fixture.posts, 1);
+    expect(fixture.scopedGets, 3);
+    expect(
+        fixture.requests.last['uri'].toString(), endsWith('/operations/$id'));
+    expect(transport.at('/prepare'), hasLength(1));
+  });
+
+  testWidgets('a dataset switch during prepare prevents batch creation',
+      (tester) async {
+    final transport = MockNetdiskTransport();
+    transport.handler = (path, method, data) async {
+      if (path.endsWith('/prepare')) fixture.dataset = 'c' * 32;
+      if (!path.endsWith('/list')) return null;
+      return transport.envelope({
+        'source': data['source'],
+        'sessionId': 'remembered',
+        'files': [mockFile.toJson()],
+      });
+    };
+    final history = await _mountCreate(tester, transport);
+    await tester.enterText(find.byKey(const ValueKey('panel-download-input')),
+        'https://pan.quark.cn/s/scopeFixture');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _settleNetwork(
+        tester,
+        () =>
+            find.byKey(const ValueKey('netdisk-error')).evaluate().isNotEmpty);
+    expect(transport.at('/prepare'), hasLength(1));
+    expect(fixture.posts, 0);
+    expect(history.stored, isEmpty);
+    expect(find.byType(NetdiskView), findsOneWidget);
   });
   testWidgets(
       'cancelling automatic netdisk confirmation consumes queued HTTP input',

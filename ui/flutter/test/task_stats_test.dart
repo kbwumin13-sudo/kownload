@@ -14,6 +14,8 @@ void main() {
     expect(stats.runningStreams, 1);
     expect(stats.streamLimit, isNull);
     expect(streamsLabel(stats), '1 连接');
+    expect(stats.connections.single.downloaded, 10);
+    expect(stats.connections.single.completed, isFalse);
   });
 
   test('diagnostics explain streams, range decisions and rate limits', () {
@@ -63,5 +65,69 @@ void main() {
       expect(() => TaskStats.fromJson(payload), returnsNormally);
     }
     expect(streamsLabel(null), '');
+  });
+
+  test('HTTP rows preserve actual bytes and the original slot number', () {
+    final stats = TaskStats.fromJson({
+      'transfers': [],
+      'http': {
+        'connections': [
+          {'downloaded': 0, 'completed': true},
+          {'downloaded': double.infinity},
+          {'downloaded': 2048, 'failed': true, 'retryTimes': 2},
+        ],
+      },
+    });
+    expect(stats.connections.map((connection) => connection.index), [1, 3]);
+    expect(stats.connections.first.downloaded, 0);
+    expect(stats.connections.first.completed, isTrue);
+    expect(stats.connections.last.downloaded, 2048);
+    expect(stats.connections.last.failed, isTrue);
+    expect(stats.connections.last.retryTimes, 2);
+  });
+
+  test('media progress and BT peer counters retain their wire meaning', () {
+    final media = TaskStats.fromJson({
+      'phase': 'merge',
+      'downloaded': 320,
+      'total': 640,
+      'format': '137+140',
+    }).media!;
+    expect(media.phase, 'merge');
+    expect(media.downloaded, 320);
+    expect(media.total, 640);
+    expect(media.format, '137+140');
+
+    final torrent = TaskStats.fromJson({
+      'metadataReady': false,
+      'totalPeers': 5,
+      'activePeers': 1,
+      'connectedSeeders': 0,
+    });
+    expect(torrent.bt!.metadataReady, isFalse);
+    expect(torrent.bt!.connectedSeeders, 0);
+    expect(torrent.bt!.totalPieces, isNull);
+    expect(torrent.bt!.peerAttempts, isNull);
+    expect(torrent.connections, isEmpty);
+  });
+
+  test('BT outbound failure rows expose only observed counts and known labels', () {
+    final stats = TaskStats.fromJson({
+      'totalPeers': 1,
+      'peerAttempts': {
+        'dialFailed': 0,
+        'handshakeFailed': 2,
+        'lastHandshakeFailure': 'closed',
+        'limited': true,
+      },
+    }).bt!.peerAttempts!;
+    expect(stats.dialLabel, isNull);
+    expect(stats.handshakeLabel, '2 次，最近一次连接中断');
+    expect(stats.limited, isTrue);
+    final unknown = TaskStats.fromJson({
+      'totalPeers': 1,
+      'peerAttempts': {'dialFailed': 1, 'lastDialFailure': 'private.example'},
+    }).bt!.peerAttempts!;
+    expect(unknown.dialLabel, '1 次，最近一次原因未知');
   });
 }

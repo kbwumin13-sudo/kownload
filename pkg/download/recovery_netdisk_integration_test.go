@@ -264,3 +264,72 @@ func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
 	}
 	t.Logf("actual closed netdisk writer: %s Task=%s E=%s transport=%d refresh=%d total=%d fullSHA=%s pathFreeze=%v", root, id, after.Record.Episode, after.Record.TransportUsed, after.Record.RefreshUsed, after.Record.TotalUsed, hex.EncodeToString(digest[:]), beforeFreeze != nil)
 }
+
+func TestNetdiskExplicitRetryKeepsOriginalTaskAndPath(t *testing.T) {
+	payload := bytes.Repeat([]byte("netdisk explicit retry\n"), 8192)
+	digest := sha256.Sum256(payload)
+	file := netdiskModel.File{ID: "selected-file", Name: "shared.bin", Size: int64(len(payload)), Hash: "sha256:" + hex.EncodeToString(digest[:])}
+	var ready atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/link" {
+			if !ready.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"url": "http://" + r.Host + "/file", "file": file})
+			return
+		}
+		http.ServeContent(w, r, file.Name, time.Time{}, bytes.NewReader(payload))
+	}))
+	defer server.Close()
+	const sourceURL = "https://pan.quark.cn/s/retry-share"
+	provider := &parentBudgetProvider{api: server.URL + "/link", account: "test-account", fileID: file.ID}
+	service := cloud.NewService(provider)
+	capture, err := service.Capture("", "", netdiskModel.Capture{Provider: "quark", SourcePage: sourceURL, InstanceID: "fixture", ContextID: "fixture", AccountID: provider.account})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.session = capture.SessionID
+	root := t.TempDir()
+	d := NewDownloader(&DownloaderConfig{Storage: NewBoltStorage(filepath.Join(root, "db")), StorageDir: root, RefreshInterval: 50,
+		FetchManagers: []fetcher.FetcherManager{&netdiskProtocol.FetcherManager{Service: service}}})
+	if err := d.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	dataset, err := d.DatasetIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &base.Request{URL: sourceURL, Protocol: "netdisk", Extra: &netdiskModel.ReqExtra{Provider: "quark", Source: capture.Source,
+		SessionID: provider.session, AccountID: provider.account, File: file}}
+	id, err := d.CreateDirect(req, &base.Options{Path: root, Name: "original.bin", Extra: &httpModel.OptsExtra{Connections: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, d, id, base.DownloadStatusError, 8*time.Second)
+	var before RecoveryTaskState
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
+		before, err = d.QueryRecoveryForDataset(dataset.DatasetID, id)
+		if err != nil || before.RetryAllowed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil || !before.RetryAllowed {
+		t.Fatalf("netdisk error not durably retryable: %v %+v", err, before)
+	}
+	ready.Store(true)
+	result, err := d.RetryRecoveryForDataset(context.Background(), dataset.DatasetID, id,
+		RecoveryRetryRequest{1, "netdisk-user-retry", before.Episode, before.SourceRevision, "retry"})
+	if err != nil || result.Receipt == nil || result.Receipt.State != "accepted" || result.Episode == before.Episode {
+		t.Fatalf("netdisk retry did not enter a new episode: %v %+v", err, result)
+	}
+	waitStatus(t, d, id, base.DownloadStatusDone, 8*time.Second)
+	task := d.GetTask(id)
+	path := filepath.Join(root, "original.bin")
+	actual, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(actual, payload) || task.Meta.SingleFilepath() != path || len(d.GetTasks()) != 1 {
+		t.Fatalf("netdisk retry changed task or output: %v", err)
+	}
+}

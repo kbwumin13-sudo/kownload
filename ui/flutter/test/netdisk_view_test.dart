@@ -15,7 +15,8 @@ class ReloadableBrowserTool extends MockBrowserTool {
   final Future<List<NetdiskBrowser>> Function() discover;
   ReloadableBrowserTool(this.discover);
   @override
-  Future<List<NetdiskBrowser>> browsers() => discover();
+  Future<List<NetdiskBrowser>> browsers({bool includeProfiles = true}) =>
+      discover();
 }
 
 void main() {
@@ -109,6 +110,7 @@ void main() {
   testWidgets('empty browser profiles have a visible diagnostic',
       (tester) async {
     await mountNetdisk(tester, MockNetdiskTransport(),
+        input: const NetdiskInput(mockSource),
         browser: ReloadableBrowserTool(() async => [
               const NetdiskBrowser(
                   name: 'Google Chrome',
@@ -184,7 +186,8 @@ void main() {
       if (failed) throw const NetdiskException('HOME 路径不可用', 'invalid_home');
       return MockBrowserTool().browsers();
     });
-    await mountNetdisk(tester, MockNetdiskTransport(), browser: tool);
+    await mountNetdisk(tester, MockNetdiskTransport(),
+        input: const NetdiskInput(mockSource), browser: tool);
     expect(find.textContaining('HOME 路径不可用'), findsOneWidget);
     expect(find.textContaining('未找到 Chrome'), findsNothing);
     failed = false;
@@ -251,7 +254,12 @@ void main() {
       'captured file and folder show directly and prepare only after confirmation',
       (tester) async {
     final transport = MockNetdiskTransport();
+    var discoveryCalls = 0;
     await mountNetdisk(tester, transport,
+        browser: ReloadableBrowserTool(() async {
+      discoveryCalls++;
+      return MockBrowserTool().browsers();
+    }),
         input: const NetdiskInput(mockSource,
             sessionId: 'captured', files: [mockFile, mockFolder]));
     expect(find.text('报告.pdf'), findsOneWidget);
@@ -260,6 +268,8 @@ void main() {
     expect(find.text('quark'), findsNothing);
     expect(find.text('drive-pc.quark.cn'), findsNothing);
     expect(transport.at('/list'), isEmpty);
+    expect(discoveryCalls, 0);
+    expect(find.text('选择个人资料'), findsNothing);
     expect(transport.at('/prepare'), isEmpty);
     expect(transport.at('/tasks/batch'), isEmpty);
     await tester.tap(find.text('报告.pdf')); // Download the selected folder only.
@@ -267,10 +277,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.at('/prepare').single.$3['files'], [mockFolder.toJson()]);
     expect(transport.at('/prepare').single.$3['opts']['path'], '/downloads');
-    expect(transport.at('/tasks/batch'), hasLength(1));
+    expect(transport.submissions, hasLength(1));
     expect(transport.result, isTrue);
     expect(find.byType(NetdiskView), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pasted share tries the existing session before browser setup',
+      (tester) async {
+    const share = NetdiskSource(
+        provider: 'quark',
+        url: 'https://pan.quark.cn/s/share',
+        shareId: 'share');
+    for (final reuse in [true, false]) {
+      final transport = MockNetdiskTransport();
+      transport.handler = (path, _, data) async {
+        if (!path.endsWith('/list')) return null;
+        expect(data['sessionId'], '');
+        if (!reuse) {
+          return transport
+              .envelope({'reasonCode': 'login_required'}, code: 1, msg: '请登录');
+        }
+        return transport.envelope({
+          'source': share.toJson(),
+          'sessionId': 'reused',
+          'files': [mockFile.toJson()]
+        });
+      };
+      var discoveryCalls = 0;
+      await mountNetdisk(tester, transport, input: const NetdiskInput(share),
+          browser: ReloadableBrowserTool(() async {
+        discoveryCalls++;
+        return MockBrowserTool().browsers();
+      }));
+      expect(transport.at('/list'), hasLength(1));
+      expect(discoveryCalls, reuse ? 0 : 1);
+      expect(find.text('报告.pdf'), reuse ? findsOneWidget : findsNothing);
+      expect(find.text('用当前浏览器同步'), reuse ? findsNothing : findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('pagination and directory navigation retain chosen files',
@@ -313,6 +359,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'pasted share keeps a listing retry available after a network error',
+      (tester) async {
+    const share = NetdiskSource(
+        provider: 'quark',
+        url: 'https://pan.quark.cn/s/share',
+        shareId: 'share');
+    final transport = MockNetdiskTransport();
+    transport.handler = (path, _, data) async {
+      if (!path.endsWith('/list')) return null;
+      expect(data['sessionId'], '');
+      if (transport.at('/list').length == 1) {
+        return transport.envelope({'reasonCode': 'network_error'},
+            code: 1, msg: '网盘接口请求失败');
+      }
+      return transport.envelope({
+        'source': share.toJson(),
+        'sessionId': 'reused',
+        'files': [mockFile.toJson()]
+      });
+    };
+    var discoveryCalls = 0;
+    await mountNetdisk(tester, transport, input: const NetdiskInput(share),
+        browser: ReloadableBrowserTool(() async {
+      discoveryCalls++;
+      return MockBrowserTool().browsers();
+    }));
+    expect(find.text('网盘接口请求失败'), findsOneWidget);
+    expect(find.text('选择个人资料'), findsNothing);
+    await tester.tap(find.byTooltip('刷新列表'));
+    await tester.pumpAndSettle();
+    expect(transport.at('/list'), hasLength(2));
+    expect(discoveryCalls, 0);
+    expect(find.text('报告.pdf'), findsOneWidget);
+    expect(find.text('网盘接口请求失败'), findsNothing);
+  });
+
   testWidgets('expired login shows recapture action and never submits a batch',
       (tester) async {
     final transport = MockNetdiskTransport();
@@ -329,26 +412,95 @@ void main() {
     expect(transport.result, isNull);
   });
 
+  testWidgets('guest files are selectable before browser login',
+      (tester) async {
+    const share = NetdiskSource(
+        provider: 'baidu',
+        url: 'https://pan.baidu.com/s/share?pwd=code',
+        shareId: 'share',
+        password: 'code');
+    final transport = MockNetdiskTransport();
+    var discoveryCalls = 0;
+    await mountNetdisk(tester, transport, input: const NetdiskInput(share),
+        browser: ReloadableBrowserTool(() async {
+      discoveryCalls++;
+      return MockBrowserTool().browsers();
+    }));
+    expect(find.text('报告.pdf'), findsOneWidget);
+    expect(discoveryCalls, 0);
+    await tester.tap(find.byTooltip('打开 资料'));
+    await tester.pumpAndSettle();
+    expect(transport.at('/list').last.$3['source']['parentId'], 'folder');
+    expect(discoveryCalls, 0);
+    await tester.tap(find.text('报告.pdf'));
+    await tester.pump();
+    await tester.tap(find.text('登录后下载'));
+    await tester.pumpAndSettle();
+    expect(discoveryCalls, 1);
+    expect(find.text('用当前浏览器同步'), findsOneWidget);
+    expect(find.text('学习'), findsNothing);
+    expect(find.textContaining('已选 1 项'), findsOneWidget);
+    expect(transport.at('/prepare'), isEmpty);
+    expect(transport.at('/tasks/batch'), isEmpty);
+    await tester.tap(find.text('选择其他个人资料'));
+    await tester.pumpAndSettle();
+    expect(discoveryCalls, 2);
+    expect(find.text('学习'), findsOneWidget);
+  });
+
+  testWidgets('browser status retries a temporary error without reopening',
+      (tester) async {
+    final transport = MockNetdiskTransport();
+    final browser = MockBrowserTool();
+    var polls = 0;
+    transport.handler = (path, method, data) async {
+      if (method != 'GET' || !path.endsWith('/browser/requests/request')) {
+        return null;
+      }
+      if (++polls == 1) {
+        throw const NetdiskException('查询超时', 'receive_timeout');
+      }
+      return transport.envelope({
+        'id': 'request',
+        'source': mockSource.toJson(),
+        'state': 'ready',
+        'sessionId': 'captured',
+      });
+    };
+    await mountNetdisk(tester, transport,
+        input: const NetdiskInput(mockSource), browser: browser);
+    await tester.tap(find.text('打开页面并同步'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pumpAndSettle();
+    expect(polls, 2);
+    expect(browser.launches, hasLength(1));
+    expect(transport.at('/list').single.$3['sessionId'], 'captured');
+    expect(find.text('报告.pdf'), findsOneWidget);
+  });
+
   testWidgets(
       'partial batch remains visible with no completion or duplicate submission',
       (tester) async {
     final transport = MockNetdiskTransport();
-    transport.handler =
-        (path, method, data) async => path.endsWith('/tasks/batch')
-            ? transport.envelope({
-                'reasonCode': 'partial_batch',
-                'taskIds': ['one']
-              }, code: 1, msg: '部分任务创建失败')
-            : null;
+    transport.submissionError =
+        const NetdiskException('部分任务创建失败', 'query_required', {
+      'taskIds': ['one']
+    });
     await mountNetdisk(tester, transport);
     await tester.tap(find.text('确认下载'));
     await tester.pumpAndSettle();
     expect(find.textContaining('已创建 1 个任务'), findsOneWidget);
     expect(find.byType(NetdiskView), findsOneWidget);
     expect(transport.result, isNull);
-    await tester.tap(find.text('确认下载'), warnIfMissed: false);
-    await tester.pump();
-    expect(transport.at('/tasks/batch'), hasLength(1));
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('netdisk-query-original')),
+        matching: find.byType(Text)));
+    await tester.pumpAndSettle();
+    expect(transport.at('/prepare'), hasLength(1));
+    expect(transport.submissions, hasLength(2));
+    expect(transport.submissions.last, same(transport.submissions.first));
     expect(tester.takeException(), isNull);
   });
 
@@ -433,6 +585,8 @@ void main() {
             : null;
     final browser = MockBrowserTool();
     await mountNetdisk(tester, transport, browser: browser);
+    await tester.tap(find.text('浏览器登录设置'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('重新同步登录'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 150));
@@ -453,7 +607,10 @@ void main() {
     await tester.tap(find.text('报告.pdf'));
     await tester.pump();
     expect(
-        tester.widget<CupertinoCheckbox>(find.byType(CupertinoCheckbox)).value,
+        tester
+            .widget<CupertinoCheckbox>(
+                find.byKey(ValueKey('netdisk-select-${mockFile.key}')))
+            .value,
         isFalse);
     await tester.tap(find.text('确认下载'));
     await tester.pump();
@@ -466,5 +623,174 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('请选择保存目录'), findsOneWidget);
     expect(transport.at('/prepare'), isEmpty);
+  });
+
+  testWidgets(
+      'remembered account opens a new share, auto-selects single file, and downloads in one confirmation',
+      (tester) async {
+    const share = NetdiskSource(
+        provider: 'baidu',
+        url: 'https://pan.baidu.com/s/1newShare?pwd=abcd',
+        shareId: '1newShare',
+        password: 'abcd');
+    final transport = MockNetdiskTransport();
+    transport.handler = (path, method, data) async {
+      if (path.endsWith('/providers')) {
+        return transport.envelope([
+          {
+            'id': 'baidu',
+            'name': '百度网盘',
+            'hosts': ['pan.baidu.com'],
+            'apiHosts': ['pcs.baidu.com'],
+            'capabilities': {'persistentAccount': true, 'autoTransfer': true},
+          }
+        ]);
+      }
+      if (path.endsWith('/list')) {
+        return transport.envelope({
+          'source': share.toJson(),
+          'sessionId': 'acct-session-1',
+          'accountConnectionId': 'conn-baidu-1',
+          'accountDisplayName': '测试百度账号',
+          'accountStatus': 'active',
+          'accountRemembered': true,
+          'allowAutoTransfer': true,
+          'files': [mockFile.toJson()],
+          'nextPage': ''
+        });
+      }
+      return null;
+    };
+    var discoveryCalls = 0;
+    await mountNetdisk(tester, transport, input: const NetdiskInput(share),
+        browser: ReloadableBrowserTool(() async {
+      discoveryCalls++;
+      return MockBrowserTool().browsers();
+    }));
+    expect(discoveryCalls, 0);
+    expect(find.byKey(const ValueKey('netdisk-account-badge')), findsOneWidget);
+    expect(find.textContaining('测试百度账号'), findsOneWidget);
+    expect(find.textContaining('已选 1 项'), findsOneWidget);
+    await tester.tap(find.text('确认下载'));
+    await tester.pumpAndSettle();
+    final prep = transport.at('/prepare').single.$3 as Map;
+    expect(prep['sessionId'], 'acct-session-1');
+    expect(prep['accountConnectionId'], 'conn-baidu-1');
+    expect((prep['operationId'] as String?)?.isNotEmpty, isTrue);
+    expect(prep['allowTemporaryTransfer'], isFalse);
+    expect(transport.submissions, hasLength(1));
+    expect(transport.result, isTrue);
+  });
+
+  testWidgets(
+      'browser sync forwards explicit transfer permission independently of remembering',
+      (tester) async {
+    const share = NetdiskSource(
+        provider: 'quark',
+        url: 'https://pan.quark.cn/s/firstShare',
+        shareId: 'firstShare');
+    final transport = MockNetdiskTransport();
+    transport.handler = (path, method, data) async {
+      if (path.endsWith('/list')) {
+        return transport
+            .envelope({'reasonCode': 'login_required'}, code: 1, msg: '请登录');
+      }
+      return null;
+    };
+    await mountNetdisk(tester, transport, input: const NetdiskInput(share));
+    expect(
+        find.byKey(const ValueKey('netdisk-remember-account')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('netdisk-allow-transfer')), findsOneWidget);
+    await tester.tap(find.text('用当前浏览器同步'));
+    await tester.pump();
+    final reqData = transport.at('/browser/request').single.$3 as Map;
+    expect(reqData['rememberAccount'], isTrue);
+    expect(reqData['allowAutoTransfer'], isFalse);
+    await tester.tap(find.text('取消同步'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('netdisk-remember-account')));
+    await tester.tap(find.byKey(const ValueKey('netdisk-allow-transfer')));
+    await tester.tap(find.text('用当前浏览器同步'));
+    await tester.pump();
+    final temporary = transport.at('/browser/request').last.$3 as Map;
+    expect(temporary['rememberAccount'], isNull);
+    expect(temporary['allowAutoTransfer'], isTrue);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('targeted reconnect only completes for the requested connection',
+      (tester) async {
+    final transport = MockNetdiskTransport();
+    final account = NetdiskAccountConnection.fromJson({
+      'id': 'original-connection',
+      'provider': 'quark',
+      'displayName': '原夸克账号',
+    });
+    var captured = 'another-connection';
+    transport.handler = (path, method, data) async =>
+        path.endsWith('/browser/requests/request') && method == 'GET'
+            ? transport.envelope({
+                'id': 'request',
+                'state': 'ready',
+                'sessionId': 'session',
+                'accountConnectionId': captured,
+                'source': mockSource.toJson(),
+              })
+            : null;
+    await mountNetdisk(tester, transport,
+        input: const NetdiskInput(mockSource), reconnectAccount: account);
+    expect(find.text('夸克网盘 · 重新连接账号'), findsOneWidget);
+    expect(find.textContaining(account.displayName), findsOneWidget);
+    expect(find.text('保存目录'), findsNothing);
+    await tester.tap(find.text('用当前浏览器同步'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(transport.at('/browser/request').single.$3, {
+      'source': mockSource.toJson(),
+      'allowAutoTransfer': false,
+      'reconnectAccountId': account.id,
+    });
+    expect(find.textContaining('未确认原账号连接'), findsOneWidget);
+    captured = account.id;
+    await tester.tap(find.text('用当前浏览器同步'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(transport.result, isTrue);
+    expect(transport.at('/list'), isEmpty);
+    expect(transport.at('/prepare'), isEmpty);
+  });
+
+  testWidgets('password_required offers inline passcode retry', (tester) async {
+    const share = NetdiskSource(
+        provider: 'quark',
+        url: 'https://pan.quark.cn/s/lockedShare',
+        shareId: 'lockedShare');
+    final transport = MockNetdiskTransport();
+    transport.handler = (path, method, data) async {
+      if (!path.endsWith('/list')) return null;
+      final pwd = (data['source'] as Map)['password'];
+      if (pwd != '9999') {
+        return transport.envelope({'reasonCode': 'password_required'},
+            code: 1, msg: '提取码不正确');
+      }
+      return transport.envelope({
+        'source': data['source'],
+        'sessionId': 'acct-session',
+        'files': [mockFile.toJson()],
+      });
+    };
+    await mountNetdisk(tester, transport, input: const NetdiskInput(share));
+    expect(
+        find.byKey(const ValueKey('netdisk-passcode-input')), findsOneWidget);
+    await tester.enterText(
+        find.byKey(const ValueKey('netdisk-passcode-input')), '9999');
+    await tester.tap(find.text('验证提取码'));
+    await tester.pumpAndSettle();
+    expect(find.text('报告.pdf'), findsOneWidget);
+    expect(find.byKey(const ValueKey('netdisk-passcode-input')), findsNothing);
   });
 }

@@ -16,26 +16,18 @@ const offlineMagnet = "magnet:?xt=urn:btih:8a55cfbd5ca5d11507364765936c4f9e55b25
 // No peer discovery or public listener is used by these metadata lifecycle tests.
 func offlineClient(t *testing.T) {
 	t.Helper()
+	dataDir := t.TempDir()
 	lock.Lock()
 	defer lock.Unlock()
 	_ = closeClientLocked()
-	cfg = torrent.NewDefaultClientConfig()
-	cfg.DataDir = t.TempDir()
-	cfg.NoDHT = true
-	cfg.DisableTrackers = true
-	cfg.DisablePEX = true
-	cfg.NoDefaultPortForwarding = true
-	cfg.DisableIPv6 = true
-	cfg.DisableUTP = true
-	cfg.DisableWebtorrent = true
-	cfg.ListenHost = func(string) string { return "127.0.0.1" }
-	cfg.ListenPort = 0
-	var err error
-	client, err = torrent.NewClient(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = closeClient() })
+	previous := configureClient
+	configureClient = func(cfg *torrent.ClientConfig) { LoopbackConfig(cfg, dataDir) }
+	t.Cleanup(func() {
+		lock.Lock()
+		defer lock.Unlock()
+		_ = closeClientLocked()
+		configureClient = previous
+	})
 }
 
 func waitTorrentRefs(t *testing.T, count int) *torrent.Torrent {
@@ -76,7 +68,7 @@ func assertNoTorrentClient(t *testing.T) {
 	t.Helper()
 	lock.Lock()
 	defer lock.Unlock()
-	if client != nil || len(torrentRefs) != 0 {
+	if len(clients) != 0 || len(torrentRefs) != 0 {
 		t.Fatal("failed resolve retained a torrent/client")
 	}
 }

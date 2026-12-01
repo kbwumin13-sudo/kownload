@@ -5,6 +5,7 @@ The Flutter build emits its own NOTICES.Z. Native Pod acknowledgements are
 included separately. Missing module legal material stops packaging.
 """
 import argparse
+import hashlib
 import json
 import pathlib
 import re
@@ -13,6 +14,14 @@ import subprocess
 
 SELF_MODULE = 'github.com/GopeedLab/gopeed'
 MCP_MODULE = 'github.com/kbwumin13-sudo/kownload/cmd/kownload-mcp'
+TORRENT_MODULE = 'github.com/anacrolix/torrent'
+TORRENT_VERSION = 'v1.62.1-0.20261117094750-ffbaa65d54e7'
+TORRENT_SOURCE = 'third_party/anacrolix-torrent'
+TORRENT_LICENSES = {
+    'LICENSE': '1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5',
+    'webtorrent/LICENSE': 'b72ab937e8d9ca92ce101e33fcde46b1ab8b362afb1c10c78950f070791f263b',
+}
+TORRENT_NOTICES = ('NOTICE.md', *TORRENT_LICENSES)
 
 
 def run(*args, cwd=None):
@@ -40,6 +49,20 @@ def binary_modules(go, binary):
     return modules
 
 
+def require_directory(directory):
+    if directory.is_symlink() or not directory.is_dir():
+        raise RuntimeError('Repository replacement directory differs: ' + str(directory))
+
+
+def require_module_identity(directory, wanted):
+    mod = directory / 'go.mod'
+    if mod.is_symlink() or not mod.is_file():
+        raise RuntimeError('Repository module identity is missing')
+    paths = re.findall(r'(?m)^module\s+(\S+)[ \t]*$', mod.read_text())
+    if paths != [wanted]:
+        raise RuntimeError('Repository module identity differs')
+
+
 def repository_source(go, repo, module, source_commit):
     if (module['module'] != SELF_MODULE or module['version'] != 'v0.0.0' or
             module['sum'] != '' or module.get('replace') !=
@@ -50,15 +73,9 @@ def repository_source(go, repo, module, source_commit):
     repo = pathlib.Path(repo)
     nested = repo / 'cmd/kownload-mcp'
     for directory in [repo, repo / 'cmd', nested]:
-        if directory.is_symlink() or not directory.is_dir():
-            raise RuntimeError('Repository replacement directory differs')
+        require_directory(directory)
     for directory, wanted in [(repo, SELF_MODULE), (nested, MCP_MODULE)]:
-        mod = directory / 'go.mod'
-        if mod.is_symlink() or not mod.is_file():
-            raise RuntimeError('Repository module identity is missing')
-        paths = re.findall(r'(?m)^module\s+(\S+)[ \t]*$', mod.read_text())
-        if paths != [wanted]:
-            raise RuntimeError('Repository module identity differs')
+        require_module_identity(directory, wanted)
     meta = json.loads(run(go, 'list', '-m', '-mod=readonly', '-json',
                           SELF_MODULE, cwd=nested))
     replacement = meta.get('Replace', {})
@@ -75,11 +92,70 @@ def repository_source(go, repo, module, source_commit):
         raise RuntimeError('Repository replacement does not use this source root')
     return {'Path': SELF_MODULE, 'Version': 'v0.0.0', 'Dir': str(root),
             'SourceKind': 'repository', 'SourceCommit': source_commit,
-            'SourcePath': '.'}
+            'SourcePath': '.', 'Notices': ['LICENSE', 'THIRD_PARTY_NOTICES.md']}
+
+
+def torrent_source_files(repo):
+    root = repo / TORRENT_SOURCE
+    for directory in [repo, root.parent, root]:
+        require_directory(directory)
+    files = set()
+    for entry in root.rglob('*'):
+        if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+            raise RuntimeError('Torrent backport contains a non-regular source entry: ' + str(entry))
+        if entry.is_file():
+            files.add(entry.relative_to(root).as_posix())
+    if not {'go.mod', 'go.sum', *TORRENT_NOTICES} <= files:
+        raise RuntimeError('Torrent backport source or notices are missing')
+    for name, expected in TORRENT_LICENSES.items():
+        if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
+            raise RuntimeError('Torrent backport license differs from upstream: ' + name)
+    return files
+
+
+def torrent_source(go, repo, module, source_commit):
+    nested = repo / 'cmd/kownload-mcp'
+    contexts = [(repo, SELF_MODULE, './' + TORRENT_SOURCE),
+                (nested, MCP_MODULE, '../../' + TORRENT_SOURCE)]
+    allowed = [{'path': path, 'version': '(devel)', 'sum': ''} for _, _, path in contexts]
+    if (module['version'] != TORRENT_VERSION or module['sum'] != '' or
+            module['replace'] not in allowed or not isinstance(source_commit, str) or
+            not re.fullmatch('[0-9a-f]{40}', source_commit)):
+        raise RuntimeError('Unsupported torrent backport replacement')
+    files = torrent_source_files(repo)
+    require_directory(repo / 'cmd')
+    require_directory(nested)
+    root = (repo / TORRENT_SOURCE).resolve(strict=True)
+    require_module_identity(root, TORRENT_MODULE)
+    for directory, identity, path in contexts:
+        require_module_identity(directory, identity)
+        meta = json.loads(run(go, 'list', '-m', '-mod=readonly', '-json',
+                              TORRENT_MODULE, cwd=directory))
+        replacement = meta.get('Replace', {})
+        if ('Error' in meta or meta.get('Path') != TORRENT_MODULE or
+                meta.get('Version') != TORRENT_VERSION or meta.get('Sum') or
+                replacement.get('Path') != path or replacement.get('Version') or
+                replacement.get('Sum') or any(
+                    entry.get('Dir') != str(root) or entry.get('GoMod') != str(root / 'go.mod')
+                    for entry in [meta, replacement])):
+            raise RuntimeError('Torrent backport replacement does not use this source root')
+    return {'Path': TORRENT_MODULE, 'Version': TORRENT_VERSION, 'Dir': str(root),
+            'SourceKind': 'repository', 'SourceCommit': source_commit,
+            'SourcePath': TORRENT_SOURCE,
+            'SourceFiles': {f'{TORRENT_SOURCE}/{name}' for name in files},
+            'Notices': [f'{TORRENT_SOURCE}/{name}' for name in TORRENT_NOTICES]}
+
+
+def repository_index(module, meta):
+    return {**module, 'sourceKind': 'repository', 'sourceCommit': meta['SourceCommit'],
+            'sourcePath': meta['SourcePath'], 'source': meta['SourcePath'],
+            'notices': meta['Notices']}
 
 
 def module_source(go, repo, module, source_commit=None):
     name, version, checksum = module['module'], module['version'], module['sum']
+    if name == TORRENT_MODULE and 'replace' in module:
+        return torrent_source(go, repo, module, source_commit)
     if name == SELF_MODULE or 'replace' in module:
         return repository_source(go, repo, module, source_commit)
     # Nested dependencies may not occur in the root go.sum. Use the reviewed
@@ -101,11 +177,30 @@ def module_source(go, repo, module, source_commit=None):
     raise RuntimeError('Go module has no matching source lock: ' + name + '@' + version)
 
 
+def copy_third_party_notices(repo, destination):
+    third_party = repo / 'third_party'
+    torrent = repo / TORRENT_SOURCE
+
+    def ignore_torrent_source(directory, names):
+        return [torrent.name] if pathlib.Path(directory) == third_party else []
+
+    # Keep the full backport in Corresponding Source and ship only its legal
+    # material in the app and browser helper, alongside the other notices.
+    if torrent.exists() or torrent.is_symlink():
+        torrent_source_files(repo)
+        for name in TORRENT_NOTICES:
+            notice = destination / TORRENT_SOURCE / name
+            notice.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(torrent / name, notice)
+    shutil.copytree(third_party, destination / 'third_party', dirs_exist_ok=True,
+                    ignore=ignore_torrent_source)
+
+
 def collect(repo, destination, binaries, go, flutter, source_commit=None):
     destination.mkdir(parents=True, exist_ok=True)
     for name in ['LICENSE', 'THIRD_PARTY_NOTICES.md']:
         shutil.copy2(repo / name, destination / name)
-    shutil.copytree(repo / 'third_party', destination / 'third_party', dirs_exist_ok=True)
+    copy_third_party_notices(repo, destination)
     modules = {}
     for binary in binaries:
         for module in binary_modules(go, binary):
@@ -118,9 +213,7 @@ def collect(repo, destination, binaries, go, flutter, source_commit=None):
         checksum = module['sum']
         meta = module_source(go, repo, module, source_commit)
         if meta.get('SourceKind') == 'repository':
-            index.append({**module, 'sourceKind': 'repository',
-                          'sourceCommit': meta['SourceCommit'], 'sourcePath': '.',
-                          'source': '.', 'notices': ['LICENSE', 'THIRD_PARTY_NOTICES.md']})
+            index.append(repository_index(module, meta))
             continue
         root = pathlib.Path(meta['Dir'])
         legal = [p for p in root.iterdir() if p.is_file() and

@@ -91,7 +91,9 @@ void main() {
     expect(original!.reqs.single['opts']['path'], '/tmp/confirmed-root');
     expect(original!.reqs.single['req']['extra']['sessionId'], 'owned-session');
     expect(transport.at('/tasks/batch'), isEmpty);
-    await tester.tap(find.byKey(const ValueKey('netdisk-query-original')));
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('netdisk-query-original')),
+        matching: find.byType(Text)));
     await tester.pumpAndSettle();
     expect(submissions, 2);
     expect(transport.at('/prepare'), hasLength(1));

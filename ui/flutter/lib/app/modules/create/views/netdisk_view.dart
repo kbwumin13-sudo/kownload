@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../../api/model/options.dart';
@@ -25,12 +27,17 @@ class NetdiskView extends StatefulWidget {
   final NetdiskBrowserTool? browserTool;
   final Duration pollInterval;
   final PathIntent? pathIntent;
+  final Future<void> Function()? beforePrepare;
   final Future<List<String>> Function(NetdiskPrepared, PathIntent)?
       submitPrepared;
+  final Future<List<String>> Function(NetdiskPrepared)? submitBatch;
+  final NetdiskPrepared? pendingPrepared;
+  final NetdiskAccountConnection? reconnectAccount;
 
   /// After browser capture, continue the original task without preparing a
   /// batch or listing files against a source whose file may be transferred.
   final Future<void> Function()? onResume;
+  final Future<void> Function(String sessionId)? onResumeCopy;
   const NetdiskView(
       {super.key,
       required this.input,
@@ -39,8 +46,13 @@ class NetdiskView extends StatefulWidget {
       this.api,
       this.browserTool,
       this.onResume,
+      this.onResumeCopy,
       this.pathIntent,
+      this.beforePrepare,
       this.submitPrepared,
+      this.submitBatch,
+      this.pendingPrepared,
+      this.reconnectAccount,
       this.pollInterval = const Duration(seconds: 2)});
 
   @override
@@ -56,8 +68,7 @@ class _NetdiskViewState extends State<NetdiskView> {
   late PathIntent _pathIntent = widget.pathIntent ??
       PathIntent(path: widget.options.path, origin: PathOrigin.unknown);
   int _pathRevision = 0;
-  NetdiskPrepared? _preparedPathBatch;
-  PathIntent? _preparedPathIntent;
+  late NetdiskPrepared? _preparedBatch = widget.pendingPrepared;
 
   ValueChanged<String> _directoryPicked() {
     final generation = _generation, revision = _pathRevision;
@@ -84,6 +95,9 @@ class _NetdiskViewState extends State<NetdiskView> {
 
   late NetdiskSource _source = widget.input.source;
   late String _sessionId = _resumeOnly ? '' : widget.input.sessionId;
+  late bool _showBrowserSetup = _resumeOnly ||
+      _reconnectOnly ||
+      (_sessionId.isEmpty && _source.shareId.isEmpty);
   late List<NetdiskFile> _files = List.of(widget.input.files);
   final _selected = <String, NetdiskFile>{};
   final _directories = <(NetdiskSource, String)>[];
@@ -100,22 +114,42 @@ class _NetdiskViewState extends State<NetdiskView> {
   bool _discovering = false;
   String? _requestId;
   Timer? _pollTimer;
+  int _pollFailures = 0;
   int _generation = 0;
   bool _loading = false;
   bool _submitting = false;
   bool _waiting = false;
-  bool _batchAttempted = false;
+  bool _guestListing = false;
+  late bool _showProfileDetails = !_reconnectOnly && _source.shareId.isEmpty;
   bool _resumeUnconfirmed = false;
   bool _closed = false;
   final _pageCursors = <String>{};
+  // Persistent account options and observed status for Baidu/Quark pilot.
+  late bool _supportsPersistentAccount =
+      const {'baidu', 'quark'}.contains(widget.input.source.provider);
+  late bool _rememberAccount =
+      const {'baidu', 'quark'}.contains(widget.input.source.provider);
+  late bool _supportsTemporaryTransfer =
+      const {'baidu', 'quark'}.contains(widget.input.source.provider);
+  bool _allowAutoTransfer = false;
+  bool _allowTemporaryTransfer = false;
+  String _accountConnectionId = '';
+  String _accountDisplayName = '';
+  String _accountStatus = '';
+  bool _accountRemembered = false;
+  bool _needsPasscodeInput = false;
+  final _passcodeController = TextEditingController();
+  String? _prepareOperationId;
+  String _prepareSignature = '';
 
   bool get _active => mounted && !_closed;
   bool get _resumeOnly => widget.onResume != null;
+  bool get _reconnectOnly => widget.reconnectAccount != null;
   bool get _locked =>
       _loading ||
       _waiting ||
       _submitting ||
-      _batchAttempted ||
+      _preparedBatch != null ||
       _resumeUnconfirmed;
 
   @override
@@ -126,9 +160,28 @@ class _NetdiskViewState extends State<NetdiskView> {
     }
     _providerName = netdiskProviders[_source.provider] ?? '网盘';
     _loadServiceInfo();
-    _loadBrowsers();
-    if (!_resumeOnly && _files.isEmpty && _sessionId.isNotEmpty) _load();
+    if (_showBrowserSetup) _loadBrowsers();
+    if (!_resumeOnly && !_reconnectOnly && _preparedBatch == null &&
+        _files.isEmpty &&
+        (_sessionId.isNotEmpty || _source.shareId.isNotEmpty)) {
+      _load();
+    }
   }
+
+  void _openBrowserSetup() {
+    if (!_active || _showBrowserSetup) return;
+    setState(() => _showBrowserSetup = true);
+    if (_browsers.isEmpty) _loadBrowsers();
+  }
+
+  bool _needsBrowserSync(Object error) =>
+      error is NetdiskException &&
+      const {
+        'login_required',
+        'expired',
+        'password_required',
+        'verification_required'
+      }.contains(error.reasonCode);
 
   Future<void> _loadServiceInfo() async {
     // Independent metadata failures must not hide a captured selection.
@@ -142,6 +195,10 @@ class _NetdiskViewState extends State<NetdiskView> {
         for (final info in providers) {
           if (info.id == _source.provider) {
             _providerName = info.name;
+            if (info.capabilities != null) {
+              _supportsPersistentAccount = info.capabilities!.persistentAccount;
+              _supportsTemporaryTransfer = info.capabilities!.autoTransfer;
+            }
             _notice = null;
           }
         }
@@ -157,7 +214,9 @@ class _NetdiskViewState extends State<NetdiskView> {
     if (!_active || _discovering) return;
     setState(() => _discovering = true);
     try {
-      final browsers = await _browserTool.browsers();
+      final includeProfiles = _showProfileDetails;
+      final browsers =
+          await _browserTool.browsers(includeProfiles: includeProfiles);
       if (!_active) return;
       setState(() {
         final previousApplication = _browser?.application;
@@ -169,18 +228,29 @@ class _NetdiskViewState extends State<NetdiskView> {
         for (final browser in browsers) {
           if (browser.application == previousApplication) _browser = browser;
         }
-        _browser ??= browsers.where((b) => b.profiles.isNotEmpty).firstOrNull;
-        _browser ??= browsers.firstOrNull;
-        for (final profile in _browser?.profiles ?? <NetdiskBrowserProfile>[]) {
-          if (profile.directory == previousDirectory) _profile = profile;
+        if (includeProfiles) {
+          _browser ??= browsers.where((b) => b.profiles.isNotEmpty).firstOrNull;
         }
-        _profile ??= _browser?.profiles.firstOrNull;
+        _browser ??= browsers.firstOrNull;
+        if (includeProfiles) {
+          for (final profile
+              in _browser?.profiles ?? <NetdiskBrowserProfile>[]) {
+            if (profile.directory == previousDirectory) _profile = profile;
+          }
+          _profile ??= _browser?.profiles.firstOrNull;
+        }
       });
     } catch (e) {
       if (_active) setState(() => _browserDiscoveryError = _message(e));
     } finally {
       if (_active) setState(() => _discovering = false);
     }
+  }
+
+  void _openProfileDetails() {
+    if (!_active || _locked || _discovering) return;
+    setState(() => _showProfileDetails = true);
+    _loadBrowsers();
   }
 
   String _message(Object error) {
@@ -222,42 +292,78 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     (record['files'] as List? ?? []).length;
                                 final message =
                                     record['message'] as String? ?? '';
+                                final pendingTasks =
+                                    record['pendingTasks'] is Map
+                                        ? (record['pendingTasks'] as Map)
+                                        : const {};
                                 return ListTile(
                                     title: Text(
                                         '${netdiskProviders[record['provider']] ?? '网盘'} · $files 个文件'),
                                     subtitle: Text(state == 'cleaned'
                                         ? '下载完成，副本已清理'
-                                        : remaining > 0
-                                            ? '还有 $remaining 项未完成，副本继续保留'
-                                            : message.isNotEmpty
-                                                ? message
-                                                : '下载完成，可清理副本'),
+                                        : state == 'transfer_failed' &&
+                                                pendingTasks.isNotEmpty
+                                            ? '转存结果待核对（${pendingTasks.length} 项进行中）'
+                                            : remaining > 0
+                                                ? '还有 $remaining 项未完成，副本继续保留'
+                                                : message.isNotEmpty
+                                                    ? message
+                                                    : '下载完成，可清理副本'),
                                     trailing: state == 'cleaned'
                                         ? const Icon(CupertinoIcons.check_mark,
                                             color: Colors.green)
-                                        : remaining > 0
-                                            ? null
-                                            : TextButton(
+                                        : state == 'transfer_failed' &&
+                                                pendingTasks.isNotEmpty
+                                            ? TextButton(
                                                 onPressed: () async {
                                                   try {
-                                                    await _api.cleanup(
-                                                        record['batchId']
-                                                            as String);
-                                                    if (dialogContext.mounted)
+                                                    final updated = await _api
+                                                        .reconcileTransfer(
+                                                            record['batchId']
+                                                                as String);
+                                                    if (dialogContext.mounted) {
                                                       update(() {
-                                                        record['state'] =
-                                                            'cleaned';
-                                                        record['message'] = '';
+                                                        record.addAll(updated);
                                                       });
+                                                    }
                                                   } catch (e) {
-                                                    if (dialogContext.mounted)
+                                                    if (dialogContext.mounted) {
                                                       update(() {
                                                         record['message'] =
                                                             _message(e);
                                                       });
+                                                    }
                                                   }
                                                 },
-                                                child: const Text('重试清理')));
+                                                child: const Text('核对转存'))
+                                            : remaining > 0
+                                                ? null
+                                                : TextButton(
+                                                    onPressed: () async {
+                                                      try {
+                                                        await _api.cleanup(
+                                                            record['batchId']
+                                                                as String);
+                                                        if (dialogContext
+                                                            .mounted) {
+                                                          update(() {
+                                                            record['state'] =
+                                                                'cleaned';
+                                                            record['message'] =
+                                                                '';
+                                                          });
+                                                        }
+                                                      } catch (e) {
+                                                        if (dialogContext
+                                                            .mounted) {
+                                                          update(() {
+                                                            record['message'] =
+                                                                _message(e);
+                                                          });
+                                                        }
+                                                      }
+                                                    },
+                                                    child: const Text('重试清理')));
                               }).toList())),
                     actions: [
                       TextButton(
@@ -277,6 +383,7 @@ class _NetdiskViewState extends State<NetdiskView> {
       bool back = false}) async {
     if (_resumeOnly || !_active || _loading || _submitting || _waiting) return;
     final source = directory ?? _source;
+    final tryReuse = _sessionId.isEmpty;
     final generation = _generation;
     setState(() {
       _loading = true;
@@ -286,6 +393,12 @@ class _NetdiskViewState extends State<NetdiskView> {
       final listing = await _api.list(source, _sessionId,
           cursor: cursor, proxy: widget.proxy);
       if (!_active || generation != _generation) return;
+      if (listing.source.provider != source.provider ||
+          (source.shareId.isNotEmpty &&
+              listing.source.shareId != source.shareId)) {
+        throw const NetdiskException(
+            '网盘返回的列表与当前分享不一致。', 'invalid_source');
+      }
       setState(() {
         if (directory != null) {
           if (back) {
@@ -296,11 +409,27 @@ class _NetdiskViewState extends State<NetdiskView> {
         }
         _source = listing.source;
         if (listing.sessionId.isNotEmpty) _sessionId = listing.sessionId;
+        if (listing.accountConnectionId.isNotEmpty) {
+          _accountConnectionId = listing.accountConnectionId;
+          _accountDisplayName = listing.accountDisplayName;
+          _accountStatus = listing.accountStatus;
+          _accountRemembered = listing.accountRemembered;
+        }
+        _needsPasscodeInput = false;
+        _guestListing = _sessionId.isEmpty;
         _title =
             listing.title.isNotEmpty ? listing.title : directoryName ?? _title;
         if (cursor.isEmpty) {
           _files = listing.files;
           _pageCursors.clear();
+          // Auto-select a single item at share root so remembered accounts can
+          // finish everyday downloads in one confirmation.
+          if (_directories.isEmpty &&
+              _source.shareId.isNotEmpty &&
+              _selected.isEmpty &&
+              _files.length == 1) {
+            _selected[_files.single.key] = _files.single;
+          }
         } else {
           final keys = _files.map((f) => f.key).toSet();
           _files.addAll(listing.files.where((f) => keys.add(f.key)));
@@ -318,9 +447,22 @@ class _NetdiskViewState extends State<NetdiskView> {
       });
     } catch (e) {
       if (_active && generation == _generation) {
+        final isPasscode =
+            e is NetdiskException && e.reasonCode == 'password_required';
+        final needsSync = !isPasscode && _needsBrowserSync(e);
         setState(() {
-          _error = _message(e);
+          if (needsSync) _sessionId = '';
+          _needsPasscodeInput = isPasscode;
+          if (isPasscode && _passcodeController.text.isEmpty) {
+            _passcodeController.text = _source.password;
+          }
+          _error = tryReuse &&
+                  e is NetdiskException &&
+                  e.reasonCode == 'login_required'
+              ? null
+              : _message(e);
         });
+        if (needsSync) _openBrowserSetup();
       }
     } finally {
       if (_active && generation == _generation) {
@@ -376,8 +518,9 @@ class _NetdiskViewState extends State<NetdiskView> {
   Future<void> _syncBrowser() async {
     final browser = _browser;
     final profile = _profile;
-    if (browser == null || profile == null || _locked) return;
+    if (browser == null || _locked) return;
     final generation = ++_generation;
+    _pollFailures = 0;
     setState(() {
       _waiting = true;
       if (_resumeOnly) _sessionId = '';
@@ -386,14 +529,26 @@ class _NetdiskViewState extends State<NetdiskView> {
     try {
       // Do not invent an instance ID from the profile name: the helper claims
       // this source on its original page and binds its own instance/context.
-      final request = await _api.requestBrowser(_source);
+      final remember = !_resumeOnly &&
+          !_reconnectOnly &&
+          _supportsPersistentAccount &&
+          _rememberAccount;
+      final request = await _api.requestBrowser(_source,
+          rememberAccount: remember,
+          allowAutoTransfer: _allowAutoTransfer,
+          reconnectAccountId: widget.reconnectAccount?.id);
       if (!_active || generation != _generation) {
         await _api.cancelBrowser(request.id);
         return;
       }
       _requestId = request.id;
-      await _browserTool.launch(browser, profile, _source,
-          requestId: request.id);
+      if (profile == null) {
+        await _browserTool.launchCurrent(browser, _source,
+            requestId: request.id);
+      } else {
+        await _browserTool.launch(browser, profile, _source,
+            requestId: request.id);
+      }
       if (_active && generation == _generation) _schedulePoll(generation);
     } catch (e) {
       if (_active && generation == _generation) {
@@ -424,9 +579,25 @@ class _NetdiskViewState extends State<NetdiskView> {
     try {
       final request = await _api.browserStatus(_requestId!);
       if (!_active || generation != _generation) return;
+      _pollFailures = 0;
       if (request.state == 'ready' && request.sessionId.isNotEmpty) {
+        if (widget.reconnectAccount case final account?) {
+          if (request.accountConnectionId == account.id) {
+            _close(true);
+          } else {
+            _stopWaiting();
+            setState(() => _error = '未确认原账号连接，请在浏览器登录原账号后重试。');
+          }
+          return;
+        }
         setState(() {
           _sessionId = request.sessionId;
+          if (request.accountConnectionId.isNotEmpty) {
+            _accountConnectionId = request.accountConnectionId;
+            _accountRemembered = true;
+            _accountStatus = 'active';
+          }
+          if (!_resumeOnly) _showBrowserSetup = false;
         });
         _stopWaiting();
         if (!_resumeOnly) await _load();
@@ -446,6 +617,13 @@ class _NetdiskViewState extends State<NetdiskView> {
       _schedulePoll(generation);
     } catch (e) {
       if (_active && generation == _generation) {
+        if (e is NetdiskException &&
+            const {'connection_error', 'receive_timeout', 'send_timeout'}
+                .contains(e.reasonCode) &&
+            ++_pollFailures <= 2) {
+          _schedulePoll(generation);
+          return;
+        }
         setState(() {
           _error = _message(e);
         });
@@ -481,12 +659,15 @@ class _NetdiskViewState extends State<NetdiskView> {
   }
 
   Future<void> _confirm() async {
-    if (_preparedPathBatch != null) {
+    if (_preparedBatch != null) {
       await _queryPrepared();
       return;
     }
-    if (_resumeOnly || _locked || _selected.isEmpty || _sessionId.isEmpty)
+    if (_resumeOnly || _reconnectOnly || _locked || _selected.isEmpty) return;
+    if (_sessionId.isEmpty) {
+      _openBrowserSetup();
       return;
+    }
     if (_path.text.trim().isEmpty) {
       setState(() {
         _error = '请选择保存目录';
@@ -502,20 +683,35 @@ class _NetdiskViewState extends State<NetdiskView> {
         ..path = widget.submitPrepared == null
             ? renderPathPlaceholders(_path.text.trim())
             : _pathIntent.path;
+      final selectedFiles = _selected.values.toList();
+      final signature = jsonEncode([
+        _source.toJson(), _sessionId, _accountConnectionId,
+        opts.toJson(), selectedFiles.map((f) => f.toJson()).toList(),
+        _allowTemporaryTransfer,
+      ]);
+      if (_prepareOperationId == null || _prepareSignature != signature) {
+        final random = math.Random.secure();
+        _prepareOperationId =
+            'nd-${List.generate(12, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+        _prepareSignature = signature;
+      }
+      await widget.beforePrepare?.call();
+      if (!_active) return;
       final prepared = await _api.prepare(
-          _source, _sessionId, _selected.values.toList(), opts,
+          _source, _sessionId, selectedFiles, opts,
+          operationId: _prepareOperationId,
+          accountConnectionId: _accountConnectionId,
+          allowTemporaryTransfer: _allowTemporaryTransfer,
           proxy: widget.proxy);
+      if (prepared.operationId != _prepareOperationId) {
+        throw const NetdiskException(
+            '下载服务未确认当前网盘操作，请稍后重试。', 'invalid_operation_id');
+      }
       if (prepared.reqs.isEmpty) {
         throw const NetdiskException('所选目录没有可下载文件', 'empty_selection');
       }
-      _batchAttempted = true;
-      if (widget.submitPrepared == null) {
-        await _api.createBatch(prepared);
-      } else {
-        _preparedPathBatch = prepared;
-        _preparedPathIntent = _pathIntent;
-        await widget.submitPrepared!(prepared, _preparedPathIntent!);
-      }
+      _preparedBatch = prepared;
+      await _submitPreparedBatch(prepared);
       if (!_active) return;
       setState(() {
         _submitting = false;
@@ -525,31 +721,43 @@ class _NetdiskViewState extends State<NetdiskView> {
       if (!_active) return;
       setState(() {
         _submitting = false;
+        if (e is NetdiskException && e.reasonCode == 'batch_not_sent') {
+          _preparedBatch = null;
+        }
         final detail =
             e is NetdiskException && e.data is Map ? e.data as Map : null;
         final created = detail?['taskIds'] ?? detail?['createdTaskIds'];
         final batchMessage = created is List && created.isNotEmpty
             ? '已创建 ${created.length} 个任务，其余任务未完成创建。'
             : '批次未全部确认，部分任务可能已创建。';
-        _error = _batchAttempted
-            ? '${_message(e)}\n$batchMessage请先检查任务列表；临时转存副本会保留，避免重复提交。'
+        _error = _preparedBatch != null
+            ? '${_message(e)}\n$batchMessage请查询原批次。'
             : _message(e);
       });
+      if (_preparedBatch == null && _needsBrowserSync(e)) {
+        setState(() => _sessionId = '');
+        _openBrowserSetup();
+      }
     }
   }
 
+  Future<List<String>> _submitPreparedBatch(NetdiskPrepared prepared) {
+    if (widget.submitPrepared case final submit?) {
+      return submit(prepared, _pathIntent);
+    }
+    if (widget.submitBatch case final submit?) return submit(prepared);
+    throw const NetdiskException('当前下载服务无法确认批次归属。', 'batch_not_sent');
+  }
+
   Future<void> _queryPrepared() async {
-    final prepared = _preparedPathBatch, intent = _preparedPathIntent;
-    if (_submitting ||
-        prepared == null ||
-        intent == null ||
-        widget.submitPrepared == null) return;
+    final prepared = _preparedBatch;
+    if (_submitting || prepared == null) return;
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      await widget.submitPrepared!(prepared, intent);
+      await _submitPreparedBatch(prepared);
       if (!_active) return;
       setState(() => _submitting = false);
       _close(true);
@@ -562,14 +770,18 @@ class _NetdiskViewState extends State<NetdiskView> {
     }
   }
 
-  Future<void> _resume() async {
+  Future<void> _resume({bool viaCopy = false}) async {
     if (!_active || _locked || _sessionId.isEmpty) return;
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      await widget.onResume!();
+      if (viaCopy) {
+        await widget.onResumeCopy!(_sessionId);
+      } else {
+        await widget.onResume!();
+      }
       if (!_active) return;
       setState(() => _submitting = false);
       _close(true);
@@ -583,7 +795,9 @@ class _NetdiskViewState extends State<NetdiskView> {
                 'login_required',
                 'invalid_context',
                 'expired',
-                'recovery_rejected'
+                'recovery_rejected',
+                'invalid_batch',
+                'transfer_failed'
               }.contains(e.reasonCode);
           _resumeUnconfirmed = !rejected;
           _error =
@@ -594,12 +808,41 @@ class _NetdiskViewState extends State<NetdiskView> {
     }
   }
 
+  Future<void> _submitPasscode() async {
+    final code = _passcodeController.text.trim();
+    if (code.isEmpty || _locked) return;
+    setState(() {
+      _source = NetdiskSource(
+        provider: _source.provider,
+        url: _source.url,
+        shareId: _source.shareId,
+        password: code,
+        parentId: _source.parentId,
+      );
+      _needsPasscodeInput = false;
+      _error = null;
+    });
+    await _load();
+  }
+
+  String _accountStatusLabel() {
+    final name = _accountDisplayName.isNotEmpty ? _accountDisplayName : '默认账号';
+    return switch (_accountStatus) {
+      'pending_save' => '已记住账号 · $name（凭据待保存）',
+      'keychain_locked' => '已记住账号 · $name（钥匙串已锁定）',
+      'needs_verification' => '已记住账号 · $name（待验证）',
+      'revoked' => '已记住账号 · $name（需要重新连接）',
+      _ => '已记住账号 · $name',
+    };
+  }
+
   @override
   void dispose() {
     _closed = true;
     ++_generation;
     _cancelRequest();
     _path.dispose();
+    _passcodeController.dispose();
     super.dispose();
   }
 
@@ -607,25 +850,48 @@ class _NetdiskViewState extends State<NetdiskView> {
   Widget build(BuildContext context) {
     final c = MacColors.of(context);
     final size = MediaQuery.sizeOf(context);
-    return PopScope(
-      canPop: !_submitting,
-      child: Dialog(
+    final sourceUrl = Uri.tryParse(widget.input.source.url);
+    final shareId = widget.input.source.shareId;
+    final accountName = widget.reconnectAccount?.displayName ?? '';
+    final actionTitle = _reconnectOnly
+        ? '重新连接账号'
+        : _resumeOnly
+            ? '恢复下载'
+            : '确认下载';
+    void confirmWithKeyboard() {
+      if (_reconnectOnly || _resumeOnly || _needsPasscodeInput) return;
+      if (_preparedBatch != null ||
+          (!_locked && _selected.isNotEmpty && _sessionId.isNotEmpty)) {
+        _confirm();
+      }
+    }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter,
+            includeRepeats: false): confirmWithKeyboard,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter,
+            includeRepeats: false): confirmWithKeyboard,
+      },
+      child: Focus(autofocus: true, child: PopScope(
+        canPop: !_submitting,
+        child: Dialog(
         insetPadding: const EdgeInsets.all(24),
         backgroundColor: c.background,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           width: math.min(720, size.width - 48),
-          height: math.min(640, size.height - 48),
+          height: math.min(_reconnectOnly ? 400 : 640, size.height - 48),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             MacToolbar(
-                title: '$_providerName · ${_resumeOnly ? '恢复下载' : '确认下载'}',
+                title: '$_providerName · $actionTitle',
                 actions: [
-                  IconButton(
-                      tooltip: '临时转存记录',
-                      onPressed: _submitting ? null : _showTransfers,
-                      icon: const Icon(CupertinoIcons.clock, size: 16)),
+                  if (!_reconnectOnly)
+                    IconButton(
+                        tooltip: '临时转存记录',
+                        onPressed: _submitting ? null : _showTransfers,
+                        icon: const Icon(CupertinoIcons.clock, size: 16)),
                   IconButton(
                       tooltip: '关闭',
                       onPressed: _submitting ? null : _close,
@@ -636,64 +902,179 @@ class _NetdiskViewState extends State<NetdiskView> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                          spacing: 10,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
+                      if (_reconnectOnly)
+                        Text('请在浏览器登录 ${accountName.isEmpty ? '原账号' : accountName}。'),
+                      if (shareId.isNotEmpty && sourceUrl != null && !_resumeOnly)
+                        Text(
+                          '${sourceUrl.host}${sourceUrl.path}${sourceUrl.pathSegments.contains(shareId) ? '' : ' · $shareId'}',
+                          key: const ValueKey('netdisk-share-source'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: c.secondary),
+                        ),
+                      if (!_showBrowserSetup)
+                        Wrap(
+                            spacing: 10,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (_accountRemembered)
+                                Text(_accountStatusLabel(),
+                                    key: const ValueKey('netdisk-account-badge'),
+                                    style: TextStyle(
+                                        fontSize: 12, color: c.secondary)),
+                              TextButton(
+                                  onPressed: _locked ? null : _openBrowserSetup,
+                                  child: const Text('浏览器登录设置')),
+                            ]),
+                      if (_showBrowserSetup &&
+                          !_resumeOnly &&
+                          !_reconnectOnly &&
+                          (_supportsPersistentAccount || _supportsTemporaryTransfer))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Wrap(
+                              spacing: 14,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (_supportsPersistentAccount)
+                                  Row(mainAxisSize: MainAxisSize.min, children: [
+                                  CupertinoCheckbox(
+                                      key: const ValueKey(
+                                          'netdisk-remember-account'),
+                                      value: _rememberAccount,
+                                      activeColor: c.accent,
+                                      onChanged: _locked
+                                          ? null
+                                          : (v) => setState(() {
+                                                _rememberAccount = v == true;
+                                              })),
+                                  const Text('在这台 Mac 记住此账号',
+                                      style: TextStyle(fontSize: 12)),
+                                ]),
+                                if (_supportsTemporaryTransfer)
+                                  Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CupertinoCheckbox(
+                                            key: const ValueKey(
+                                                'netdisk-allow-transfer'),
+                                            value: _allowAutoTransfer,
+                                            activeColor: c.accent,
+                                            onChanged: _locked
+                                                ? null
+                                                : (v) => setState(() {
+                                                      _allowAutoTransfer =
+                                                          v == true;
+                                                    })),
+                                        Text(
+                                            _rememberAccount && _supportsPersistentAccount
+                                                ? '保存此账号的转存许可'
+                                                : '允许此登录会话临时转存',
+                                            style: const TextStyle(fontSize: 12)),
+                                      ]),
+                              ]),
+                        ),
+                      if (_needsPasscodeInput && !_resumeOnly)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(children: [
                             SizedBox(
-                                width: 175,
-                                child: MacPopupField<NetdiskBrowser>(
-                                  value: _browser,
-                                  hint: '选择浏览器',
-                                  items: _browsers
-                                      .map((b) => DropdownMenuItem(
-                                          value: b, child: Text(b.name)))
-                                      .toList(),
-                                  onChanged: _locked || _discovering
-                                      ? null
-                                      : (b) => setState(() {
-                                            _browser = b;
-                                            _profile =
-                                                b?.profiles.isNotEmpty == true
-                                                    ? b!.profiles.first
-                                                    : null;
-                                          }),
-                                )),
-                            SizedBox(
-                                width: 155,
-                                child: MacPopupField<NetdiskBrowserProfile>(
-                                  value: _profile,
-                                  hint: '选择个人资料',
-                                  items: (_browser?.profiles ?? [])
-                                      .map((p) => DropdownMenuItem(
-                                          value: p,
-                                          child: Text(p.name,
-                                              overflow: TextOverflow.ellipsis)))
-                                      .toList(),
-                                  onChanged: _locked || _discovering
-                                      ? null
-                                      : (p) => setState(() {
-                                            _profile = p;
-                                          }),
-                                )),
+                              width: 160,
+                              child: TextField(
+                                key: const ValueKey('netdisk-passcode-input'),
+                                controller: _passcodeController,
+                                enabled: !_locked,
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  hintText: '输入分享提取码',
+                                ),
+                                onSubmitted: (_) => _submitPasscode(),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             MacButton(
-                                onPressed:
-                                    _locked || _discovering || _profile == null
+                                onPressed: _locked ? null : _submitPasscode,
+                                child: const Text('验证提取码')),
+                          ]),
+                        ),
+                      if (_showBrowserSetup)
+                        Wrap(
+                            spacing: 10,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              SizedBox(
+                                  width: 175,
+                                  child: MacPopupField<NetdiskBrowser>(
+                                    value: _browser,
+                                    hint: '选择浏览器',
+                                    items: _browsers
+                                        .map((b) => DropdownMenuItem(
+                                            value: b, child: Text(b.name)))
+                                        .toList(),
+                                    onChanged: _locked || _discovering
                                         ? null
-                                        : _syncBrowser,
-                                child: Text(_resumeOnly || _sessionId.isNotEmpty
-                                    ? (_resumeOnly
-                                        ? 'taskRecoverySyncDrive'.tr
-                                        : '重新同步登录')
-                                    : '打开页面并同步')),
-                            TextButton(
-                                onPressed:
-                                    _locked || _discovering || _browser == null
+                                        : (b) => setState(() {
+                                              _browser = b;
+                                              _profile = _showProfileDetails &&
+                                                      b?.profiles.isNotEmpty ==
+                                                          true
+                                                  ? b!.profiles.first
+                                                  : null;
+                                            }),
+                                  )),
+                              if (_showProfileDetails)
+                                SizedBox(
+                                    width: 155,
+                                    child: MacPopupField<NetdiskBrowserProfile>(
+                                      value: _profile,
+                                      hint: '选择个人资料',
+                                      items: (_browser?.profiles ?? [])
+                                          .map((p) => DropdownMenuItem(
+                                              value: p,
+                                              child: Text(p.name,
+                                                  overflow:
+                                                      TextOverflow.ellipsis)))
+                                          .toList(),
+                                      onChanged: _locked || _discovering
+                                          ? null
+                                          : (p) => setState(() {
+                                                _profile = p;
+                                              }),
+                                    )),
+                              MacButton(
+                                  onPressed: _locked ||
+                                          _discovering ||
+                                          _browser == null
+                                      ? null
+                                      : _syncBrowser,
+                                  child: Text(
+                                      _profile == null && _browser != null
+                                          ? '用当前浏览器同步'
+                                          : _resumeOnly ||
+                                                  _sessionId.isNotEmpty ||
+                                                  _files.isNotEmpty
+                                              ? (_resumeOnly
+                                                  ? 'taskRecoverySyncDrive'.tr
+                                                  : '重新同步登录')
+                                              : '打开页面并同步')),
+                              if (!_showProfileDetails && _browser != null)
+                                TextButton(
+                                    onPressed: _locked || _discovering
+                                        ? null
+                                        : _openProfileDetails,
+                                    child: const Text('选择其他个人资料')),
+                              if (_showProfileDetails)
+                                TextButton(
+                                    onPressed: _locked ||
+                                            _discovering ||
+                                            _browser == null
                                         ? null
                                         : _chooseLocalState,
-                                child: const Text('选择资料文件')),
-                          ]),
+                                    child: const Text('选择资料文件')),
+                            ]),
                       if (_waiting) ...[
                         const SizedBox(height: 6),
                         Row(children: [
@@ -716,20 +1097,24 @@ class _NetdiskViewState extends State<NetdiskView> {
                                         : 'taskRecoveryDriveSynced')
                                     .tr,
                                 style: const TextStyle(fontSize: 12))),
-                      if (_sessionId.isEmpty || _waiting)
+                      if (_showBrowserSetup && (_sessionId.isEmpty || _waiting))
                         const Padding(
                             padding: EdgeInsets.only(top: 6),
                             child: Text(
                                 '请在所选个人资料中启用 kownload 网页助手，登录原网盘页面。同步超时可取消后重试。',
                                 style: TextStyle(fontSize: 12))),
-                      if (_browsers.isEmpty &&
+                      if (_showBrowserSetup &&
+                          _browsers.isEmpty &&
                           !_discovering &&
                           _browserDiscoveryError == null &&
                           (_resumeOnly || _sessionId.isEmpty))
                         const Text('未找到 Chrome 或 Edge。请安装浏览器并启用网页助手后再打开此窗口。',
                             style: TextStyle(fontSize: 12)),
-                      if (_browserDiscoveryError != null ||
-                          (_browser != null && _browser!.profiles.isEmpty)) ...[
+                      if (_showBrowserSetup &&
+                          (_browserDiscoveryError != null ||
+                              (_showProfileDetails &&
+                                  _browser != null &&
+                                  _browser!.profiles.isEmpty))) ...[
                         Text(
                             _browserDiscoveryError ??
                                 _browser!.profileError?.message ??
@@ -737,10 +1122,11 @@ class _NetdiskViewState extends State<NetdiskView> {
                             key: const ValueKey('netdisk-profile-error'),
                             style: const TextStyle(fontSize: 12)),
                       ],
-                      if (!_discovering)
+                      if (_showBrowserSetup && !_discovering)
                         TextButton(
                             onPressed: _locked ? null : _loadBrowsers,
-                            child: const Text('重新读取资料')),
+                            child: Text(
+                                _showProfileDetails ? '重新读取资料' : '重新查找浏览器')),
                       if (_notice != null)
                         Wrap(
                             crossAxisAlignment: WrapCrossAlignment.center,
@@ -763,6 +1149,9 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     color:
                                         Theme.of(context).colorScheme.error))),
                     ])),
+            if (_reconnectOnly)
+              const Spacer()
+            else ...[
             const Divider(height: 1),
             if (_resumeOnly)
               const Padding(
@@ -802,7 +1191,11 @@ class _NetdiskViewState extends State<NetdiskView> {
                         child: const Text('全选 / 取消全选')),
                     IconButton(
                         tooltip: '刷新列表',
-                        onPressed: _locked || _sessionId.isEmpty
+                        onPressed: _locked ||
+                                (_sessionId.isEmpty &&
+                                    !_guestListing &&
+                                    (_source.shareId.isEmpty ||
+                                        _showBrowserSetup))
                             ? null
                             : () => _load(),
                         icon: const Icon(CupertinoIcons.refresh, size: 16)),
@@ -811,9 +1204,14 @@ class _NetdiskViewState extends State<NetdiskView> {
                 child: _loading && _files.isEmpty
                     ? const Center(child: CupertinoActivityIndicator())
                     : _files.isEmpty
-                        ? Center(
-                            child: Text(
-                                _sessionId.isEmpty ? '同步登录后查看文件' : '此目录没有文件'))
+                        ? _error != null
+                            ? const SizedBox.shrink()
+                            : Center(
+                                child: Text(_preparedBatch != null
+                                    ? '已提交此批次，继续查询原结果。'
+                                    : _sessionId.isEmpty && !_guestListing
+                                    ? '同步登录后查看文件'
+                                    : '此目录没有文件'))
                         : ListView.builder(
                             itemCount:
                                 _files.length + (_nextPage.isNotEmpty ? 1 : 0),
@@ -834,6 +1232,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     const SizedBox(width: 20),
                                     if (!_resumeOnly)
                                       CupertinoCheckbox(
+                                          key: ValueKey('netdisk-select-${file.key}'),
                                           value:
                                               _selected.containsKey(file.key),
                                           activeColor: c.accent,
@@ -877,13 +1276,14 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     if (file.isDir && !_resumeOnly)
                                       IconButton(
                                           tooltip: '打开 ${file.name}',
-                                          onPressed:
-                                              _locked || _sessionId.isEmpty
-                                                  ? null
-                                                  : () => _load(
-                                                      directory: _source
-                                                          .inDirectory(file.id),
-                                                      directoryName: file.name),
+                                          onPressed: _locked ||
+                                                  (_sessionId.isEmpty &&
+                                                      !_guestListing)
+                                              ? null
+                                              : () => _load(
+                                                  directory: _source
+                                                      .inDirectory(file.id),
+                                                  directoryName: file.name),
                                           icon: const Icon(
                                               CupertinoIcons.chevron_right,
                                               size: 14))
@@ -912,7 +1312,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                             maxLines: 2, overflow: TextOverflow.ellipsis)
                       else
                         IgnorePointer(
-                            ignoring: _submitting || _batchAttempted,
+                            ignoring: _submitting || _preparedBatch != null,
                             child: DirectorySelector(
                                 controller: _path,
                                 onDirectoryPicked: widget.submitPrepared == null
@@ -928,10 +1328,23 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 showPlaceholderButton: false,
                                 showRenderedPlaceholders: false)),
                       const SizedBox(height: 8),
+                      if (!_resumeOnly && !_showBrowserSetup &&
+                          _sessionId.isNotEmpty && _selected.isNotEmpty &&
+                          _supportsTemporaryTransfer)
+                        Row(children: [
+                          CupertinoCheckbox(
+                              key: const ValueKey('netdisk-download-allow-transfer'),
+                              value: _allowTemporaryTransfer,
+                              activeColor: c.accent,
+                              onChanged: _locked ? null : (value) => setState(
+                                  () => _allowTemporaryTransfer = value == true)),
+                          const Flexible(child: Text('允许此批下载在必要时临时转存至我的网盘',
+                              style: TextStyle(fontSize: 12))),
+                        ]),
                       Text(
                           _resumeOnly
                               ? '继续原任务的下载进度，保留原保存位置和临时转存副本。'
-                              : '已选 ${_selected.length} 项，文件夹将包含其全部内容。必要时自动转存，整批下载成功后清理临时副本。',
+                              : '已选 ${_selected.length} 项，文件夹将包含其全部内容。',
                           style: TextStyle(fontSize: 12, color: c.secondary)),
                       const SizedBox(height: 10),
                       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
@@ -943,6 +1356,12 @@ class _NetdiskViewState extends State<NetdiskView> {
                             onPressed: _submitting ? null : _close,
                             child: const Text('取消')),
                         if (_resumeOnly) ...[
+                          if (widget.onResumeCopy != null)
+                            TextButton(
+                                onPressed: _locked || _sessionId.isEmpty
+                                    ? null
+                                    : () => _resume(viaCopy: true),
+                                child: const Text('转存到我的网盘并继续')),
                           const SizedBox(width: 10),
                           MacButton(
                               primary: true,
@@ -956,7 +1375,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                         ],
                         if (!_resumeOnly) ...[
                           const SizedBox(width: 10),
-                          if (_preparedPathBatch != null)
+                          if (_preparedBatch != null)
                             MacButton(
                                 key: const ValueKey('netdisk-query-original'),
                                 onPressed: _submitting ? null : _queryPrepared,
@@ -966,16 +1385,23 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 primary: true,
                                 onPressed: _locked ||
                                         _selected.isEmpty ||
-                                        _sessionId.isEmpty
+                                        (_sessionId.isEmpty &&
+                                            _showBrowserSetup)
                                     ? null
                                     : _confirm,
-                                child: Text(_submitting ? '正在创建任务…' : '确认下载')),
+                                child: Text(_submitting
+                                    ? '正在创建任务…'
+                                    : _sessionId.isEmpty && _files.isNotEmpty
+                                        ? '登录后下载'
+                                        : '确认下载')),
                         ],
                       ]),
                     ])),
+            ],
           ]),
         ),
       ),
+    )),
     );
   }
 

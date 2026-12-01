@@ -20,6 +20,7 @@ enum TaskFailure {
   unknown('taskFailureUnknown'),
   expired('taskFailureExpired'),
   access('taskFailureAccess'),
+  driveVerification('taskFailureDriveVerification'),
   invalidLink('taskFailureInvalidLink'),
   cooldown('taskFailureCooldown'),
   unsafeResume('taskFailureUnsafeResume'),
@@ -57,6 +58,9 @@ TaskFailure taskFailure(TaskStats? stats, {bool afterRecovery = false}) {
       reason.contains('过期') ||
       _statusIn(reason, '410')) {
     return afterRecovery ? TaskFailure.invalidLink : TaskFailure.expired;
+  }
+  if (stats?.phase == '网盘需要浏览器验证' || stats?.netdiskPhase == '网盘需要浏览器验证') {
+    return TaskFailure.driveVerification;
   }
   if (_statusIn(reason, '401|403') ||
       reason.contains('login_required') ||
@@ -159,6 +163,9 @@ String _nextStep(Task task, TaskFailure failure, TaskStats? stats) {
   if (task.handoff?.blocked == true) return 'taskRecoveryCheckHandoff'.tr;
   if (failure == TaskFailure.cooldown) return 'httpRecoveryCooldown'.tr;
   if (failure == TaskFailure.disk) return 'taskRecoveryCheckDisk'.tr;
+  if (failure == TaskFailure.driveVerification) {
+    return 'taskRecoveryVerifyDriveHint'.tr;
+  }
   if (failure != TaskFailure.network && canSyncTaskLogin(task)) {
     return 'taskRecoverySyncDriveHint'.tr;
   }
@@ -383,7 +390,10 @@ class _TaskRecoveryDialogState extends State<_TaskRecoveryDialog> {
                 current.meta.req.url == task.meta.req.url &&
                 canReplaceTaskLink(current, result.data) &&
                 !hasUnconfirmedHttpRetry(task);
-            final site = task.protocol == Protocol.media ||
+            final opensShare = failure == TaskFailure.driveVerification &&
+                canSyncTaskLogin(task);
+            final site = opensShare ||
+                    task.protocol == Protocol.media ||
                     task.protocol == Protocol.http &&
                         failure == TaskFailure.access
                 ? _taskSourceSite(task)
@@ -439,7 +449,8 @@ class _TaskRecoveryDialogState extends State<_TaskRecoveryDialog> {
                           : () async {
                               var opened = false;
                               try {
-                                opened = await launchUrl(Uri.parse(site.origin),
+                                opened = await launchUrl(
+                                    opensShare ? site : Uri.parse(site.origin),
                                     mode: LaunchMode.externalApplication);
                               } catch (_) {
                                 // Platform errors can include request details.
@@ -451,7 +462,10 @@ class _TaskRecoveryDialogState extends State<_TaskRecoveryDialog> {
                                             Text('taskRecoverySiteFailed'.tr)));
                               }
                             },
-                      child: Text('taskRecoveryOpenSite'.tr)),
+                      child: Text((opensShare
+                              ? 'taskRecoveryOpenDriveShare'
+                              : 'taskRecoveryOpenSite')
+                          .tr)),
                 if (current != null &&
                     task.protocol == Protocol.netdisk &&
                     failure == TaskFailure.network)

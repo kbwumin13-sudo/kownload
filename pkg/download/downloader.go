@@ -20,6 +20,7 @@ import (
 	"github.com/GopeedLab/gopeed/internal/controller"
 	"github.com/GopeedLab/gopeed/internal/fetcher"
 	"github.com/GopeedLab/gopeed/internal/logger"
+	"github.com/GopeedLab/gopeed/internal/protocol/bt"
 	httpProtocol "github.com/GopeedLab/gopeed/internal/protocol/http"
 	"github.com/GopeedLab/gopeed/internal/protocol/media"
 	"github.com/GopeedLab/gopeed/internal/transfer"
@@ -234,6 +235,11 @@ func (d *Downloader) Setup() error {
 				storage:  d.storage,
 				protocol: protocol,
 			})
+		}
+	}
+	if ns := d.NetdiskService(); ns != nil {
+		if identity, err := d.DatasetIdentity(); err == nil && identity.Persistent && identity.DatasetID != "" {
+			ns.SetDatasetID(identity.DatasetID)
 		}
 	}
 
@@ -554,41 +560,37 @@ func (d *Downloader) protocolController(protocol string) *controller.Controller 
 	ctl.GetConfig = func(v any) {
 		d.getProtocolConfig(protocol, v)
 	}
-	// Get proxy config, task request proxy config has higher priority, then use global proxy config
-	ctl.GetProxy = func(requestProxy *base.RequestProxy) func(*gohttp.Request) (*url.URL, error) {
-		if requestProxy == nil {
-			return d.cfg.Proxy.ToHandler()
-		}
-		switch requestProxy.Mode {
-		case base.RequestProxyModeNone:
+	globalProxy := func() *base.DownloaderProxyConfig {
+		d.configSnapshotMu.RLock()
+		defer d.configSnapshotMu.RUnlock()
+		if d.cfg.Proxy == nil {
 			return nil
-		case base.RequestProxyModeCustom:
-			return requestProxy.ToHandler()
-		default:
-			return d.cfg.Proxy.ToHandler()
 		}
+		snapshot := *d.cfg.Proxy
+		return &snapshot
+	}
+	// Task proxy settings take precedence over the global route.
+	ctl.GetProxy = func(requestProxy *base.RequestProxy) func(*gohttp.Request) (*url.URL, error) {
+		if requestProxy != nil {
+			switch requestProxy.Mode {
+			case base.RequestProxyModeNone:
+				return nil
+			case base.RequestProxyModeCustom:
+				return requestProxy.ToHandler()
+			}
+		}
+		return globalProxy().ToHandler()
 	}
 	// The same policy as GetProxy, with an identity so pooled connections are
 	// only shared by requests that would take the same proxy path.
 	ctl.GetProxyPolicy = func(requestProxy *base.RequestProxy) (func(*gohttp.Request) (*url.URL, error), string) {
-		handler := ctl.GetProxy(requestProxy)
-		if handler == nil {
-			return nil, "direct"
-		}
 		if id := requestProxy.PolicyID(); id != "" {
-			return handler, id
+			return requestProxy.ToHandler(), id
 		}
-		return handler, d.cfg.Proxy.PolicyID()
+		return globalProxy().HandlerAndPolicyID()
 	}
 	ctl.GetRecoveryProxySnapshot = func(req *base.RequestProxy) (func(*gohttp.Request) (*url.URL, error), string, bool) {
-		d.configSnapshotMu.RLock()
-		var snapshot *base.DownloaderProxyConfig
-		if d.cfg.Proxy != nil {
-			copy := *d.cfg.Proxy
-			snapshot = &copy
-		}
-		d.configSnapshotMu.RUnlock()
-		return base.CaptureProxySnapshot(req, snapshot)
+		return base.CaptureProxySnapshot(req, globalProxy())
 	}
 	ctl.Transports = d.transports
 	ctl.Budget = d.budget
@@ -912,19 +914,25 @@ func (d *Downloader) Create(rrId string) (taskId string, err error) {
 	return d.doCreate(fetcher, nil)
 }
 
-// DiscardHTTPResolve closes the retained HTTP response if a preview is abandoned.
-// Claiming the entry under the same lock as Create ensures an active task is never closed.
+// DiscardHTTPResolve is retained for callers of the original preview API.
 func (d *Downloader) DiscardHTTPResolve(id string) error {
+	return d.DiscardResolve(id)
+}
+
+// DiscardResolve releases a retained HTTP or BT preview. Create claims the
+// same cache entry before starting a task, so a late discard is harmless.
+func (d *Downloader) DiscardResolve(id string) error {
 	d.fetcherMapLock.Lock()
-	f, ok := d.fetcherCache[id].(*httpProtocol.Fetcher)
-	if ok {
+	f := d.fetcherCache[id]
+	switch f.(type) {
+	case *httpProtocol.Fetcher, *bt.Fetcher:
 		delete(d.fetcherCache, id)
-	}
-	d.fetcherMapLock.Unlock()
-	if !ok {
+		d.fetcherMapLock.Unlock()
+		return f.Close()
+	default:
+		d.fetcherMapLock.Unlock()
 		return nil
 	}
-	return f.Close()
 }
 
 // Patch modifies task-specific data based on the protocol.

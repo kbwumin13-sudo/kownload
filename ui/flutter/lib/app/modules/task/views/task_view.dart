@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -27,6 +28,8 @@ import '../controllers/task_downloading_controller.dart';
 import 'task_downloaded_view.dart';
 import 'task_batch_groups.dart';
 import 'http_completion_status.dart';
+import 'mac_task_details.dart';
+import 'mac_task_progress.dart';
 import 'task_downloading_view.dart';
 
 class TaskView extends GetView<TaskController> {
@@ -113,7 +116,8 @@ class TaskView extends GetView<TaskController> {
               () => AppleDirectionalSwitcher(
                 index: controller.tabIndex.value,
                 child: controller.tabIndex.value == 0
-                    ? const TaskDownloadingView(key: ValueKey('tab-downloading'))
+                    ? const TaskDownloadingView(
+                        key: ValueKey('tab-downloading'))
                     : const TaskDownloadedView(key: ValueKey('tab-downloaded')),
               ),
             ),
@@ -138,7 +142,9 @@ class TaskView extends GetView<TaskController> {
                             ? Get.find<TaskDownloadedController>().tasks.length
                             : 0);
                     return Text(
-                      '$count ${'items'.trParams({'count': '$count'}).replaceAll('$count', '').trim().isEmpty ? '项' : ''}'
+                      '$count ${'items'.trParams({
+                                    'count': '$count'
+                                  }).replaceAll('$count', '').trim().isEmpty ? '项' : ''}'
                           .trim(),
                       style: LiquidType.numeric(
                         palette.secondary.withValues(alpha: .72),
@@ -314,8 +320,10 @@ class _MacTaskViewState extends State<_MacTaskView> {
   final listFocus = FocusNode();
   List<Task> visibleTasks = const [];
   int filter = 0;
-  bool inspectorOpen = false;
-  double inspectorWidth = 278;
+  bool? _detailsPreference;
+  bool _detailsVisible = false;
+  String? _automaticTaskId;
+  ActiveApiSnapshot? _apiScope;
   bool? _sentInspectorVisible;
   bool? _sentInspectorEnabled;
 
@@ -330,6 +338,24 @@ class _MacTaskViewState extends State<_MacTaskView> {
     MacAppearance.searchRequests.addListener(_focusSearch);
     MacAppearance.selectAllRequests.addListener(_selectVisible);
     MacAppearance.inspectorRequests.addListener(_toggleInspector);
+    _apiScope = activeApiSnapshot;
+    activeApiSnapshotChanges.addListener(_updateDetailsScope);
+  }
+
+  void _updateDetailsScope() {
+    final previous = _apiScope;
+    final current = activeApiSnapshot;
+    if (previous == null) {
+      _apiScope = current;
+      return;
+    }
+    setState(() {
+      _apiScope = current;
+      _detailsPreference = false;
+      _detailsVisible = false;
+      _automaticTaskId = null;
+    });
+    Get.find<TaskController>().selectTask.value = null;
   }
 
   void _focusSearch() {
@@ -352,10 +378,25 @@ class _MacTaskViewState extends State<_MacTaskView> {
   }
 
   void _toggleInspector() {
-    if (mounted && Get.find<TaskController>().selectTask.value != null) {
-      setState(() => inspectorOpen = !inspectorOpen);
+    if (mounted &&
+        (Get.find<TaskController>().selectTask.value != null ||
+            _automaticTaskId != null)) {
+      setState(() => _detailsPreference = !_detailsVisible);
     }
   }
+
+  void _showTaskDetails() {
+    if (_detailsPreference != true) setState(() => _detailsPreference = true);
+  }
+
+  void _hideTaskDetails() {
+    setState(() => _detailsPreference = false);
+    listFocus.requestFocus();
+  }
+
+  HttpCompletionView? _completionFor(Task task) =>
+      HttpCompletionView.forTask(task) ??
+      (task.protocol == Protocol.http ? widget.httpCompletions[task.id] : null);
 
   void _syncInspectorState(bool visible, bool enabled) {
     if (_sentInspectorVisible == visible && _sentInspectorEnabled == enabled) {
@@ -384,6 +425,12 @@ class _MacTaskViewState extends State<_MacTaskView> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.enter &&
+        node.hasPrimaryFocus &&
+        Get.find<TaskController>().selectTask.value != null) {
+      _showTaskDetails();
+      return KeyEventResult.handled;
+    }
     final direction = key == LogicalKeyboardKey.arrowUp
         ? -1
         : key == LogicalKeyboardKey.arrowDown
@@ -413,6 +460,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
     MacAppearance.searchRequests.removeListener(_focusSearch);
     MacAppearance.selectAllRequests.removeListener(_selectVisible);
     MacAppearance.inspectorRequests.removeListener(_toggleInspector);
+    activeApiSnapshotChanges.removeListener(_updateDetailsScope);
     search.dispose();
     searchFocus.dispose();
     listFocus.dispose();
@@ -431,9 +479,9 @@ class _MacTaskViewState extends State<_MacTaskView> {
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape &&
-            inspectorOpen &&
+            _detailsVisible &&
             !searchFocus.hasFocus) {
-          setState(() => inspectorOpen = false);
+          _hideTaskDetails();
           return KeyEventResult.handled;
         }
         if (event is! KeyDownEvent ||
@@ -452,21 +500,25 @@ class _MacTaskViewState extends State<_MacTaskView> {
       },
       child: LayoutBuilder(builder: (context, pageConstraints) {
         final compact = pageConstraints.maxWidth < 750;
+        final separateSearch = pageConstraints.maxWidth < 440;
+        final searchField = MacSearchField(
+          controller: search,
+          focusNode: searchFocus,
+          hint: '搜索下载',
+          onChanged: (_) => setState(() {}),
+        );
         return MacPage(
           title: '',
           headerHeight: 46,
           leading: _segments(context, compact),
+          bottom: !nativeToolbar && separateSearch ? searchField : null,
           actions: [
             if (!nativeToolbar) ...[
-              SizedBox(
-                width: compact ? 156 : 216,
-                child: MacSearchField(
-                  controller: search,
-                  focusNode: searchFocus,
-                  hint: '搜索下载',
-                  onChanged: (_) => setState(() {}),
+              if (!separateSearch)
+                SizedBox(
+                  width: compact ? 156 : 216,
+                  child: searchField,
                 ),
-              ),
               Tooltip(
                 message: 'create'.tr,
                 child: MacButton(
@@ -507,140 +559,54 @@ class _MacTaskViewState extends State<_MacTaskView> {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (mounted && selection.value?.id == current.id) {
                   selection.value = null;
-                  if (inspectorOpen) setState(() => inspectorOpen = false);
                 }
               });
             }
-            final canShowInspector =
-                selected != null && pageConstraints.maxWidth >= 541;
-            final maxInspectorWidth =
-                (pageConstraints.maxWidth - 301).clamp(240.0, 360.0);
-            final shownInspectorWidth =
-                inspectorWidth.clamp(240.0, maxInspectorWidth);
-            _syncInspectorState(
-                inspectorOpen && canShowInspector, selected != null);
+            final automatic = selected == null && query.isEmpty
+                ? visible.firstWhereOrNull((task) =>
+                        task.id == _automaticTaskId &&
+                        task.status == Status.running) ??
+                    visible.firstWhereOrNull(
+                        (task) => task.status == Status.running)
+                : null;
+            _automaticTaskId = automatic?.id;
+            final detailsTask = selected ?? automatic;
+            final taskRows = _buildTaskList(visible, query);
+            final showDetails = detailsTask != null &&
+                (_detailsPreference ?? (automatic != null || _detailsVisible));
+            _detailsVisible = showDetails;
+            _syncInspectorState(showDetails, detailsTask != null);
             return Column(children: [
               TaskBatchGroups(tasks: all),
               Expanded(
-                  child: Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      color: Colors.transparent,
-                      child: taskList.isLoading.value
-                          ? const Center(child: CupertinoActivityIndicator())
-                          : taskList.error.value != null && visible.isEmpty
-                              ? MacEmptyState(
-                                  icon: CupertinoIcons.exclamationmark_circle,
-                                  title: '加载失败',
-                                  message: taskList.error.value,
-                                  action: MacButton(
-                                    onPressed: taskList.getTasksState,
-                                    child: const Text('重试'),
+                child: LayoutBuilder(builder: (context, constraints) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (detailsTask != null)
+                        MacTaskDetailsReveal(
+                          key: ObjectKey(_apiScope),
+                          child: !showDetails
+                              ? null
+                              : ConstrainedBox(
+                                  key: const ValueKey('mac-task-details-panel'),
+                                  constraints: BoxConstraints(
+                                    maxHeight: math.min(
+                                        312, constraints.maxHeight * .50),
                                   ),
-                                )
-                              : visible.isEmpty
-                                  ? MacEmptyState(
-                                      icon: query.isEmpty
-                                          ? CupertinoIcons.arrow_down_to_line
-                                          : CupertinoIcons.search,
-                                      title: query.isEmpty ? '暂无任务' : '没有匹配的任务',
-                                      message: query.isEmpty
-                                          ? '点击新建任务开始下载'
-                                          : '试试其他关键词',
-                                      action: query.isEmpty
-                                          ? MacButton(
-                                              primary: true,
-                                              icon: CupertinoIcons.add,
-                                              onPressed: MacPanel.showPanel,
-                                              child: Text('create'.tr))
-                                          : null,
-                                    )
-                                  : Column(
-                                      children: [
-                                        if (taskList.error.value != null)
-                                          MaterialBanner(
-                                            content: const Text('刷新失败，正在重试'),
-                                            actions: [
-                                              TextButton(
-                                                onPressed:
-                                                    taskList.getTasksState,
-                                                child: const Text('重试'),
-                                              ),
-                                            ],
-                                          ),
-                                        Expanded(
-                                          child: Focus(
-                                            focusNode: listFocus,
-                                            onKeyEvent: _handleListKey,
-                                            child: Listener(
-                                              behavior: HitTestBehavior.opaque,
-                                              onPointerDown: (_) =>
-                                                  listFocus.requestFocus(),
-                                              child: BuildTaskListView(
-                                                tasks: visible,
-                                                httpCompletions:
-                                                    widget.httpCompletions,
-                                                selectedTaskIds:
-                                                    taskList.selectedTaskIds,
-                                                macos: true,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                    ),
-                  ),
-                  AnimatedSwitcher(
-                    duration: AppleMotion.duration(context, AppleMotion.fast),
-                    switchInCurve: AppleMotion.easeOut,
-                    switchOutCurve: AppleMotion.easeOut,
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: child,
-                    ),
-                    child: (inspectorOpen && canShowInspector)
-                        ? Row(
-                            key: const ValueKey('mac-task-inspector-open'),
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Container(width: 1, color: colors.hairline),
-                              SizedBox(
-                                width: shownInspectorWidth,
-                                child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      MouseRegion(
-                                        cursor:
-                                            SystemMouseCursors.resizeLeftRight,
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onHorizontalDragUpdate: (details) =>
-                                              setState(() {
-                                            inspectorWidth = (inspectorWidth -
-                                                    details.delta.dx)
-                                                .clamp(
-                                                    240.0, maxInspectorWidth);
-                                          }),
-                                          child: const SizedBox(width: 6),
-                                        ),
-                                      ),
-                                      Expanded(
-                                          child: _MacTaskInspector(
-                                        task: selected,
-                                        onClose: _toggleInspector,
-                                      )),
-                                    ]),
-                              ),
-                            ],
-                          )
-                        : const SizedBox.shrink(
-                            key: ValueKey('mac-task-inspector-closed')),
-                  ),
-                ],
-              )),
+                                  child: _MacTaskDetailsPanel(
+                                    key: ValueKey('details-${detailsTask.id}'),
+                                    task: detailsTask,
+                                    completion: _completionFor(detailsTask),
+                                    onClose: _hideTaskDetails,
+                                  ),
+                                ),
+                        ),
+                      Expanded(child: taskRows),
+                    ],
+                  );
+                }),
+              ),
               Container(
                 height: 26,
                 padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -661,13 +627,76 @@ class _MacTaskViewState extends State<_MacTaskView> {
     );
   }
 
+  Widget _buildTaskList(List<Task> visible, String query) {
+    final error = taskList.error.value;
+    if (taskList.isLoading.value) {
+      return const Center(child: CupertinoActivityIndicator());
+    }
+    if (error != null && visible.isEmpty) {
+      return MacEmptyState(
+        icon: CupertinoIcons.exclamationmark_circle,
+        title: '加载失败',
+        message: error,
+        action: MacButton(
+          onPressed: taskList.getTasksState,
+          child: const Text('重试'),
+        ),
+      );
+    }
+    if (visible.isEmpty) {
+      return MacEmptyState(
+        icon: query.isEmpty
+            ? CupertinoIcons.arrow_down_to_line
+            : CupertinoIcons.search,
+        title: query.isEmpty ? '暂无任务' : '没有匹配的任务',
+        message: query.isEmpty ? '点击新建任务开始下载' : '试试其他关键词',
+        action: query.isEmpty
+            ? MacButton(
+                primary: true,
+                icon: CupertinoIcons.add,
+                onPressed: MacPanel.showPanel,
+                child: Text('create'.tr))
+            : null,
+      );
+    }
+    return Column(
+      children: [
+        if (error != null)
+          MaterialBanner(
+            content: const Text('刷新失败，正在重试'),
+            actions: [
+              TextButton(
+                  onPressed: taskList.getTasksState, child: const Text('重试')),
+            ],
+          ),
+        Expanded(
+          child: Focus(
+            focusNode: listFocus,
+            onKeyEvent: _handleListKey,
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (_) => listFocus.requestFocus(),
+              child: BuildTaskListView(
+                tasks: visible,
+                httpCompletions: widget.httpCompletions,
+                selectedTaskIds: taskList.selectedTaskIds,
+                onShowDetails: _showTaskDetails,
+                macos: true,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _segments(BuildContext context, bool compact) {
     final c = MacColors.of(context);
     return AppleSegmentedControl<int>(
       height: MacMetrics.controlHeight,
       compact: true,
       radius: 999,
-      itemPadding: const EdgeInsets.symmetric(horizontal: 12),
+      itemPadding: EdgeInsets.symmetric(horizontal: compact ? 9 : 12),
       selectedValue: filter,
       selectedForeground: c.text,
       unselectedForeground: c.secondary,
@@ -685,159 +714,87 @@ class _MacTaskViewState extends State<_MacTaskView> {
   }
 }
 
-class _MacTaskInspector extends StatelessWidget {
+enum _MacTaskDetailSection { source, files, network }
+
+class _MacTaskDetailsPanel extends StatefulWidget {
   final Task task;
+  final HttpCompletionView? completion;
   final VoidCallback onClose;
-  const _MacTaskInspector({required this.task, required this.onClose});
+
+  const _MacTaskDetailsPanel({
+    super.key,
+    required this.task,
+    required this.completion,
+    required this.onClose,
+  });
 
   @override
-  Widget build(BuildContext context) {
-    final colors = MacColors.of(context);
-    Widget field(String label, String value, {Widget? action}) => Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: TextStyle(
-                      color: colors.secondary.withValues(alpha: .82),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500)),
-              const SizedBox(height: 5),
-              Container(
-                padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                decoration: BoxDecoration(
-                  color: colors.field,
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: colors.hairline, width: .5),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: SelectableText(
-                        value,
-                        style: TextStyle(
-                          color: colors.text,
-                          fontSize: 12,
-                          height: 1.38,
-                        ),
-                      ),
-                    ),
-                    if (action != null) ...[
-                      const SizedBox(width: 4),
-                      action,
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        );
-    return Container(
-      color: colors.inspectorSurface,
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-      child: ListView(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              MacFileIcon(name: task.name, isFolder: task.isFolder, size: 36),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: SelectableText(
-                    task.name,
-                    style: TextStyle(
-                      color: colors.text,
-                      fontSize: 13.5,
-                      height: 1.3,
-                      letterSpacing: -0.1,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              ApplePressable(
-                radius: 999,
-                padding: const EdgeInsets.all(5),
-                hoverColor: colors.hoverFill,
-                onPressed: onClose,
-                child: MacSymbol('xmark',
-                    fallback: CupertinoIcons.xmark,
-                    size: 12.5,
-                    weight: 'medium',
-                    color: colors.secondary),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            child: Divider(color: colors.hairline, height: 1, thickness: .5),
-          ),
-          field(
-            'taskUrl'.tr,
-            task.meta.req.url,
-            action: CopyButton(task.meta.req.url),
-          ),
-          field(
-            'downloadPath'.tr,
-            task.explorerUrl,
-            action: ApplePressable(
-              radius: 999,
-              padding: const EdgeInsets.all(5),
-              hoverColor: colors.hoverFill,
-              onPressed: task.explorer,
-              child: MacSymbol('folder',
-                  fallback: CupertinoIcons.folder,
-                  size: 14.5,
-                  weight: 'regular',
-                  color: colors.secondary),
-            ),
-          ),
-          if (task.protocol == null ||
-              task.protocol == Protocol.http ||
-              task.protocol == Protocol.netdisk)
-            _MacTaskDiagnostics(key: ValueKey(task.id), task: task),
-        ],
-      ),
-    );
-  }
+  State<_MacTaskDetailsPanel> createState() => _MacTaskDetailsPanelState();
 }
 
-/// Explains how a download is running: phase, streams in use against the
-/// limit, whether the server allows segments and why, and the latest failure.
-/// Network details stay folded until asked for.
-class _MacTaskDiagnostics extends StatefulWidget {
-  final Task task;
-  const _MacTaskDiagnostics({super.key, required this.task});
-
-  @override
-  State<_MacTaskDiagnostics> createState() => _MacTaskDiagnosticsState();
-}
-
-class _MacTaskDiagnosticsState extends State<_MacTaskDiagnostics> {
+class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
   TaskStats? stats;
-  bool details = false;
+  _MacTaskDetailSection? section;
   Timer? timer;
+  bool _loading = false;
+  late final ActiveApiSnapshot? _scope;
+
+  bool get _shouldPoll =>
+      widget.task.status == Status.running || widget.task.uploading;
 
   @override
   void initState() {
     super.initState();
+    _scope = activeApiSnapshot;
     _load();
-    timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.task.status == Status.running) _load();
-    });
+    _syncPolling();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MacTaskDetailsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.task.status != widget.task.status ||
+        oldWidget.task.uploading != widget.task.uploading ||
+        oldWidget.task.protocol != widget.task.protocol) {
+      stats = null;
+      _load();
+      _syncPolling();
+    }
+  }
+
+  void _syncPolling() {
+    if (_shouldPoll && widget.task.protocol != Protocol.ed2k) {
+      timer ??= Timer.periodic(const Duration(seconds: 1), (_) => _load());
+    } else {
+      timer?.cancel();
+      timer = null;
+    }
   }
 
   Future<void> _load() async {
+    final scope = _scope;
+    if (_loading ||
+        scope == null ||
+        !scope.isCurrent ||
+        widget.task.protocol == Protocol.ed2k) {
+      return;
+    }
+    final requested = widget.task;
+    bool changed() =>
+        requested.status != widget.task.status ||
+        requested.protocol != widget.task.protocol ||
+        requested.uploading != widget.task.uploading;
+    _loading = true;
     try {
-      final next = await getTaskStats(widget.task.id);
-      if (mounted) setState(() => stats = next);
+      final next = await getTaskStats(requested.id);
+      if (mounted && scope.isCurrent && !changed()) {
+        setState(() => stats = next);
+      }
     } catch (_) {
       // Older cores or removed tasks have no diagnostics to show.
+    } finally {
+      _loading = false;
+      if (mounted && scope.isCurrent && changed()) _load();
     }
   }
 
@@ -849,8 +806,166 @@ class _MacTaskDiagnosticsState extends State<_MacTaskDiagnostics> {
 
   @override
   Widget build(BuildContext context) {
-    final s = stats;
-    if (s == null) return const SizedBox.shrink();
+    final task = widget.task;
+    final colors = MacColors.of(context);
+    final files = task.meta.res?.files ?? const [];
+    final hasFiles =
+        files.isNotEmpty && (task.protocol == Protocol.bt || files.length > 1);
+    Widget disclosure(_MacTaskDetailSection item, String label) =>
+        MacTaskDisclosureButton(
+          title: label,
+          expanded: section == item,
+          onPressed: () =>
+              setState(() => section = section == item ? null : item),
+        );
+    final content = switch (section) {
+      _MacTaskDetailSection.source => _sourceFields(context),
+      _MacTaskDetailSection.files when hasFiles =>
+        MacTaskFiles(files: files, selection: task.meta.opts.selectFiles),
+      _MacTaskDetailSection.network when stats != null =>
+        _diagnostics(context, stats!),
+      _MacTaskDetailSection.network => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text('当前没有可用诊断',
+              style: TextStyle(color: colors.secondary, fontSize: 12)),
+        ),
+      _ => null,
+    };
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.cardGlass,
+        border: Border(bottom: BorderSide(color: colors.hairline, width: .5)),
+      ),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: .8, end: 1),
+        duration: AppleMotion.duration(context, AppleMotion.fast,
+            reducedDuration: Duration.zero),
+        curve: AppleMotion.easeOut,
+        builder: (context, opacity, child) =>
+            Opacity(opacity: opacity, child: child),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 9, 20, 8),
+          primary: false,
+          shrinkWrap: true,
+          children: [
+            Row(
+              children: [
+                MacTaskFileIcon(task: task, size: 25),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Tooltip(
+                    message: task.name,
+                    child: Text(
+                      task.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: colors.text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Tooltip(
+                  message: '收起任务详情',
+                  child: ApplePressable(
+                    radius: 8,
+                    padding: const EdgeInsets.all(6),
+                    hoverColor: colors.hoverFill,
+                    onPressed: widget.onClose,
+                    child: MacSymbol('chevron.up',
+                        fallback: CupertinoIcons.chevron_up,
+                        size: 12,
+                        weight: 'medium',
+                        color: colors.secondary),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            MacTaskProgressSummary(
+              transfer: MacTaskTransfer(task,
+                  completion: widget.completion, stats: stats),
+            ),
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                disclosure(_MacTaskDetailSection.source, '任务信息'),
+                if (hasFiles)
+                  disclosure(
+                      _MacTaskDetailSection.files, '文件 · ${files.length}'),
+                if (task.protocol != Protocol.ed2k)
+                  disclosure(_MacTaskDetailSection.network,
+                      task.protocol == Protocol.media ? '媒体详情' : '网络细节'),
+              ],
+            ),
+            MacTaskDetailsReveal(
+              child: content == null
+                  ? null
+                  : Padding(
+                      key: ValueKey(section),
+                      padding: const EdgeInsets.fromLTRB(0, 8, 0, 2),
+                      child: content,
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sourceFields(BuildContext context) {
+    final colors = MacColors.of(context);
+    final task = widget.task;
+    Widget field(String label, String value, Widget action) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 72,
+                child: Text(label,
+                    style: TextStyle(color: colors.secondary, fontSize: 12)),
+              ),
+              Expanded(
+                child: SelectableText(value,
+                    style: TextStyle(
+                        color: colors.text, fontSize: 12, height: 1.38)),
+              ),
+              const SizedBox(width: 8),
+              action,
+            ],
+          ),
+        );
+    return Column(
+      children: [
+        field('taskUrl'.tr, task.meta.req.url, CopyButton(task.meta.req.url)),
+        field(
+          'downloadPath'.tr,
+          task.explorerUrl,
+          Tooltip(
+            message: 'downloadPath'.tr,
+            child: ApplePressable(
+              radius: 8,
+              padding: const EdgeInsets.all(5),
+              hoverColor: colors.hoverFill,
+              onPressed: task.explorer,
+              child: MacSymbol('folder',
+                  fallback: CupertinoIcons.folder,
+                  size: 14.5,
+                  weight: 'regular',
+                  color: colors.secondary),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _diagnostics(BuildContext context, TaskStats s) {
     final colors = MacColors.of(context);
     Widget row(String label, String? value) => value == null || value.isEmpty
         ? const SizedBox.shrink()
@@ -871,6 +986,58 @@ class _MacTaskDiagnosticsState extends State<_MacTaskDiagnostics> {
               ],
             ),
           );
+    if (s.bt case final bt?) {
+      final phase = widget.task.status == Status.running
+          ? switch (bt.metadataReady) {
+              false => '等待种子元数据',
+              true when bt.activePeers == 0 => '等待可用节点',
+              _ => null,
+            }
+          : null;
+      final total = bt.totalPieces;
+      final available = bt.availablePieces;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            row('阶段', phase),
+            row(
+                '节点',
+                [
+                  '已发现 ${bt.totalPeers}',
+                  if (bt.connectingPeers case final count?) '连接中 $count',
+                  '已连接 ${bt.activePeers}',
+                ].join('，')),
+            row('做种节点', bt.connectedSeeders?.toString()),
+            row('出站拨号失败', bt.peerAttempts?.dialLabel),
+            row('出站握手失败', bt.peerAttempts?.handshakeLabel),
+            if (bt.peerAttempts?.limited == true)
+              row('节点诊断', '共享连接的后续失败无法按任务归属'),
+            if (bt.trackerSucceeded != null && bt.trackerFailed != null)
+              row('Tracker',
+                  '成功 ${bt.trackerSucceeded} 次，失败 ${bt.trackerFailed} 次'),
+            if (bt.trackerFailure != null)
+              row(
+                  '最近失败',
+                  switch (bt.trackerFailure) {
+                    'dns' => 'Tracker 域名解析失败',
+                    'timeout' => 'Tracker 请求超时',
+                    'refused' => 'Tracker 连接被拒绝',
+                    'closed' => 'Tracker 连接中断',
+                    _ => 'Tracker 请求失败',
+                  }),
+            if (total != null && bt.verifiedPieces != null)
+              row('分片校验', '${bt.verifiedPieces} / $total'),
+            if (total != null && total > 0 && available != null)
+              row('节点有片率', '${(available * 100 / total).toStringAsFixed(1)}%'),
+          ],
+        ),
+      );
+    }
+    if (s.media case final media?) {
+      return row('媒体格式', media.format);
+    }
     String? ms(String key) {
       final v = s.timings[key];
       if (v == null || v <= 0) return null;
@@ -897,64 +1064,55 @@ class _MacTaskDiagnosticsState extends State<_MacTaskDiagnostics> {
       if (ms('transferMs') != null) '传输 ${ms('transferMs')}',
       if (ms('cooldownMs') != null) '限流等待 ${ms('cooldownMs')}',
     ].join('，');
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('下载诊断', style: TextStyle(color: colors.secondary, fontSize: 12)),
+    final hasNetworkDetails = s.connections.isNotEmpty ||
+        s.protocol != null ||
+        created != null ||
+        reused != null ||
+        s.requests != null ||
+        s.rateLimits != null ||
+        timing.isNotEmpty ||
+        s.adaptivePhase != null;
+    if (s.netdiskPhase == null &&
+        s.phaseLabel == null &&
+        streams == null &&
+        s.rangeLabel == null &&
+        s.lastError == null &&
+        !hasNetworkDetails) {
+      return const SizedBox.shrink();
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        row('阶段', s.netdiskPhase ?? s.phaseLabel),
+        row('下载流', streams),
+        row('分段', s.rangeLabel),
+        row('最近错误', s.lastError),
+        row('协议', s.protocol),
+        if (s.connections.isNotEmpty) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: MacTaskConnections(connections: s.connections),
+            ),
+          ),
           const SizedBox(height: 8),
-          row('阶段', s.netdiskPhase ?? s.phaseLabel),
-          row('下载流', streams),
-          row('分段', s.rangeLabel),
-          row('最近错误', s.lastError),
-          ApplePressable(
-            radius: 8,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            onPressed: () => setState(() => details = !details),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedRotation(
-                  turns: details ? 0.25 : 0.0,
-                  duration: AppleMotion.duration(context, AppleMotion.fast),
-                  curve: AppleMotion.snappy,
-                  child: Icon(CupertinoIcons.chevron_right,
-                      size: 12, color: colors.secondary),
-                ),
-                const SizedBox(width: 4),
-                Text('网络细节',
-                    style: TextStyle(color: colors.secondary, fontSize: 12)),
-              ],
-            ),
-          ),
-          AppleAnimatedCollapse(
-            expanded: details,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  row('协议', s.protocol),
-                  row(
-                      '连接',
-                      created == null && reused == null
-                          ? null
-                          : '新建 ${created ?? 0}，复用 ${reused ?? 0}'),
-                  row('请求', s.requests?.toString()),
-                  row('限流', s.rateLimits == null ? null : '${s.rateLimits} 次'),
-                  row('耗时', timing),
-                  row(
-                      '自适应',
-                      s.adaptivePhase == null
-                          ? null
-                          : '${s.adaptivePhase}${s.adaptiveTarget != null && s.adaptiveTarget! > 0 ? '，目标 ${s.adaptiveTarget}' : ''}'),
-                ],
-              ),
-            ),
-          ),
         ],
-      ),
+        row(
+            '连接',
+            [
+              if (created != null) '新建 $created',
+              if (reused != null) '复用 $reused',
+            ].join('，')),
+        row('请求', s.requests?.toString()),
+        row('限流', s.rateLimits == null ? null : '${s.rateLimits} 次'),
+        row('耗时', timing),
+        row(
+            '自适应',
+            s.adaptivePhase == null
+                ? null
+                : '${s.adaptivePhase}${s.adaptiveTarget != null && s.adaptiveTarget! > 0 ? '，目标 ${s.adaptiveTarget}' : ''}'),
+      ],
     );
   }
 }

@@ -33,6 +33,7 @@ type cooldownProvider struct {
 	mu       sync.Mutex
 	resolves map[string]int
 	apiCalls []time.Time
+	reply    func(attempt int, request *http.Request) *http.Response
 }
 
 func (*cooldownProvider) Info() netdiskModel.ProviderInfo {
@@ -42,7 +43,11 @@ func (*cooldownProvider) Info() netdiskModel.ProviderInfo {
 func (p *cooldownProvider) RoundTrip(r *http.Request) (*http.Response, error) {
 	p.mu.Lock()
 	p.apiCalls = append(p.apiCalls, time.Now())
+	attempt := len(p.apiCalls)
 	p.mu.Unlock()
+	if p.reply != nil {
+		return p.reply(attempt, r), nil
+	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 		Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 }
@@ -170,6 +175,43 @@ func waitDeferred(t *testing.T, d *Downloader, id string, until time.Time) {
 		task := d.getTask(id) // GetTask snapshots drop the unexported notBefore
 		return task != nil && task.getStatus() == base.DownloadStatusWait && task.notBeforeTime().Equal(until)
 	})
+}
+
+func TestNetdiskLinkResolutionRetriesOneShortRateLimit(t *testing.T) {
+	for _, scenario := range []struct {
+		name, retryAfter string
+		alwaysLimited    bool
+		wantCalls        int
+		wantStatus       base.Status
+	}{
+		{"recovers", "1", false, 2, base.DownloadStatusDone},
+		{"stops after one retry", "1", true, 2, base.DownloadStatusError},
+		{"long cooldown does not retry early", "60", true, 1, base.DownloadStatusError},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := newCooldownFixture(t, 1)
+			f.provider.reply = func(attempt int, r *http.Request) *http.Response {
+				status := http.StatusOK
+				if attempt == 1 || scenario.alwaysLimited {
+					status = http.StatusTooManyRequests
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {scenario.retryAfter}},
+					Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}
+			}
+			id := f.netdisk(t, "limited")
+			waitStatus(t, f.d, id, scenario.wantStatus, 5*time.Second)
+			calls := f.provider.calls()
+			if len(calls) != scenario.wantCalls {
+				t.Fatalf("got %d calls, want %d", len(calls), scenario.wantCalls)
+			}
+			if len(calls) > 1 && calls[1].Sub(calls[0]) < time.Second {
+				t.Fatalf("retried before the cooldown: %v", calls[1].Sub(calls[0]))
+			}
+			if scenario.wantStatus == base.DownloadStatusDone {
+				sameContent(t, filepath.Join(f.dir, "limited.bin"), f.data)
+			}
+		})
+	}
 }
 
 // Adopted from the independent acceptance (F03): with the only slot taken by a

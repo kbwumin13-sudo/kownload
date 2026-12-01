@@ -158,6 +158,14 @@ func (d *Downloader) completeTaskPath(task *Task, f fetcher.Fetcher, generation 
 	if !published {
 		return false, ErrPathFreezeHeld
 	}
+	if netdisk, ok := f.(interface{ PathFreezeRecordPublished(context.Context) error }); ok {
+		if run == nil {
+			return false, ErrPathFreezeHeld
+		}
+		if err := netdisk.PathFreezeRecordPublished(run.Context); err != nil {
+			return false, err
+		}
+	}
 	return d.commitTaskCompletion(task, f, generation)
 }
 

@@ -16,6 +16,10 @@ type folderTransferProvider struct {
 	budget chan time.Duration
 }
 
+func (*folderTransferProvider) Info() model.ProviderInfo {
+	return model.ProviderInfo{ID: "baidu", Name: "fixture", Hosts: []string{"pan.baidu.com"}}
+}
+
 func (*folderTransferProvider) List(context.Context, *cloud.APIClient, *cloud.Session, model.Source, string) (*model.Listing, error) {
 	return &model.Listing{Files: []model.File{{ID: "A", Name: "a", Size: 1}}}, nil
 }
@@ -31,12 +35,13 @@ func (p *folderTransferProvider) Transfer(ctx context.Context, _ *cloud.APIClien
 func TestDirectoryTransferRetainsBatchBudgetAndCanBeCanceled(t *testing.T) {
 	p := &folderTransferProvider{budget: make(chan time.Duration, 1)}
 	s := cloud.NewService(p)
-	cap, err := s.Capture("", "", model.Capture{Provider: "quark", SourcePage: "https://pan.quark.cn/s/share", InstanceID: "browser", ContextID: "tab", AccountID: "account"})
+	cap, err := s.Capture("", "", model.Capture{Provider: "baidu", SourcePage: "https://pan.baidu.com/s/1share", InstanceID: "browser", ContextID: "tab", AccountID: "account"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctl := controller.NewController()
-	prepared, err := s.Prepare(context.Background(), ctl, &base.Request{URL: cap.Source.URL}, cap.Source, cap.SessionID, []model.File{{ID: "dir", Name: "Folder", IsDir: true}}, &base.Options{Path: t.TempDir()})
+	prepared, err := s.PrepareWithOptions(context.Background(), ctl, &base.Request{URL: cap.Source.URL}, cap.Source, cap.SessionID,
+		[]model.File{{ID: "dir", Name: "Folder", IsDir: true}}, &base.Options{Path: t.TempDir()}, cloud.PrepareOptions{AllowTemporaryTransfer: true})
 	if err != nil {
 		t.Fatal(err)
 	}

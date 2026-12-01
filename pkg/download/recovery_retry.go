@@ -318,19 +318,32 @@ func (d *Downloader) RetryRecoveryForDataset(ctx context.Context, dataset, id st
 				return err
 			}
 		}
-		capture, ok := task.fetcher.(interface {
-			CaptureRecoveryContext(*base.Request) (*transfer.HTTPExecutionContext, bool, error)
-		})
-		if !ok {
-			return transfer.ErrRecoveryHeld
+		var supported bool
+		var captureErr error
+		if task.Protocol == "netdisk" {
+			// Netdisk owns its recovery run. Its HTTP child has no authority
+			// to reset the parent task's episode after the budget is spent.
+			if _, ok := task.fetcher.(interface{ SetParentRecoveryContext(context.Context) error }); !ok || !supportsSharedRecoveryDomain(d.storage) {
+				return transfer.ErrRecoveryHeld
+			}
+			task.dataLock.RLock()
+			_, supported, captureErr = d.captureParentRecoveryContext(task)
+			task.dataLock.RUnlock()
+		} else {
+			capture, ok := task.fetcher.(interface {
+				CaptureRecoveryContext(*base.Request) (*transfer.HTTPExecutionContext, bool, error)
+			})
+			if !ok {
+				return transfer.ErrRecoveryHeld
+			}
+			task.dataLock.RLock()
+			requestCopy, cloneErr := cloneOperationJSON(task.Meta.Req)
+			task.dataLock.RUnlock()
+			if cloneErr != nil {
+				return transfer.ErrRecoveryHeld
+			}
+			_, supported, captureErr = capture.CaptureRecoveryContext(requestCopy)
 		}
-		task.dataLock.RLock()
-		requestCopy, cloneErr := cloneOperationJSON(task.Meta.Req)
-		task.dataLock.RUnlock()
-		if cloneErr != nil {
-			return transfer.ErrRecoveryHeld
-		}
-		_, supported, captureErr := capture.CaptureRecoveryContext(requestCopy)
 		if captureErr != nil {
 			return captureErr
 		}

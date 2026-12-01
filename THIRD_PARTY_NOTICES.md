@@ -7,6 +7,7 @@ kownload contains modified code from the following projects. The notices below i
 | [GopeedLab/gopeed](https://github.com/GopeedLab/gopeed), v1.9.3 | Download core and Flutter application foundation, modified for kownload | GPL-3.0, see [LICENSE](LICENSE) |
 | [LinkSwift](https://github.com/hmjz100/LinkSwift) | Adapted cloud-drive selection models and protocol references; see the pinned fragment map | AGPL-3.0, see [notice](third_party/linkswift/NOTICE.md) and [license](third_party/linkswift/LICENSE) |
 | [OpenList](https://github.com/OpenListTeam/OpenList) | Cloud-drive protocol references and adapted Baidu digest decoding; see the pinned fragment map | AGPL-3.0, see [notice](third_party/openlist/NOTICE.md) and [license](third_party/openlist/LICENSE) |
+| [Anacrolix Torrent](https://github.com/anacrolix/torrent) | BitTorrent engine at `ffbaa65d54e7` with a tracker dispatcher backport | MPL-2.0 and separate WebTorrent MIT notice, see [source and attribution](third_party/anacrolix-torrent/NOTICE.md) |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org), Node.js | External media tools invoked at runtime | Their respective licenses |
 
 Confirmed LinkSwift/OpenList fragments and kownload modification commits are recorded in the notices linked above (checked 2026-11-11). These mappings do not establish complete authorship history or a legal conclusion about combined distribution; unresolved fragment attribution and license scope remain subject to review. No license text or grant is replaced by this index.
@@ -25,6 +26,7 @@ Browser helper ZIPs carry LICENSE, this notice, third_party licenses and SOURCE.
 
 Corresponding Source is supplied as a versioned source archive alongside each
 binary release, including the selected Git commit, build scripts and linked Go
-module source archives. Exact dependency versions and source locations are in
+module source archives. The patched Anacrolix Torrent module is included under
+`third_party/anacrolix-torrent/` in that commit. Exact dependency versions and source locations are in
 the lockfiles and generated module manifest. See [release procedure](docs/RELEASING.md).
 Local unpublished candidates explicitly identify their unpublished state.

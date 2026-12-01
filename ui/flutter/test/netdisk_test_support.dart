@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart' hide Options;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,7 +45,8 @@ class MockBrowserTool extends NetdiskBrowserTool {
   final launches = <String>[];
   MockBrowserTool() : super(home: '/fake', isMacOS: true);
   @override
-  Future<List<NetdiskBrowser>> browsers() async => [
+  Future<List<NetdiskBrowser>> browsers({bool includeProfiles = true}) async =>
+      [
         const NetdiskBrowser(
             name: 'Google Chrome',
             application: '/fake/Chrome.app',
@@ -54,6 +57,12 @@ class MockBrowserTool extends NetdiskBrowserTool {
             ])
       ];
   @override
+  Future<void> launchCurrent(NetdiskBrowser browser, NetdiskSource source,
+      {required String requestId}) async {
+    launches.add('${browser.name}:current:${source.url}');
+  }
+
+  @override
   Future<void> launch(NetdiskBrowser browser, NetdiskBrowserProfile profile,
       NetdiskSource source,
       {String? requestId}) async {
@@ -63,6 +72,9 @@ class MockBrowserTool extends NetdiskBrowserTool {
 
 class MockNetdiskTransport {
   final calls = <(String, String, dynamic)>[];
+  final submissions = <NetdiskPrepared>[];
+  final preparedResponses = <Map<String, dynamic>>[];
+  NetdiskException? submissionError;
   Future<Response?> Function(String, String, dynamic)? handler;
   bool? result;
   Task? task;
@@ -111,16 +123,17 @@ class MockNetdiskTransport {
       });
     }
     if (path.endsWith('/prepare')) {
-      return envelope({
+      final prepared = <String, dynamic>{
         'batchId': 'batch',
+        'operationId': data['operationId'],
         'reqs': [
           for (final file in data['files'])
             {
               'req': {
                 'protocol': 'netdisk',
-                'url': mockSource.url,
+                'url': data['source']['url'],
                 'extra': {
-                  'provider': 'quark',
+                  'provider': data['source']['provider'],
                   'source': data['source'],
                   'file': file,
                   'sessionId': data['sessionId'],
@@ -130,13 +143,18 @@ class MockNetdiskTransport {
               'opts': data['opts']
             }
         ]
-      });
-    }
-    if (path.endsWith('/tasks/batch')) {
-      return envelope(
-          [for (var i = 0; i < data['reqs'].length; i++) 'task-$i']);
+      };
+      final wire = jsonDecode(jsonEncode(prepared)) as Map<String, dynamic>;
+      preparedResponses.add(wire);
+      return envelope(wire);
     }
     throw StateError('unexpected mock request: $method $path');
+  }
+
+  Future<List<String>> submitBatch(NetdiskPrepared prepared) async {
+    submissions.add(prepared);
+    if (submissionError case final error?) throw error;
+    return [for (var i = 0; i < prepared.reqs.length; i++) 'task-$i'];
   }
 
   List<(String, String, dynamic)> at(String suffix) =>
@@ -148,6 +166,7 @@ Future<void> mountNetdisk(WidgetTester tester, MockNetdiskTransport transport,
         const NetdiskInput(mockSource, sessionId: 'old', files: [mockFile]),
     MockBrowserTool? browser,
     Future<void> Function()? onResume,
+    NetdiskAccountConnection? reconnectAccount,
     Duration pollInterval = const Duration(milliseconds: 100)}) async {
   await tester.binding.setSurfaceSize(const Size(800, 600));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -169,6 +188,8 @@ Future<void> mountNetdisk(WidgetTester tester, MockNetdiskTransport transport,
                           options: Options(path: '/downloads'),
                           api: transport.api,
                           browserTool: browser ?? MockBrowserTool(),
+                          submitBatch: transport.submitBatch,
+                          reconnectAccount: reconnectAccount,
                           onResume: onResume,
                           pollInterval: pollInterval));
                 })),

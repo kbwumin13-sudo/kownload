@@ -17,7 +17,23 @@ func newQuarkProvider(uc bool) *quarkProvider {
 	if uc {
 		return &quarkProvider{providerBase{model.ProviderInfo{ID: "uc", Name: "UC网盘", Hosts: []string{"drive.uc.cn"}, APIHosts: []string{"pc-api.uc.cn", "drive.uc.cn"}}}, true}
 	}
-	return &quarkProvider{providerBase{model.ProviderInfo{ID: "quark", Name: "夸克网盘", Hosts: []string{"pan.quark.cn", "drive-social-api.quark.cn"}, APIHosts: []string{"drive-pc.quark.cn", "drive-h.quark.cn", "drive-social-api.quark.cn"}}}, false}
+	return &quarkProvider{providerBase{model.ProviderInfo{
+		ID: "quark", Name: "夸克网盘",
+		Hosts:    []string{"pan.quark.cn", "drive-social-api.quark.cn"},
+		APIHosts: []string{"drive-pc.quark.cn", "drive-h.quark.cn", "drive-social-api.quark.cn"},
+		Capabilities: &model.ProviderCapabilities{
+			PersonalList:       true,
+			ShareList:          true,
+			GuestList:          false,
+			PersistentAccount:  true,
+			CredentialRotation: true,
+			AutoTransfer:       true,
+			TransferReconcile:  true,
+			SafeCleanup:        true,
+			ContentDigest:      "md5",
+			VerifiedTier:       "pilot",
+		},
+	}}, false}
 }
 func (p *quarkProvider) endpoint(path string) string {
 	host, pr, version := "drive-pc.quark.cn", "ucpro", "6.9.7.761"
@@ -274,6 +290,10 @@ func (p *quarkProvider) task(ctx context.Context, c *APIClient, s *Session, src 
 	return last, Fail("transfer_timeout", "网盘转存或清理超时，临时副本已保留")
 }
 func (p *quarkProvider) Transfer(ctx context.Context, c *APIClient, s *Session, src model.Source, files []model.File, batch string) (result *model.TransferReceipt, err error) {
+	return p.transferTo(ctx, c, s, src, files, batch, nil)
+}
+
+func (p *quarkProvider) transferTo(ctx context.Context, c *APIClient, s *Session, src model.Source, files []model.File, batch string, prior *model.TransferReceipt) (result *model.TransferReceipt, err error) {
 	if e := transferInput(s, src, files, batch); e != nil {
 		return nil, e
 	}
@@ -289,15 +309,25 @@ func (p *quarkProvider) Transfer(ctx context.Context, c *APIClient, s *Session, 
 		}
 		tokens = append(tokens, ft)
 	}
-	r, e := p.call(ctx, c, s, src, "POST", "/file", object{"file_name": folderName(batch), "pdir_fid": "0", "dir_init_lock": false, "dir_path": ""})
-	if e != nil {
-		return nil, e
+	if prior != nil {
+		if e := ownedTransferFolder(ctx, p, c, s, prior, "0"); e != nil {
+			return prior, e
+		}
+		result = clone(prior)
+	} else {
+		r, e := p.call(ctx, c, s, src, "POST", "/file", object{"file_name": folderName(batch), "pdir_fid": "0", "dir_init_lock": false, "dir_path": ""})
+		if e != nil {
+			return nil, e
+		}
+		folder := str(at(r, "data", "fid"))
+		if folder == "" || folder == "0" {
+			return nil, Fail("invalid_transfer", "网盘未返回专用目录身份")
+		}
+		result = receipt(p, s, src, batch, folder, nil)
+		if err := emitTransferProgress(ctx, TransferProgressEvent{FolderID: folder, Receipt: result}); err != nil {
+			return result, err
+		}
 	}
-	folder := str(at(r, "data", "fid"))
-	if folder == "" || folder == "0" {
-		return nil, Fail("invalid_transfer", "网盘未返回专用目录身份")
-	}
-	result = receipt(p, s, src, batch, folder, []model.File{})
 	for i, f := range files {
 		parent := f.Meta["parent_id"]
 		if parent == "" {
@@ -306,34 +336,96 @@ func (p *quarkProvider) Transfer(ctx context.Context, c *APIClient, s *Session, 
 		if parent == "" {
 			parent = "0"
 		}
-		r, e = p.call(ctx, c, s, src, "POST", "/share/sharepage/save", object{"scene": "link", "pdir_fid": parent, "pwd_id": src.ShareID, "stoken": t, "fid_list": []string{f.ID}, "fid_token_list": []string{tokens[i]}, "to_pdir_fid": folder})
+		r, e := apiJSON(ctx, c, "POST", p.endpoint("/share/sharepage/save"), object{"scene": "link", "pdir_fid": parent, "pwd_id": src.ShareID, "stoken": t, "fid_list": []string{f.ID}, "fid_token_list": []string{tokens[i]}, "to_pdir_fid": result.FolderID}, p.headers(s, src))
 		if e != nil {
 			return result, e
 		}
-		d, e := p.task(ctx, c, s, src, str(at(r, "data", "task_id")))
-		if e != nil {
-			if a := items(at(d, "save_as", "save_as_top_fids")); len(a) == 1 {
-				if own := str(a[0]); own != "" {
-					_ = recordCreated(result, f, own)
-				}
+		taskID := str(at(r, "data", "task_id"))
+		if taskID != "" {
+			if result.PendingTasks == nil {
+				result.PendingTasks = map[string]string{}
 			}
+			result.PendingTasks[f.ID] = taskID
+			if err := emitTransferProgress(ctx, TransferProgressEvent{PendingFile: f.ID, PendingTask: taskID, Receipt: result}); err != nil {
+				return result, err
+			}
+		}
+		if e = checkResponse(r, "code", "0"); e != nil {
 			return result, e
 		}
-		a := items(at(d, "save_as", "save_as_top_fids"))
-		if len(a) != 1 {
-			return result, Fail("invalid_transfer", "网盘未返回单文件转存映射，专用目录已保留")
-		}
-		id := str(a[0])
-		if e = requireMapped(f, id); e != nil {
+		d, e := p.task(ctx, c, s, src, taskID)
+		if e != nil {
+			// Preserve a reported ID for ownership, but keep the task pending
+			// so it cannot be used as a confirmed copy without a success status.
+			_ = recordQuarkCopy(result, f, d)
 			return result, e
 		}
-		if e = recordCreated(result, f, id); e != nil {
+		if e = recordQuarkCopy(result, f, d); e != nil {
 			return result, e
+		}
+		delete(result.PendingTasks, f.ID)
+		if err := emitTransferProgress(ctx, TransferProgressEvent{ClearPending: f.ID, Receipt: result}); err != nil {
+			return result, err
 		}
 	}
 	return result, nil
 }
+
+// ReconcileTransfer performs read-only queries on recorded Quark async task IDs
+// after an interrupted transfer without submitting duplicate saves.
+func (p *quarkProvider) ReconcileTransfer(ctx context.Context, c *APIClient, s *Session, r *model.TransferReceipt) (*model.TransferReceipt, error) {
+	if r == nil || r.FolderID == "" || len(r.PendingTasks) == 0 {
+		return clone(r), nil
+	}
+	out := clone(r)
+	var reconcileErr error
+	for fileID, taskID := range out.PendingTasks {
+		if err := ctx.Err(); err != nil {
+			return out, errors.Join(reconcileErr, err)
+		}
+		if taskID == "" {
+			continue
+		}
+		resp, err := apiJSON(ctx, c, "GET", query(p.endpoint("/task"), values(map[string]string{"task_id": taskID, "retry_index": "0"})), nil, p.headers(s, out.Source))
+		if err != nil {
+			reconcileErr = errors.Join(reconcileErr, err)
+			continue
+		}
+		if err := checkResponse(resp, "code", "0"); err != nil {
+			reconcileErr = errors.Join(reconcileErr, err)
+			continue
+		}
+		d := obj(resp["data"])
+		if str(d["status"]) != "2" {
+			continue
+		}
+		if err := recordQuarkCopy(out, model.File{ID: fileID, Name: fileID}, d); err != nil {
+			reconcileErr = errors.Join(reconcileErr, err)
+			continue
+		}
+		delete(out.PendingTasks, fileID)
+	}
+	return out, reconcileErr
+}
+
+func recordQuarkCopy(r *model.TransferReceipt, f model.File, d object) error {
+	a := items(at(d, "save_as", "save_as_top_fids"))
+	if len(a) != 1 || str(a[0]) == "" {
+		return Fail("invalid_transfer", "网盘未返回单文件转存映射，专用目录已保留")
+	}
+	id := str(a[0])
+	for _, copy := range r.Files {
+		if copy.Meta["source_id"] == f.ID && copy.ID != id {
+			return Fail("invalid_transfer", "网盘转存返回的副本身份与记录不一致")
+		}
+	}
+	return recordCreated(r, f, id)
+}
+
 func (p *quarkProvider) Cleanup(ctx context.Context, c *APIClient, s *Session, r *model.TransferReceipt) error {
+	if r != nil && len(r.PendingTasks) != 0 {
+		return Fail("in_use", "临时副本的转存结果仍待核对")
+	}
 	if e := ownedCleanup(ctx, p, c, s, r, "0"); e != nil {
 		return e
 	}

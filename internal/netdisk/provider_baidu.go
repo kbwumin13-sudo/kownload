@@ -295,7 +295,7 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 		if e != nil {
 			return nil, e
 		}
-		if e = checkResponse(sig, "errno", "0"); e != nil {
+		if e = baiduShareDownloadStatus(sig); e != nil {
 			return nil, e
 		}
 		sign, timestamp := str(at(sig, "data", "sign")), str(at(sig, "data", "timestamp"))
@@ -312,7 +312,12 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 	if e != nil {
 		return nil, e
 	}
-	if e = checkResponse(r, "errno", "0"); e != nil {
+	if src.ShareID == "" {
+		e = checkResponse(r, "errno", "0")
+	} else {
+		e = baiduShareDownloadStatus(r)
+	}
+	if e != nil {
 		return nil, e
 	}
 	if _, ok := r["list"].(string); ok {
@@ -341,4 +346,11 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 		}
 	}
 	return nil, Fail("file_mismatch", "百度未返回所选文件的下载地址")
+}
+
+func baiduShareDownloadStatus(r object) error {
+	if str(r["errno"]) == "-20" {
+		return Fail("verification_required", "百度网盘需要浏览器验证，请在原分享页点击百度网盘的“下载”并按网页提示完成验证，然后重新同步")
+	}
+	return checkResponse(r, "errno", "0")
 }

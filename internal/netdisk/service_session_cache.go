@@ -2,10 +2,46 @@ package netdisk
 
 import (
 	"strings"
-	"time"
 
 	model "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
 )
+
+// A pasted share can use a live capture of that exact share and passcode when
+// only one browser profile/account has authorized it. Personal drives always
+// need a session chosen by the user or supplied by the browser handoff.
+func (s *Service) reusableShareSession(src model.Source) *Session {
+	actual, err := s.Detect(src.URL)
+	if err != nil || actual.ShareID == "" || !sameSource(actual, src) {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var newest *Session
+	for _, ss := range s.sessions {
+		if !s.sessionCurrentLocked(ss) || ss.Capture.Provider != src.Provider {
+			continue
+		}
+		captured, err := s.Detect(ss.Capture.SourcePage)
+		if err != nil || !sameSource(captured, src) {
+			continue
+		}
+		bound, ok := s.sessionCacheSource(ss)
+		if !ok || !sameSource(bound, src) || bound.Password != src.Password {
+			continue
+		}
+		if newest != nil && (ss.Capture.InstanceID != newest.Capture.InstanceID ||
+			ss.Capture.AccountID != newest.Capture.AccountID) {
+			return nil
+		}
+		if newest == nil || ss.CreatedAt.After(newest.CreatedAt) {
+			newest = ss
+		}
+	}
+	if newest == nil {
+		return nil
+	}
+	return clone(newest)
+}
 
 // rememberSessionCache merges only Quark/UC share authorization learned by a
 // provider into the original in-memory session. It never persists a Capture.
@@ -29,7 +65,7 @@ func (s *Service) rememberSessionCache(ss *Session, sources ...model.Source) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.sessions[ss.ID]
-	if current == nil || !current.CreatedAt.Equal(ss.CreatedAt) || time.Since(current.CreatedAt) >= 8*time.Hour ||
+	if !s.sessionCurrentLocked(current) || !current.CreatedAt.Equal(ss.CreatedAt) ||
 		current.Capture.Provider != ss.Capture.Provider || current.Capture.AccountID != ss.Capture.AccountID ||
 		current.Capture.SourcePage != ss.Capture.SourcePage || current.Capture.InstanceID != ss.Capture.InstanceID ||
 		current.Capture.ContextID != ss.Capture.ContextID {

@@ -8,7 +8,7 @@
 
 - Go SDK：`github.com/modelcontextprotocol/go-sdk v1.7.0`，来源 SHA `bc72835f62eb94d0fb484439f886b6885b075f36`。
 - MCP 主规范：2026-07-28；保留 SDK 的 2025-11-25 初始化兼容。协议协商交给 SDK，App 读 API 版本独立固定为 1。
-- 独立 `go.mod`/`go.sum`，不改变根模块。使用项目唯一恢复的 Go 1.25.4；`GOTOOLCHAIN=local`，不自动恢复第二份 SDK。
+- 独立 `go.mod`/`go.sum`，不改变根模块。使用项目唯一恢复的 Go 1.26.11；`GOTOOLCHAIN=local`，不自动恢复第二份 SDK。
 
 ```sh
 cd cmd/kownload-mcp

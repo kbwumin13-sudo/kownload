@@ -11,6 +11,7 @@ class TaskStats {
   final int? configuredStreams;
   final int? targetStreams;
   final int streamCount;
+  final List<TaskConnectionStats> connections;
   final String? protocol;
   final int? newConnections;
   final int? reusedConnections;
@@ -21,6 +22,9 @@ class TaskStats {
   final Map<String, int> timings;
   final String? adaptivePhase;
   final int? adaptiveTarget;
+  final BtTaskStats? bt;
+  final MediaTaskStats? media;
+  final TaskSegmentMap? segmentMap;
 
   /// Netdisk tasks: the provider phase text and the latest link resolution time.
   final String? netdiskPhase;
@@ -34,6 +38,7 @@ class TaskStats {
     this.configuredStreams,
     this.targetStreams,
     this.streamCount = 0,
+    this.connections = const [],
     this.protocol,
     this.newConnections,
     this.reusedConnections,
@@ -44,32 +49,57 @@ class TaskStats {
     this.timings = const {},
     this.adaptivePhase,
     this.adaptiveTarget,
+    this.bt,
+    this.media,
+    this.segmentMap,
     this.netdiskPhase,
     this.linkMs,
   });
 
   static String? _string(dynamic v) => v is String && v.isNotEmpty ? v : null;
 
-  static int? _int(dynamic v) => v is num ? v.toInt() : null;
+  static int? _int(dynamic v) => v is num && v.isFinite ? v.toInt() : null;
+
+  static TaskConnectionStats? _connection(int index, dynamic row) {
+    if (row is! Map) return null;
+    final downloaded = _int(row['downloaded']);
+    if (downloaded == null || downloaded < 0) return null;
+    return TaskConnectionStats(
+      index: index + 1,
+      downloaded: downloaded,
+      completed: row['completed'] == true,
+      failed: row['failed'] == true,
+      retryTimes: _int(row['retryTimes']),
+    );
+  }
 
   factory TaskStats.fromJson(dynamic json) {
     if (json is! Map) return const TaskStats();
     final nested = json['http'];
+    final segmentMap = TaskSegmentMap.fromJson(json['segmentMap']);
     if (nested is Map || json.containsKey('transfers')) {
       final http = TaskStats.fromJson(nested);
       final queue = _int(json['queueMs']);
-      return http._withNetdisk(_string(json['phase']), _int(json['linkMs']), queue);
+      return http._withNetdisk(
+          _string(json['phase']), _int(json['linkMs']), queue, segmentMap);
     }
     final connections = json['connections'];
     final timings = <String, int>{};
     final rawTimings = json['timings'];
     if (rawTimings is Map) {
       rawTimings.forEach((key, value) {
-        if (key is String && value is num) timings[key] = value.toInt();
+        final milliseconds = _int(value);
+        if (key is String && milliseconds != null) {
+          timings[key] = milliseconds;
+        }
       });
     }
     final adaptive = json['adaptive'];
+    final tracker = json['trackerAnnounces'];
+    final peerAttempts = json['peerAttempts'];
     final cooldown = _string(json['cooldownUntil']);
+    final downloaded = _int(json['downloaded']);
+    final total = _int(json['total']);
     return TaskStats(
       phase: _string(json['phase']),
       rangeState: _string(json['rangeState']),
@@ -78,6 +108,12 @@ class TaskStats {
       configuredStreams: _int(json['configuredStreams']),
       targetStreams: _int(json['targetStreams']),
       streamCount: connections is List ? connections.length : 0,
+      connections: connections is List
+          ? [
+              for (final (index, row) in connections.indexed)
+                if (_connection(index, row) case final connection?) connection,
+            ]
+          : const [],
       protocol: _string(json['protocol']),
       newConnections: _int(json['newConnections']),
       reusedConnections: _int(json['reusedConnections']),
@@ -88,10 +124,48 @@ class TaskStats {
       timings: timings,
       adaptivePhase: adaptive is Map ? _string(adaptive['phase']) : null,
       adaptiveTarget: adaptive is Map ? _int(adaptive['target']) : null,
+      bt: _int(json['totalPeers']) != null
+          ? BtTaskStats(
+              metadataReady: json['metadataReady'] is bool
+                  ? json['metadataReady'] as bool
+                  : null,
+              totalPeers: _int(json['totalPeers']) ?? 0,
+              activePeers: _int(json['activePeers']) ?? 0,
+              connectedSeeders: _int(json['connectedSeeders']),
+              connectingPeers: _int(json['connectingPeers']),
+              totalPieces: _int(json['totalPieces']),
+              verifiedPieces: _int(json['verifiedPieces']),
+              availablePieces: _int(json['availablePieces']),
+              trackerSucceeded:
+                  tracker is Map ? _int(tracker['succeeded']) : null,
+              trackerFailed: tracker is Map ? _int(tracker['failed']) : null,
+              trackerFailure:
+                  tracker is Map ? _string(tracker['lastFailure']) : null,
+              peerAttempts: peerAttempts is Map
+                  ? BtPeerAttempts(
+                      dialFailed: _int(peerAttempts['dialFailed']) ?? 0,
+                      lastDialFailure: _string(peerAttempts['lastDialFailure']),
+                      handshakeFailed: _int(peerAttempts['handshakeFailed']) ?? 0,
+                      lastHandshakeFailure: _string(peerAttempts['lastHandshakeFailure']),
+                      limited: peerAttempts['limited'] == true,
+                    )
+                  : null,
+            )
+          : null,
+      media: downloaded != null || total != null
+          ? MediaTaskStats(
+              phase: _string(json['phase']),
+              downloaded: downloaded,
+              total: total,
+              format: _string(json['format']),
+            )
+          : null,
+      segmentMap: segmentMap,
     );
   }
 
-  TaskStats _withNetdisk(String? phaseText, int? link, int? queueMs) {
+  TaskStats _withNetdisk(String? phaseText, int? link, int? queueMs,
+      TaskSegmentMap? outerSegmentMap) {
     final merged = Map<String, int>.from(timings);
     if (queueMs != null) merged['queueMs'] = queueMs;
     return TaskStats(
@@ -102,6 +176,7 @@ class TaskStats {
       configuredStreams: configuredStreams,
       targetStreams: targetStreams,
       streamCount: streamCount,
+      connections: connections,
       protocol: protocol,
       newConnections: newConnections,
       reusedConnections: reusedConnections,
@@ -112,13 +187,15 @@ class TaskStats {
       timings: merged,
       adaptivePhase: adaptivePhase,
       adaptiveTarget: adaptiveTarget,
+      segmentMap: outerSegmentMap ?? segmentMap,
       netdiskPhase: phaseText,
       linkMs: link,
     );
   }
 
   /// Streams running now; older cores only report the connections list.
-  int? get runningStreams => activeStreams ?? (streamCount > 0 ? streamCount : null);
+  int? get runningStreams =>
+      activeStreams ?? (streamCount > 0 ? streamCount : null);
 
   /// The task's stream limit, or what the source currently grants it.
   int? get streamLimit => targetStreams ?? configuredStreams;
@@ -171,7 +248,150 @@ class TaskStats {
   String? get rangeLabel {
     if (rangeState == null) return null;
     final label = _ranges[rangeState] ?? rangeState!;
-    final reason = rangeReason == null ? null : (_reasons[rangeReason] ?? rangeReason);
+    final reason =
+        rangeReason == null ? null : (_reasons[rangeReason] ?? rangeReason);
     return reason == null ? label : '$label：$reason';
+  }
+}
+
+/// A positional transfer snapshot. All offsets share the same zero-based
+/// coordinate space (bytes or piece indices). Ends are exclusive. Gaps carry
+/// no positional data and stay unfilled on the track.
+class TaskSegmentMap {
+  final int length;
+  final List<TaskSegmentProgress> segments;
+
+  const TaskSegmentMap._(this.length, this.segments);
+
+  static TaskSegmentMap? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final length = value['length'];
+    final rows = value['segments'];
+    if (length is! int || length <= 0 || rows is! List || rows.isEmpty) {
+      return null;
+    }
+
+    final segments = <TaskSegmentProgress>[];
+    for (final row in rows) {
+      if (row is! Map) return null;
+      final start = row['start'];
+      final end = row['end'];
+      final downloaded = row['downloaded'];
+      if (start is! int ||
+          end is! int ||
+          downloaded is! int ||
+          start < 0 ||
+          end <= start ||
+          end > length ||
+          downloaded < 0 ||
+          downloaded > end - start) {
+        return null;
+      }
+      segments.add(TaskSegmentProgress._(start, end, downloaded));
+    }
+    segments.sort((a, b) => a.start.compareTo(b.start));
+    for (var i = 1; i < segments.length; i++) {
+      if (segments[i].start < segments[i - 1].end) return null;
+    }
+    return TaskSegmentMap._(length, List.unmodifiable(segments));
+  }
+}
+
+class TaskSegmentProgress {
+  final int start;
+  final int end;
+
+  /// Length of the contiguous downloaded prefix beginning at [start].
+  final int downloaded;
+
+  const TaskSegmentProgress._(this.start, this.end, this.downloaded);
+}
+
+class TaskConnectionStats {
+  final int index;
+  final int downloaded;
+  final bool completed;
+  final bool failed;
+  final int? retryTimes;
+
+  const TaskConnectionStats({
+    required this.index,
+    required this.downloaded,
+    required this.completed,
+    required this.failed,
+    this.retryTimes,
+  });
+}
+
+class MediaTaskStats {
+  final String? phase;
+  final int? downloaded;
+  final int? total;
+  final String? format;
+
+  const MediaTaskStats({this.phase, this.downloaded, this.total, this.format});
+}
+
+class BtTaskStats {
+  final bool? metadataReady;
+  final int totalPeers;
+  final int activePeers;
+  final int? connectedSeeders;
+  final int? connectingPeers;
+  final int? totalPieces;
+  final int? verifiedPieces;
+  final int? availablePieces;
+  final int? trackerSucceeded;
+  final int? trackerFailed;
+  final String? trackerFailure;
+  final BtPeerAttempts? peerAttempts;
+
+  const BtTaskStats({
+    required this.metadataReady,
+    required this.totalPeers,
+    required this.activePeers,
+    this.connectedSeeders,
+    this.connectingPeers,
+    this.totalPieces,
+    this.verifiedPieces,
+    this.availablePieces,
+    this.trackerSucceeded,
+    this.trackerFailed,
+    this.trackerFailure,
+    this.peerAttempts,
+  });
+}
+
+class BtPeerAttempts {
+  final int dialFailed;
+  final String? lastDialFailure;
+  final int handshakeFailed;
+  final String? lastHandshakeFailure;
+  final bool limited;
+
+  const BtPeerAttempts({
+    required this.dialFailed,
+    required this.lastDialFailure,
+    required this.handshakeFailed,
+    required this.lastHandshakeFailure,
+    required this.limited,
+  });
+
+  String? get dialLabel => _label(dialFailed, lastDialFailure);
+  String? get handshakeLabel => _label(handshakeFailed, lastHandshakeFailure);
+
+  static String? _label(int count, String? code) {
+    if (count <= 0) return null;
+    final reason = switch (code) {
+      'timeout' => '超时',
+      'refused' => '连接被拒绝',
+      'closed' => '连接中断',
+      'dns' => '域名解析失败',
+      'unreachable' => '网络不可达',
+      'proxyAuth' => '代理要求身份验证',
+      'proxyRejected' => '代理拒绝建立隧道',
+      _ => '原因未知',
+    };
+    return '$count 次，最近一次$reason';
   }
 }

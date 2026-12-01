@@ -11,6 +11,7 @@ import '../../api/model/resolve_task.dart';
 import '../../api/model/task.dart';
 import '../modules/task/views/http_completion_status.dart';
 import '../modules/task/views/http_task_retry_button.dart';
+import '../modules/task/views/mac_task_progress.dart';
 import '../../api/model/task_stats.dart';
 import '../../util/message.dart';
 import '../../util/util.dart';
@@ -44,6 +45,7 @@ class BuildTaskListView extends GetView {
   final List<String> selectedTaskIds;
   final bool macos;
   final Map<String, HttpCompletionView> httpCompletions;
+  final VoidCallback? onShowDetails;
 
   const BuildTaskListView({
     Key? key,
@@ -51,6 +53,7 @@ class BuildTaskListView extends GetView {
     required this.selectedTaskIds,
     this.macos = false,
     this.httpCompletions = const {},
+    this.onShowDetails,
   }) : super(key: key);
 
   @override
@@ -75,14 +78,23 @@ class BuildTaskListView extends GetView {
     });
   }
 
-  Widget buildTaskList(BuildContext context, tasks) {
+  Widget buildTaskList(BuildContext context, List<Task> tasks) {
     if (macos) {
+      final positions = {
+        for (final (index, task) in tasks.indexed) task.id: index
+      };
       return ListView.builder(
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
         itemCount: tasks.length,
-        itemBuilder: (context, index) => item(context, tasks[index]),
+        itemBuilder: (context, index) {
+          final task = tasks[index];
+          return KeyedSubtree(
+              key: ValueKey(task.id), child: item(context, task));
+        },
+        findChildIndexCallback: (key) =>
+            positions[(key as ValueKey<String>).value],
       );
     }
     final isNarrow = MediaQuery.sizeOf(context).width < 600;
@@ -377,8 +389,9 @@ class BuildTaskListView extends GetView {
     }
 
     String getProgressText() {
-      if (task.handoff?.blocked == true)
+      if (task.handoff?.blocked == true) {
         return macos ? '' : task.handoff!.label;
+      }
       if (isDone()) {
         return Util.fmtByte(task.meta.res!.size);
       }
@@ -388,14 +401,6 @@ class BuildTaskListView extends GetView {
       final total = task.meta.res!.size;
       return Util.fmtByte(task.progress.downloaded) +
           (total > 0 ? " / ${Util.fmtByte(total)}" : "");
-    }
-
-    // Get percentage text, e.g. " (50.5%)"
-    String getPercentText() {
-      final total = task.meta.res?.size ?? 0;
-      if (total <= 0 || isDone()) return "";
-      double p = getProgress();
-      return "(${(p * 100).toStringAsFixed(1)}%)";
     }
 
     // Get ETA text, e.g. "00:05:30"
@@ -609,35 +614,10 @@ class BuildTaskListView extends GetView {
 
     if (macos && Util.isMacos()) {
       final colors = MacColors.of(context);
+      final list = macList!;
       final extraction = getExtractionStatusText();
       final httpCompletion = HttpCompletionView.forTask(task) ??
           (task.protocol == Protocol.http ? httpCompletions[task.id] : null);
-      var status = task.handoff?.blocked == true
-          ? task.handoff!.label
-          : isDone()
-              ? 'downloaded'.tr
-              : isRunning()
-                  ? (task.progress.mediaPhase == 'merge'
-                      ? (Get.locale?.languageCode == 'zh' ? '合并中' : 'Merging')
-                      : task.fetchingTorrentInfo
-                          ? (Get.locale?.languageCode == 'zh'
-                              ? '正在获取种子信息'
-                              : 'Fetching torrent info')
-                          : 'downloading'.tr)
-                  : task.status == Status.pause
-                      ? 'pause'.tr
-                      : task.status == Status.error
-                          ? 'error'.tr
-                          : task.status == Status.wait
-                              ? (Get.locale?.languageCode == 'zh'
-                                  ? '等待中'
-                                  : 'Waiting')
-                              : (Get.locale?.languageCode == 'zh'
-                                  ? '准备中'
-                                  : 'Ready');
-      if (task.handoff?.blocked != true && httpCompletion != null) {
-        status = httpCompletion.labelFor(task.status);
-      }
       void selectRow({bool pointer = false}) {
         (taskListController as MacTaskListController).selectRow(
           tasks.map<String>((Task item) => item.id).toList(),
@@ -662,9 +642,7 @@ class BuildTaskListView extends GetView {
             child: ApplePressable(
               radius: 999,
               padding: const EdgeInsets.all(6),
-              hoverColor: isSelect()
-                  ? Colors.white.withValues(alpha: .16)
-                  : colors.hoverFill,
+              hoverColor: colors.hoverFill,
               onPressed: onPressed,
               child: AppleSymbolMorph(
                 child: MacSymbol(
@@ -684,7 +662,24 @@ class BuildTaskListView extends GetView {
         contextMenu: contextMenu,
         child: Obx(
           () {
+            final stats = isRunning() ? list.stats[task.id] : null;
+            final transfer =
+                MacTaskTransfer(task, completion: httpCompletion, stats: stats);
             final selected = isSelect();
+            final metadataStyle = TextStyle(
+              color: colors.secondary,
+              fontSize: 11.5,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            );
+            final failed = task.status == Status.error &&
+                httpCompletion == null &&
+                task.diskImageStatusKey == null;
+            final status = [
+              if (list.recovery.stage(task) case final stage?) stage.label,
+              transfer.statusLabel,
+              if (stats?.coolingDown != true) streamsLabel(stats),
+              if (extraction.isNotEmpty) extraction,
+            ].where((part) => part.isNotEmpty).join(' · ');
             return AppleHoverSurface(
               builder: (context, hovered) => AnimatedContainer(
                 duration: AppleMotion.duration(context, AppleMotion.fast),
@@ -693,9 +688,12 @@ class BuildTaskListView extends GetView {
                 constraints: const BoxConstraints(minHeight: 62),
                 decoration: BoxDecoration(
                   color: selected
-                      ? colors.accent
+                      ? colors.selection
                       : (hovered ? colors.hoverFill : Colors.transparent),
                   borderRadius: BorderRadius.circular(10),
+                  border: selected && colors.highContrast
+                      ? Border.all(color: colors.accent, width: .75)
+                      : null,
                 ),
                 child: Listener(
                   onPointerDown: (event) {
@@ -709,22 +707,26 @@ class BuildTaskListView extends GetView {
                       if (taskController.selectTask.value?.id != task.id) {
                         selectRow();
                       }
+                      final keyboard = HardwareKeyboard.instance;
+                      if (!keyboard.isMetaPressed &&
+                          !keyboard.isShiftPressed &&
+                          !MacAppearance.pointerMeta &&
+                          !MacAppearance.pointerShift) {
+                        onShowDetails?.call();
+                      }
                     },
-                    onDoubleTap: task.open,
+                    onDoubleTap: isDone() ? task.open : null,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 9),
                       child: Row(
                         children: [
-                          MacFileIcon(
-                            name: task.name,
-                            isFolder: isFolderTask(),
+                          MacTaskFileIcon(
+                            task: task,
                             size: 32,
-                            fallbackColor: selected
-                                ? Colors.white
-                                : (task.status == Status.error
-                                    ? colors.danger
-                                    : colors.secondary),
+                            fallbackColor: task.status == Status.error
+                                ? colors.danger
+                                : colors.secondary,
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -739,9 +741,7 @@ class BuildTaskListView extends GetView {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                          color: selected
-                                              ? Colors.white
-                                              : colors.text,
+                                          color: colors.text,
                                           fontSize: 13.5,
                                           letterSpacing: -0.1,
                                           fontWeight: FontWeight.w500,
@@ -756,36 +756,21 @@ class BuildTaskListView extends GetView {
                                         child: Icon(
                                           Icons.hearing,
                                           size: 14,
-                                          color: selected
-                                              ? Colors.white
-                                              : colors.accent,
+                                          color: colors.accent,
                                         ),
                                       ),
+                                    if (transfer.percent
+                                        case final percent?) ...[
+                                      const SizedBox(width: 7),
+                                      Text(percent,
+                                          style: metadataStyle.copyWith(
+                                              fontWeight: FontWeight.w600)),
+                                    ],
                                   ],
                                 ),
-                                if (!isDone() &&
-                                    task.handoff?.blocked != true &&
-                                    (isRunning() ||
-                                        task.progress.downloaded > 0)) ...[
-                                  const SizedBox(height: 5),
-                                  AppleSmoothProgress(
-                                    value: getProgress()
-                                        .clamp(0.0, 1.0)
-                                        .toDouble(),
-                                    height: 3,
-                                    highlighted: selected,
-                                    color: selected
-                                        ? Colors.white
-                                        : (task.status == Status.error
-                                            ? colors.danger
-                                            : (isRunning()
-                                                ? colors.accent
-                                                : colors.secondary
-                                                    .withValues(alpha: .36))),
-                                    trackColor: selected
-                                        ? Colors.white.withValues(alpha: .28)
-                                        : colors.hairline,
-                                  ),
+                                if (transfer.fraction != null) ...[
+                                  const SizedBox(height: 6),
+                                  MacTaskProgressBar(transfer: transfer),
                                 ],
                                 if (task.progress.extractStatus ==
                                     ExtractStatus.extracting) ...[
@@ -795,65 +780,36 @@ class BuildTaskListView extends GetView {
                                         .clamp(0.0, 1.0)
                                         .toDouble(),
                                     height: 2.5,
-                                    highlighted: selected,
-                                    color: selected
-                                        ? Colors.white
-                                        : colors.success,
+                                    color: colors.success,
                                   ),
                                 ],
                                 const SizedBox(height: 4),
-                                if (task.status == Status.error &&
-                                    httpCompletion == null &&
-                                    task.diskImageStatusKey == null)
+                                if (failed)
                                   MacTaskFailure(
                                       key: ValueKey('failure-${task.id}'),
                                       task: task,
-                                      stage: macList!.recovery.stage(task),
+                                      stage: list.recovery.stage(task),
                                       afterLinkUpdate:
-                                          macList.recovery.isLinkUpdate(task),
-                                      suffix: getProgressText(),
+                                          list.recovery.isLinkUpdate(task),
+                                      suffix: '',
                                       style: TextStyle(
-                                          fontSize: 11,
-                                          color: selected
-                                              ? Colors.white
-                                              : colors.danger))
+                                          fontSize: 11, color: colors.danger))
                                 else
                                   Text(
-                                    [
-                                      if (macList!.recovery.stage(task)
-                                          case final stage?)
-                                        stage.label,
-                                      task.diskImageStatusKey?.tr ?? status,
-                                      getProgressText(),
-                                      getPercentText(),
-                                      if (isRunning() && task.progress.speed > 0)
-                                        '${Util.fmtByte(task.progress.speed)}/s',
-                                      if (getEtaText().isNotEmpty)
-                                        '剩余 ${getEtaText()}',
-                                      if (isRunning())
-                                        streamsLabel((taskListController
-                                                as MacTaskListController)
-                                            .stats[task.id]),
-                                      if (extraction.isNotEmpty) extraction,
-                                    ]
-                                        .where((part) => part.isNotEmpty)
-                                        .join(' · '),
+                                    status,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: selected
-                                          ? Colors.white.withValues(alpha: .85)
-                                          : task.status == Status.error
-                                              ? colors.danger
-                                              : colors.secondary
-                                                  .withValues(alpha: .84),
-                                      fontSize: 11.5,
-                                      letterSpacing: 0.02,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures()
-                                      ],
-                                    ),
+                                    style: task.status == Status.error
+                                        ? metadataStyle.copyWith(
+                                            color: colors.danger)
+                                        : metadataStyle,
                                   ),
+                                if (transfer.bytes != null ||
+                                    transfer.speed != null) ...[
+                                  const SizedBox(height: 3),
+                                  MacTaskTransferReadout(
+                                      transfer: transfer, style: metadataStyle),
+                                ],
                               ],
                             ),
                           ),
@@ -863,7 +819,7 @@ class BuildTaskListView extends GetView {
                               tooltip: 'taskRecoveryDetails'.tr,
                               symbol: 'info.circle',
                               fallback: CupertinoIcons.info_circle,
-                              color: selected ? Colors.white : colors.secondary,
+                              color: colors.danger,
                               onPressed: openRecovery,
                             ),
                           if (isDone())
@@ -871,7 +827,7 @@ class BuildTaskListView extends GetView {
                               tooltip: 'downloadPath'.tr,
                               symbol: 'folder',
                               fallback: CupertinoIcons.folder,
-                              color: selected ? Colors.white : colors.secondary,
+                              color: colors.secondary,
                               onPressed: task.explorer,
                             )
                           else if (task.protocol == Protocol.http &&
@@ -880,9 +836,8 @@ class BuildTaskListView extends GetView {
                             HttpTaskRetryButton(
                                 key: ValueKey('retry-${task.id}'),
                                 task: task,
-                                feedback: macList.recovery,
-                                color:
-                                    selected ? Colors.white : colors.secondary,
+                                feedback: list.recovery,
+                                color: colors.secondary,
                                 legacyContinue: () => continueTask(task.id,
                                     distinguishRejection: true),
                                 refresh: () async {
@@ -905,17 +860,15 @@ class BuildTaskListView extends GetView {
                               fallback: canSyncTaskLogin(task)
                                   ? CupertinoIcons.person_crop_circle
                                   : CupertinoIcons.arrow_clockwise,
-                              color: selected ? Colors.white : colors.secondary,
-                              onPressed: macList.recovery.blocksWrite(task)
+                              color: colors.secondary,
+                              onPressed: list.recovery.blocksWrite(task)
                                   ? null
                                   : () {
                                       MacPanel.haptic('alignment');
                                       if (canSyncTaskLogin(task)) {
                                         openTaskLogin(task);
                                       } else {
-                                        continueFailedTask(
-                                            task,
-                                            macList.recovery,
+                                        continueFailedTask(task, list.recovery,
                                             taskListController.getTasksState);
                                       }
                                     },
@@ -937,10 +890,10 @@ class BuildTaskListView extends GetView {
                                   : isRunning()
                                       ? CupertinoIcons.pause_fill
                                       : CupertinoIcons.play_fill,
-                              color: selected ? Colors.white : colors.secondary,
+                              color: colors.secondary,
                               onPressed: !isRunning() &&
                                       task.handoff?.blocked != true &&
-                                      (macList.recovery.blocksWrite(task) ||
+                                      (list.recovery.blocksWrite(task) ||
                                           hasUnconfirmedHttpRetry(task))
                                   ? null
                                   : () async {
@@ -950,9 +903,9 @@ class BuildTaskListView extends GetView {
                                           await pauseTask(task.id);
                                         } else {
                                           if (task.handoff?.blocked == true) {
-                                            final result = await Get.find<
-                                                    AppController>()
-                                                .checkBrowserHandoff(task);
+                                            final result =
+                                                await Get.find<AppController>()
+                                                    .checkBrowserHandoff(task);
                                             showMessage(
                                                 '浏览器交接', result.message);
                                           } else {

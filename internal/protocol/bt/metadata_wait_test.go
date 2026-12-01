@@ -154,7 +154,7 @@ func TestUploadWaitsForMetadataInBackground(t *testing.T) {
 			waitUntil(t, "the torrent is released", func() bool {
 				lock.Lock()
 				defer lock.Unlock()
-				return client == nil && len(torrentRefs) == 0
+				return len(clients) == 0 && len(torrentRefs) == 0
 			})
 		})
 	}

@@ -84,7 +84,7 @@ func stillWaiting(t *testing.T, d *download.Downloader, id string, torrents int)
 	}
 }
 
-func newSeeder(t *testing.T, dir string, mi *metainfo.MetaInfo) *torrent.Torrent {
+func newSeeder(t *testing.T, dir string, mi *metainfo.MetaInfo) (*torrent.Torrent, *torrent.Client) {
 	t.Helper()
 	cfg := torrent.NewDefaultClientConfig()
 	bt.LoopbackConfig(cfg, dir)
@@ -105,7 +105,7 @@ func newSeeder(t *testing.T, dir string, mi *metainfo.MetaInfo) *torrent.Torrent
 	if missing := tr.BytesMissing(); missing != 0 {
 		t.Fatalf("seeder misses %d bytes", missing)
 	}
-	return tr
+	return tr, cl
 }
 
 // A magnet added for direct download keeps waiting for a seeder that appears
@@ -177,7 +177,7 @@ func TestMagnetTaskDownloadsFromLateSeeder(t *testing.T) {
 
 	// The seeder appears long after the deadline and reaches us, as a peer
 	// found later through DHT or a tracker would.
-	seed := newSeeder(t, seedDir, mi)
+	seed, _ := newSeeder(t, seedDir, mi)
 	seed.AddClientPeer(bt.SharedClient())
 	waitStatus(t, d, id, base.DownloadStatusDone, time.Minute)
 	got, err := os.ReadFile(filepath.Join(dir, name))

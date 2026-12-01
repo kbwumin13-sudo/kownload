@@ -61,6 +61,19 @@ func TestHTTPFixtureByteIntegrity(t *testing.T) {
 				}
 				checkFile(t, f.Meta().SingleFilepath(), data)
 				stats := f.Stats().(*fhttp.Stats)
+				if stats.SegmentMap == nil || stats.SegmentMap.Length != int64(size) {
+					t.Fatalf("completed transfer has no byte-axis map of size %d: %+v", size, stats.SegmentMap)
+				}
+				var offset int64
+				for _, segment := range stats.SegmentMap.Segments {
+					if segment.Start != offset || segment.Downloaded != segment.End-segment.Start {
+						t.Fatalf("completed transfer has an unfinished range at %d: %+v", offset, segment)
+					}
+					offset = segment.End
+				}
+				if offset != int64(size) {
+					t.Fatalf("completed transfer's map covered %d of %d bytes", offset, size)
+				}
 				if streams == 4 && size > 1<<20 && len(stats.Connections) < 2 {
 					t.Fatal("fixture did not exercise multiple streams")
 				}

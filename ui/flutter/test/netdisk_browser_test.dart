@@ -10,6 +10,19 @@ import 'package:gopeed/util/netdisk_browser.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('browser discovery can skip all profile files', () async {
+    final tool = NetdiskBrowserTool(
+      home: '/real home',
+      isMacOS: true,
+      appExists: (_) async => true,
+      readText: (_) async => throw StateError('profile read during discovery'),
+    );
+    final browsers = await tool.browsers(includeProfiles: false);
+    expect(browsers.map((b) => b.name), ['Google Chrome', 'Microsoft Edge']);
+    expect(browsers.every((b) => b.profiles.isEmpty && b.profileError == null),
+        isTrue);
+  });
+
   test('default reader uses native metadata and preserves native access errors',
       () async {
     const channel = MethodChannel('gopeed/browser_profiles');

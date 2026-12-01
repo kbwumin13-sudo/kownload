@@ -51,6 +51,13 @@ func TestAdaptersBaiduCookiePersonalResolveAndTransferCleanup(t *testing.T) {
 			}
 			return adapterJSON(`{"errno":0,"fs_id":1000,"path":"/__gopeed_batch"}`), nil
 		case "/share/transfer":
+			if e := r.ParseForm(); e != nil {
+				t.Fatal(e)
+			}
+			if r.PostForm.Get("ondup") != "newcopy" ||
+				r.URL.Query().Has("ondup") || r.Header.Get("User-Agent") != browserUA {
+				t.Fatal("transfer options must use the browser request")
+			}
 			return adapterJSON(`{"errno":0,"taskid":7}`), nil
 		case "/share/taskquery":
 			if r.URL.Query().Get("taskid") == "7" {

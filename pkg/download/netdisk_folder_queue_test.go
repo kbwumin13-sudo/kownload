@@ -107,3 +107,47 @@ func TestNetdiskLargeFolderQueuesWithoutFetchingWaitingLinks(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+func TestPreparedNetdiskOperationSettlesAfterClientDisconnect(t *testing.T) {
+	p := &queuedFolderProvider{calls: make(chan string, 2), release: make(chan struct{})}
+	s := cloud.NewService(p)
+	dir := t.TempDir()
+	d := NewDownloader(&DownloaderConfig{Storage: NewMemStorage(), StorageDir: dir,
+		FetchManagers: []fetcher.FetcherManager{&netfetch.FetcherManager{Service: s}}})
+	if err := d.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	identity, err := d.DatasetIdentity()
+	if err != nil || identity.DatasetID == "" {
+		t.Fatalf("missing dataset identity: %+v, %v", identity, err)
+	}
+	page := "https://pan.quark.cn/s/fixture"
+	capture, err := s.Capture("", "", model.Capture{Provider: "quark", SourcePage: page,
+		InstanceID: "browser", ContextID: "tab", AccountID: "account"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const opID = "netdisk-disconnected"
+	first := &base.Request{URL: page}
+	files := []model.File{{ID: "a", Name: "a.bin", Size: 1}, {ID: "b", Name: "b.bin", Size: 1}}
+	ready, err := s.PrepareWithOptions(context.Background(), controller.NewController(),
+		first, capture.Source, capture.SessionID, files, &base.Options{Path: dir},
+		cloud.PrepareOptions{OperationID: opID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := BatchOperationRequest{Version: 1, OperationID: opID, Reqs: ready.Reqs}
+	ctx, disconnected := context.WithCancel(context.Background())
+	disconnected()
+	created, err := d.CreateBatchOperationForDataset(ctx, identity.DatasetID, r)
+	if err != nil || created.State != "settled" || len(created.TaskIDs) != 2 {
+		t.Fatalf("authorized batch stranded by client disconnect: %+v, %v", created, err)
+	}
+	retry, err := d.CreateBatchOperationForDataset(context.Background(), identity.DatasetID, r)
+	if err != nil || retry.State != "settled" || len(retry.TaskIDs) != 2 ||
+		retry.TaskIDs[0] != created.TaskIDs[0] || retry.TaskIDs[1] != created.TaskIDs[1] ||
+		len(d.GetTasks()) != 2 {
+		t.Fatalf("replayed batch created duplicate tasks: %+v, %v", retry, err)
+	}
+}

@@ -1,6 +1,10 @@
 package http
 
-import "time"
+import (
+	"time"
+
+	"github.com/GopeedLab/gopeed/pkg/protocol"
+)
 
 type ReqExtra struct {
 	Method string            `json:"method"`
@@ -28,6 +32,8 @@ type OptsExtra struct {
 // Stats for download
 type Stats struct {
 	Connections []*StatsConnection `json:"connections"`
+	// SegmentMap uses byte offsets in the HTTP representation.
+	SegmentMap *protocol.SegmentMap `json:"segmentMap,omitempty"`
 
 	// Diagnostics below were added in core 1.9.3-kownload.5; older cores omit
 	// them, so readers must treat every field as optional.

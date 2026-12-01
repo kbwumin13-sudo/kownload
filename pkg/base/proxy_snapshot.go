@@ -54,10 +54,11 @@ func CaptureProxySnapshot(request *RequestProxy, global *DownloaderProxyConfig) 
 			Proxy DownloaderProxyConfig
 		}{"global", copy}), true
 	}
-	// Reuse existing OS configuration discovery, but freeze its interpreted
-	// scalar values/environment rather than return ieproxy's dynamic handler.
-	safeProxyReloadConf()
-	return captureSystemProxySnapshot(ieproxy.GetConf(), *httpproxy.FromEnvironment())
+	route := currentSystemProxyRoute()
+	if !route.frozen {
+		return nil, "", false
+	}
+	return route.handler, route.snapshotID, true
 }
 func captureSystemProxySnapshot(conf ieproxy.ProxyConf, env httpproxy.Config) (func(*http.Request) (*url.URL, error), string, bool) {
 	if env.HTTPProxy != "" || env.HTTPSProxy != "" {

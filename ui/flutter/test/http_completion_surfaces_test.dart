@@ -144,7 +144,7 @@ void main() {
     await spin(t, () {
       final refresh = find.byKey(const ValueKey('task-batch-refresh'));
       return refresh.evaluate().isNotEmpty &&
-          t.widget<TextButton>(refresh).onPressed != null &&
+          t.widget<IconButton>(refresh).onPressed != null &&
           f.inFlight == 0;
     });
     expect(find.byType(HttpTaskRetryButton), findsOneWidget);
@@ -267,12 +267,10 @@ void main() {
       page.value =
           Scaffold(body: TaskBatchGroups(tasks: [task], journal: journal));
       await t.pump();
-      await spin(
-          t,
-          () =>
-              find.text('批次 surface-op').evaluate().isNotEmpty &&
-              find.text('正在查询…').evaluate().isEmpty);
-      await t.tap(find.text('批次 surface-op'));
+      await spin(t, () => find.text('1 个批次').evaluate().isNotEmpty);
+      await t.tap(find.byKey(const ValueKey('task-batch-history')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('batch-surface-op')));
       await t.pumpAndSettle();
       results['group'] = expected == null
           ? find.textContaining('已完成 · 已下载').evaluate().isNotEmpty

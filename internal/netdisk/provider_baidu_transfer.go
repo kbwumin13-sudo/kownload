@@ -3,10 +3,14 @@ package netdisk
 import (
 	"context"
 	"encoding/json"
-	model "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
+	"errors"
+	"fmt"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
+
+	model "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
 )
 
 func (p *baiduProvider) csrf(ctx context.Context, c *APIClient, s *Session, src model.Source) (string, error) {
@@ -68,7 +72,7 @@ func baiduCreatedMappings(r object) []any {
 }
 func recordBaiduCopies(result *model.TransferReceipt, f model.File, r object, dest string) error {
 	a := baiduCreatedMappings(r)
-	found := false
+	var id, remotePath string
 	for _, v := range a {
 		from := str(at(v, "from_fs_id"))
 		if from != "" && from != f.ID {
@@ -80,39 +84,46 @@ func recordBaiduCopies(result *model.TransferReceipt, f model.File, r object, de
 		if from == "" && f.Meta["remote_path"] != "" && str(at(v, "from")) != "" && str(at(v, "from")) != f.Meta["remote_path"] {
 			continue
 		}
-		id := str(at(v, "to_fs_id"))
-		if id == "" {
+		next := str(at(v, "to_fs_id"))
+		if next == "" {
 			continue
 		}
 		to := str(at(v, "to"))
 		if path.Dir(to) != dest {
 			return Fail("ownership_error", "百度转存文件不在新建专用目录内")
 		}
-		if e := recordCreated(result, f, id); e != nil {
-			return e
+		if id != "" && (id != next || remotePath != to) {
+			return Fail("invalid_transfer", "百度单文件任务返回多个副本身份，已保留专用目录")
 		}
-		for i := range result.Files {
-			if result.Files[i].ID == id {
-				result.Files[i].Meta["remote_path"] = to
-			}
-		}
-		found = true
+		id, remotePath = next, to
 	}
-	if !found {
+	if id == "" {
 		return Fail("invalid_transfer", "百度转存未返回所选文件的实际 to_fs_id，专用目录已保留")
 	}
-	n := 0
-	for _, v := range result.Files {
-		if v.Meta["source_id"] == fSourceID(f) {
-			n++
+	conflicting := false
+	for _, copy := range result.Files {
+		if copy.Meta["source_id"] == f.ID && copy.ID != id {
+			conflicting = true
 		}
 	}
-	if n != 1 {
-		return Fail("invalid_transfer", "百度单文件任务返回多个副本身份，已保留创建记录")
+	if err := recordCreated(result, f, id); err != nil {
+		return err
+	}
+	for i := range result.Files {
+		if result.Files[i].ID == id {
+			result.Files[i].Meta["remote_path"] = remotePath
+		}
+	}
+	if conflicting {
+		return Fail("invalid_transfer", "百度转存返回的副本身份与记录不一致")
 	}
 	return nil
 }
 func (p *baiduProvider) Transfer(ctx context.Context, c *APIClient, s *Session, src model.Source, files []model.File, batch string) (result *model.TransferReceipt, err error) {
+	return p.transferTo(ctx, c, s, src, files, batch, nil)
+}
+
+func (p *baiduProvider) transferTo(ctx context.Context, c *APIClient, s *Session, src model.Source, files []model.File, batch string, prior *model.TransferReceipt) (result *model.TransferReceipt, err error) {
 	if e := transferInput(s, src, files, batch); e != nil {
 		return nil, e
 	}
@@ -132,58 +143,180 @@ func (p *baiduProvider) Transfer(ctx context.Context, c *APIClient, s *Session, 
 		}
 	}
 	dest := "/" + folderName(batch)
-	createURL := query("https://pan.baidu.com/rest/2.0/xpan/file", values(map[string]string{"method": "create", "access_token": token}))
-	body := values(map[string]string{"path": dest, "size": "0", "isdir": "1", "rtype": "1"})
-	if token == "" {
-		createURL = query("https://pan.baidu.com/api/create", values(map[string]string{"a": "commit", "clienttype": "0", "app_id": "250528", "web": "1", "bdstoken": csrf}))
-		body.Set("block_list", "[]")
+	if prior != nil {
+		if e := ownedTransferFolder(ctx, p, c, s, prior, "/"); e != nil {
+			return prior, e
+		}
+		result = clone(prior)
+	} else {
+		createURL := query("https://pan.baidu.com/rest/2.0/xpan/file", values(map[string]string{"method": "create", "access_token": token}))
+		body := values(map[string]string{"path": dest, "size": "0", "isdir": "1", "rtype": "1"})
+		if token == "" {
+			createURL = query("https://pan.baidu.com/api/create", values(map[string]string{"a": "commit", "clienttype": "0", "app_id": "250528", "web": "1", "bdstoken": csrf}))
+			body.Set("block_list", "[]")
+		}
+		r, e := apiForm(ctx, c, createURL, body, p.headers(s, src))
+		if e != nil {
+			return nil, e
+		}
+		if e = checkResponse(r, "errno", "0"); e != nil {
+			return nil, e
+		}
+		folder := str(r["fs_id"])
+		if folder == "" {
+			return nil, Fail("invalid_transfer", "百度没有返回新建目录 fs_id")
+		}
+		if actual := str(r["path"]); actual != dest {
+			return nil, Fail("ownership_error", "百度返回的新目录路径与本批次不一致，目录已保留")
+		}
+		result = receipt(p, s, src, batch, folder, nil)
+		if err := emitTransferProgress(ctx, TransferProgressEvent{FolderID: folder, Receipt: result}); err != nil {
+			return result, err
+		}
 	}
-	r, e := apiForm(ctx, c, createURL, body, p.headers(s, src))
-	if e != nil {
-		return nil, e
+	remember(s, "baidu_path."+result.FolderID, dest)
+	headers := requestHeaders(s, src)
+	if u, err := url.Parse(src.URL); err == nil && HostMatches(u.Hostname(), "baidu.com") {
+		u.Fragment = ""
+		headers["Referer"] = u.String()
 	}
-	if e = checkResponse(r, "errno", "0"); e != nil {
-		return nil, e
-	}
-	folder := str(r["fs_id"])
-	if folder == "" {
-		return nil, Fail("invalid_transfer", "百度没有返回新建目录 fs_id")
-	}
-	result = receipt(p, s, src, batch, folder, []model.File{})
-	if actual := str(r["path"]); actual != dest {
-		return result, Fail("ownership_error", "百度返回的新目录路径与本批次不一致，目录已保留")
-	}
-	remember(s, "baidu_path."+folder, dest)
 	for _, f := range files {
 		ids, e := json.Marshal([]json.Number{json.Number(f.ID)})
 		if e != nil {
 			return result, Fail("invalid_file", "百度源文件身份无效")
 		}
-		q := map[string]string{"shareid": sessionValue(s, "shareid", "share_id"), "from": sessionValue(s, "uk"), "bdstoken": csrf, "ondup": "fail", "async": "0", "channel": "chunlei", "web": "1", "app_id": "250528", "clienttype": "0", "sekey": sessionValue(s, "seckey", "sekey")}
-		r, e = apiForm(ctx, c, query("https://pan.baidu.com/share/transfer", values(q)), values(map[string]string{"fsidlist": string(ids), "path": dest}), p.headers(s, src))
+		q := map[string]string{"shareid": sessionValue(s, "shareid", "share_id"), "from": sessionValue(s, "uk"), "bdstoken": csrf, "channel": "chunlei", "web": "1", "app_id": "250528", "clienttype": "0"}
+		if key := sessionValue(s, "seckey", "sekey"); key != "" {
+			q["sekey"] = key
+		}
+		body := values(map[string]string{"fsidlist": string(ids), "path": dest, "ondup": "newcopy"})
+		r, e := apiForm(ctx, c, query("https://pan.baidu.com/share/transfer", values(q)), body, headers)
 		if e != nil {
 			return result, e
 		}
-		mappingErr := recordBaiduCopies(result, f, r, dest)
-		if e = checkResponse(r, "errno", "0"); e != nil {
+		taskID := first(r, "taskid", "task_id")
+		if taskID == "0" {
+			taskID = ""
+		}
+		// A response containing a task ID is always checkpointed, even
+		// when it also reports a business error.
+		if taskID != "" {
+			if result.PendingTasks == nil {
+				result.PendingTasks = map[string]string{}
+			}
+			result.PendingTasks[f.ID] = taskID
+			if len(baiduCreatedMappings(r)) > 0 {
+				_ = recordBaiduCopies(result, f, r, dest)
+			}
+			if err := emitTransferProgress(ctx, TransferProgressEvent{PendingFile: f.ID, PendingTask: taskID, Receipt: result}); err != nil {
+				return result, err
+			}
+		}
+		if e = baiduTransferStatus(r); e != nil {
+			if taskID == "" && len(baiduCreatedMappings(r)) == 0 && str(r["errno"]) == "-20" {
+				return result, &rejectedTransfer{e}
+			}
 			return result, e
 		}
-		if id := first(r, "taskid", "task_id"); id != "" && id != "0" {
-			done, taskErr := p.task(ctx, c, s, src, id, true)
-			if len(baiduCreatedMappings(done)) > 0 {
-				mappingErr = recordBaiduCopies(result, f, done, dest)
+		if taskID != "" {
+			done, e := p.task(ctx, c, s, src, taskID, true)
+			if e != nil {
+				if len(baiduCreatedMappings(done)) > 0 {
+					_ = recordBaiduCopies(result, f, done, dest)
+				}
+				return result, e
 			}
-			if taskErr != nil {
-				return result, taskErr
+			if len(baiduCreatedMappings(done)) > 0 {
+				r = done
 			}
 		}
-		if mappingErr != nil {
-			return result, mappingErr
+		if e := recordBaiduCopies(result, f, r, dest); e != nil {
+			return result, e
+		}
+		delete(result.PendingTasks, f.ID)
+		if err := emitTransferProgress(ctx, TransferProgressEvent{ClearPending: f.ID, Receipt: result}); err != nil {
+			return result, err
 		}
 	}
 	return result, nil
 }
+
+// ReconcileTransfer performs read-only queries on recorded Baidu async task IDs
+// so an interrupted transfer can confirm already-finished copies without creating
+// duplicate files.
+func (p *baiduProvider) ReconcileTransfer(ctx context.Context, c *APIClient, s *Session, r *model.TransferReceipt) (*model.TransferReceipt, error) {
+	if r == nil || r.FolderID == "" || len(r.PendingTasks) == 0 {
+		return clone(r), nil
+	}
+	out := clone(r)
+	if _, e := p.csrf(ctx, c, s, out.Source); e != nil {
+		return out, e
+	}
+	if sessionValue(s, "uk") == "" || sessionValue(s, "shareid", "share_id") == "" {
+		root := out.Source
+		root.ParentID = ""
+		if _, e := p.List(ctx, c, s, root, ""); e != nil {
+			return out, e
+		}
+	}
+	dest := "/" + folderName(out.BatchID)
+	var reconcileErr error
+	for fileID, taskID := range out.PendingTasks {
+		if err := ctx.Err(); err != nil {
+			return out, errors.Join(reconcileErr, err)
+		}
+		if taskID == "" {
+			continue
+		}
+		q := map[string]string{
+			"taskid": taskID, "app_id": "250528", "clienttype": "0", "web": "1",
+			"shareid": sessionValue(s, "shareid", "share_id"), "from": sessionValue(s, "uk"), "bdstoken": sessionValue(s, "bdstoken"),
+		}
+		resp, err := apiJSON(ctx, c, "GET", query("https://pan.baidu.com/share/taskquery", values(q)), nil, p.headers(s, out.Source))
+		if err != nil {
+			reconcileErr = errors.Join(reconcileErr, err)
+			continue
+		}
+		if code, ok := resp["errno"]; ok && num(code) != 0 {
+			reconcileErr = errors.Join(reconcileErr, responseError(str(code)))
+			continue
+		}
+		if code := str(resp["task_errno"]); code != "" && code != "0" {
+			reconcileErr = errors.Join(reconcileErr, responseError(code))
+			continue
+		}
+		if str(resp["status"]) != "success" {
+			continue
+		}
+		if err := recordBaiduCopies(out, model.File{ID: fileID, Name: fileID}, resp, dest); err != nil {
+			reconcileErr = errors.Join(reconcileErr, err)
+			continue
+		}
+		delete(out.PendingTasks, fileID)
+	}
+	return out, reconcileErr
+}
+
+func baiduTransferStatus(r object) error {
+	if str(r["errno"]) == "12" {
+		for _, item := range items(r["info"]) {
+			code, err := strconv.Atoi(str(at(item, "errno")))
+			if err != nil || code == 0 {
+				continue
+			}
+			if code == -32 {
+				return Fail("quota_exceeded", "百度网盘提示空间不足，无法临时转存")
+			}
+			return Fail("transfer_rejected", fmt.Sprintf("百度拒绝转存文件（状态码 12，文件状态码 %d）", code))
+		}
+		return Fail("transfer_rejected", "百度拒绝转存文件（状态码 12），未返回文件级原因")
+	}
+	return checkResponse(r, "errno", "0")
+}
 func (p *baiduProvider) Cleanup(ctx context.Context, c *APIClient, s *Session, r *model.TransferReceipt) error {
+	if r != nil && len(r.PendingTasks) != 0 {
+		return Fail("in_use", "临时副本的转存结果仍待核对")
+	}
 	if e := ownedCleanup(ctx, p, c, s, r, "/"); e != nil {
 		return e
 	}

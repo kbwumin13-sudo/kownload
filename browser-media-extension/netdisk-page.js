@@ -90,6 +90,23 @@ export function readNetdiskPage(provider, sourcePage) {
       list(context?.instanceForSystem?.list?.getSelected?.()).forEach(add);
     } catch { /* Older Baidu builds may not expose this fixed selection accessor. */ }
   }
+  if (provider === 'baidu') {
+    // disk-share-v2 keeps the selected row keys in the DOM and file
+    // metadata in locals. Only use rows explicitly checked by the user.
+    try {
+      const checked = Array.from(document.querySelectorAll('.JS-list-view-item[data-file-key]'))
+        .slice(0,10000)
+        .filter(row=>row.querySelector('.wp-checkbox--checked, [role="checkbox"][aria-checked="true"], input[type="checkbox"]:checked'));
+      if (checked.length) {
+        const keys = new Set(checked.map(row=>scalar(row.getAttribute('data-file-key'),256)));
+        const locals = window.locals;
+        const entries = locals?.dump?.()?.file_list ?? locals?.get?.('file_list');
+        for (const f of list(record(entries).value ?? entries)) {
+          if (keys.has(scalar(first(f,schemas.baidu.id),256))) add(f);
+        }
+      }
+    } catch { /* A restricted page may not expose locals. */ }
+  }
   for (const selector of layouts[provider]) for (const node of Array.from(document.querySelectorAll(selector)).slice(0,2000)) {
     const vue = record(node.__vue__ || node.__vueParentComponent?.proxy);
     if (provider === 'baidu') {

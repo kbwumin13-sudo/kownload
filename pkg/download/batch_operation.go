@@ -657,6 +657,13 @@ func (d *Downloader) createBatchOperationInDataset(ctx context.Context, r BatchO
 	if err != nil {
 		return d.readAfterOperationErrorInDataset(dataset, r.OperationID, err)
 	}
+	// A netdisk confirmation has a durable preparation record and an
+	// acknowledged creation reservation at this point. Losing the HTTP
+	// response must not strand the already authorized members.
+	if dataset != "" && items[0] != nil && items[0].Req != nil && items[0].Req.Protocol == "netdisk" &&
+		d.matchesPreparedNetdiskOperation(r.OperationID, hash) {
+		ctx = context.WithoutCancel(ctx)
+	}
 	for i, item := range items {
 		if ctx.Err() != nil {
 			break

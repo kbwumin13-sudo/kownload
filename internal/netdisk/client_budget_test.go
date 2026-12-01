@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,6 +57,50 @@ func TestAPIRateLimitIsHonouredAndNotReplayed(t *testing.T) {
 	}
 	if gap := calls[1].Sub(calls[0]); gap < 900*time.Millisecond {
 		t.Fatalf("next API call came %v after a Retry-After of 1s", gap)
+	}
+}
+
+func TestProviderReadRetriesTransientFailureButNotAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		status         int
+		transportError error
+		wantCalls      int
+	}{
+		{"gateway", http.StatusBadGateway, nil, 2},
+		{"reset", 0, syscall.ECONNRESET, 2},
+		{"authorization", http.StatusUnauthorized, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			budget := transfer.NewBudget()
+			defer budget.Close()
+			calls := 0
+			client := budgetedClient(t, budget, func(r *http.Request) (*http.Response, error) {
+				calls++
+				status := http.StatusOK
+				if calls == 1 {
+					if tc.transportError != nil {
+						return nil, tc.transportError
+					}
+					status = tc.status
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+			})
+			ctx := context.Background()
+			res, err := retryProviderRead(ctx, func() (*http.Response, error) {
+				return client.Do(ctx, http.MethodPost, "https://drive-pc.quark.cn/1/clouddrive/file/sort", nil, nil)
+			})
+			if tc.status == http.StatusUnauthorized {
+				adapterError(t, err, "expired")
+			} else if err != nil {
+				t.Fatal(err)
+			} else {
+				res.Body.Close()
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("got %d calls, want %d", calls, tc.wantCalls)
+			}
+		})
 	}
 }
 

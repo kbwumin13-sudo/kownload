@@ -63,12 +63,12 @@ func TestTransferDefersOnlyBeforeItsIntent(t *testing.T) {
 	inner := &deferredProvider{require: "all"}
 	p := &cooldownTransferProvider{deferredProvider: inner}
 	s := NewService(p)
-	captured := testCapture(t, s)
+	captured := rememberedDeferredCapture(t, s)
 	ctl := controller.NewController()
 	ctl.Budget = transfer.NewBudget()
 	p.budget, p.key = ctl.Budget, apiSource(p.Info(), &Session{Capture: model.Capture{AccountID: "account-one"}})
-	out, err := s.Prepare(context.Background(), ctl, &base.Request{URL: captured.Source.URL}, captured.Source, captured.SessionID,
-		[]model.File{{ID: "folder", Name: "Folder", IsDir: true}}, nil)
+	out, err := s.PrepareWithOptions(context.Background(), ctl, &base.Request{URL: captured.Source.URL}, captured.Source, captured.SessionID,
+		[]model.File{{ID: "folder", Name: "Folder", IsDir: true}}, nil, PrepareOptions{AllowTemporaryTransfer: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestTransferDefersOnlyBeforeItsIntent(t *testing.T) {
 		t.Fatalf("after the transfer: state=%s transfers=%d file=%s", state, inner.transfers, d.File.ID)
 	}
 	second := out.Reqs[1].Req.Extra.(*model.ReqExtra)
-	if _, err := s.Resolve(queued, ctl, out.Reqs[1].Req, second); err != nil || inner.transfers != 1 {
-		t.Fatalf("another member transferred again (transfers=%d) or failed: %v", inner.transfers, err)
+	if _, err := s.Resolve(queued, ctl, out.Reqs[1].Req, second); err != nil || inner.transfers != 2 {
+		t.Fatalf("another necessary member was not copied exactly once (transfers=%d): %v", inner.transfers, err)
 	}
 }

@@ -27,7 +27,7 @@ scripts/macos-frontend-build.sh --preview --output /tmp/kownload-candidate-dist
 
 DMG 实际挂载为只读后再次扫描全部 App 文件并验证签名；个人 home 路径未清零则打包失败。App 的 `Contents/Resources/legal/` 包含主许可、第三方许可、实际 Go 模块的版权/许可证、Go/Flutter/Dart SDK许可、CocoaPods声明、源码位置。Flutter 本身生成 `NOTICES.Z`。助手 ZIP 也带许可与源码说明。
 
-源代码包包含该提交的受控源码及实际链接 Go 模块的原始源码 ZIP；模块清单还提供固定版本、校验和及公开来源。`pubspec.lock` 固定 Flutter 包来源、版本/commit和哈希，polyfill附固定 npm tarball 的完整性与许可证。源码包和构建说明必须与二进制一起提供，不能只链接会变化的 main 分支。
+源代码包包含该提交的受控源码及实际链接的外部 Go 模块原始源码 ZIP。固定的 Anacrolix Torrent backport 随该提交放在 `third_party/anacrolix-torrent/`，打包时核对构建树与成品源码包中的全部 backport 文件。模块清单记录各模块固定版本与对应源码位置，外部模块还附校验和。`pubspec.lock` 固定 Flutter 包来源、版本/commit和哈希，polyfill附固定 npm tarball 的完整性与许可证。源码包和构建说明必须与二进制一起提供，不能只链接会变化的 main 分支。
 
 ## 发行
 

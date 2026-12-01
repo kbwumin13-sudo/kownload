@@ -507,6 +507,110 @@ class RepositorySourceTests(unittest.TestCase):
             self.assertEqual((self.repo / 'legal' / name).read_bytes(),
                              (self.repo / name).read_bytes())
 
+    def torrent_fixture(self):
+        root = self.repo / notices.TORRENT_SOURCE
+        files = {'go.mod': f'module {notices.TORRENT_MODULE}\n', 'go.sum': '# upstream lock\n',
+                 'NOTICE.md': 'Backport provenance\n', 'announcer.go': 'package torrent\n',
+                 'testdata/fixture.bin': 'tracker test fixture\n'}
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        upstream = pathlib.Path(notices.__file__).resolve().parents[1] / notices.TORRENT_SOURCE
+        for name in notices.TORRENT_LICENSES:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(upstream / name, root / name)
+        self.files += [f'{notices.TORRENT_SOURCE}/{name}' for name in [*files, *notices.TORRENT_LICENSES]]
+        dep = {'module': notices.TORRENT_MODULE, 'version': notices.TORRENT_VERSION,
+               'sum': '', 'replace': {'path': './' + notices.TORRENT_SOURCE,
+                                      'version': '(devel)', 'sum': ''}}
+        return root, dep
+
+    def torrent_query(self, *args, cwd):
+        self.assertEqual(args, ('go', 'list', '-m', '-mod=readonly', '-json',
+                                notices.TORRENT_MODULE))
+        self.assertIn(cwd, [self.repo, self.nested])
+        path = './' if cwd == self.repo else '../../'
+        root = (self.repo / notices.TORRENT_SOURCE).resolve()
+        location = {'Dir': str(root), 'GoMod': str(root / 'go.mod')}
+        return json.dumps({'Path': notices.TORRENT_MODULE, 'Version': notices.TORRENT_VERSION,
+                           **location, 'Replace': {'Path': path + notices.TORRENT_SOURCE, **location}})
+
+    def test_fixed_torrent_replacement_resolves_from_both_modules(self):
+        root, dep = self.torrent_fixture()
+        nested = {**dep, 'replace': {**dep['replace'], 'path': '../../' + notices.TORRENT_SOURCE}}
+        for binary in [dep, nested]:
+            with self.subTest(binary=binary), mock.patch.object(notices, 'run', self.torrent_query):
+                meta = notices.module_source('go', self.repo, binary, self.commit)
+                self.assertEqual(meta['Dir'], str(root.resolve()))
+                self.assertEqual(meta['SourcePath'], notices.TORRENT_SOURCE)
+                self.assertNotIn('Sum', meta)
+                self.assertNotIn('Zip', meta)
+        for bad in [{**dep, 'version': 'v1.62.0'}, {**dep, 'sum': 'h1:upstream'},
+                    {**dep, 'replace': {**dep['replace'], 'version': 'v1.62.0'}},
+                    {**dep, 'replace': {**dep['replace'], 'path': str(root)}},
+                    {**dep, 'replace': {**dep['replace'], 'path': './other/../' + notices.TORRENT_SOURCE}}]:
+            with self.subTest(bad=bad), mock.patch.object(notices, 'run') as query, \
+                    self.assertRaisesRegex(RuntimeError, 'Unsupported torrent backport'):
+                notices.module_source('go', self.repo, bad, self.commit)
+            query.assert_not_called()
+
+    def test_torrent_go_list_must_resolve_each_reviewed_context(self):
+        root, dep = self.torrent_fixture()
+
+        def wrong_nested_location(*args, cwd):
+            meta = json.loads(self.torrent_query(*args, cwd=cwd))
+            if cwd == self.nested:
+                meta['Replace']['Dir'] = str(root.parent)
+            return json.dumps(meta)
+
+        with mock.patch.object(notices, 'run', wrong_nested_location), \
+                self.assertRaisesRegex(RuntimeError, 'does not use this source root'):
+            notices.module_source('go', self.repo, dep, self.commit)
+
+    def test_torrent_notices_stay_original_and_source_links_refuse(self):
+        root, dep = self.torrent_fixture()
+        legal = self.repo / 'legal'
+        notices.copy_third_party_notices(self.repo, legal)
+        self.assertEqual({p.relative_to(legal / notices.TORRENT_SOURCE).as_posix()
+                          for p in (legal / notices.TORRENT_SOURCE).rglob('*') if p.is_file()},
+                         set(notices.TORRENT_NOTICES))
+        for name in notices.TORRENT_NOTICES:
+            self.assertEqual((legal / notices.TORRENT_SOURCE / name).read_bytes(),
+                             (root / name).read_bytes())
+        source = root / 'announcer.go'
+        source.rename(root / 'original.go')
+        source.symlink_to('original.go')
+        with self.assertRaisesRegex(RuntimeError, 'non-regular source entry'):
+            notices.module_source('go', self.repo, dep, self.commit)
+        source.unlink()
+        (root / 'LICENSE').write_text('different license')
+        with self.assertRaisesRegex(RuntimeError, 'license differs from upstream'):
+            notices.module_source('go', self.repo, dep, self.commit)
+
+    def test_torrent_bundle_keeps_the_exact_patched_tree_and_attribution(self):
+        root, dep = self.torrent_fixture()
+        with mock.patch.object(notices, 'run', self.torrent_query):
+            meta = notices.module_source('go', self.repo, dep, self.commit)
+        index = notices.repository_index(dep, meta)
+        result = self.repo / 'source-fixture.tar.gz'
+        original = self.archive()
+        with mock.patch.object(build, 'load', return_value=notices), \
+                mock.patch.object(notices, 'run', self.torrent_query):
+            build.write_source_bundle(result, original, [index], 'go', self.repo, None, self.commit)
+            with self.assertRaisesRegex(RuntimeError, 'source context differs'):
+                build.write_source_bundle(self.repo / 'wrong-index.tar.gz', original,
+                                          [{**index, 'sourcePath': '.'}], 'go', self.repo, None, self.commit)
+            (root / 'testdata/fixture.bin').write_text('another test fixture\n')
+            with self.assertRaisesRegex(RuntimeError, 'differs from the original Git archive'):
+                build.write_source_bundle(self.repo / 'wrong-source.tar.gz', original, [index],
+                                          'go', self.repo, None, self.commit)
+        with tarfile.open(result) as bundle:
+            self.assertEqual(json.load(bundle.extractfile('go-modules.json')), [index])
+            self.assertFalse(any(name.endswith('.zip') for name in bundle.getnames()))
+        with self.assertRaisesRegex(RuntimeError, 'source bytes differ in the source bundle'):
+            build.verify_bundled_repository_sources(result, self.repo, meta['SourceFiles'])
+
 
 if __name__ == '__main__':
     unittest.main()

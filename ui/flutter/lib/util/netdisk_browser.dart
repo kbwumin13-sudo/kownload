@@ -106,7 +106,7 @@ class NetdiskBrowserTool {
     }
   }
 
-  Future<List<NetdiskBrowser>> browsers() async {
+  Future<List<NetdiskBrowser>> browsers({bool includeProfiles = true}) async {
     if (!_isMacOS) return [];
     if (!_home.startsWith('/')) {
       throw const NetdiskException(
@@ -124,13 +124,14 @@ class NetdiskBrowserTool {
       }
       final localState =
           '$_home/Library/Application Support/${candidate.$2}/Local State';
-      List<NetdiskBrowserProfile> profiles;
+      List<NetdiskBrowserProfile> profiles = [];
       NetdiskException? profileError;
-      try {
-        profiles = await readProfiles(localState);
-      } on NetdiskException catch (e) {
-        profiles = [];
-        profileError = e;
+      if (includeProfiles) {
+        try {
+          profiles = await readProfiles(localState);
+        } on NetdiskException catch (e) {
+          profileError = e;
+        }
       }
       browsers.add(NetdiskBrowser(
           name: candidate.$1,
@@ -145,12 +146,23 @@ class NetdiskBrowserTool {
   Future<void> launch(NetdiskBrowser browser, NetdiskBrowserProfile profile,
       NetdiskSource source,
       {String? requestId}) async {
+    return _launch(browser, source, profile: profile, requestId: requestId);
+  }
+
+  Future<void> launchCurrent(NetdiskBrowser browser, NetdiskSource source,
+      {required String requestId}) {
+    return _launch(browser, source, requestId: requestId);
+  }
+
+  Future<void> _launch(NetdiskBrowser browser, NetdiskSource source,
+      {NetdiskBrowserProfile? profile, String? requestId}) async {
     if (!_isMacOS) {
       throw const NetdiskException(
           '请在已安装助手的浏览器中打开原网盘页面', 'unsupported_browser');
     }
     if (netdiskProviderForUrl(source.url) != source.provider ||
-        (profile.directory != 'Default' &&
+        (profile != null &&
+            profile.directory != 'Default' &&
             !RegExp(r'^Profile \d+$').hasMatch(profile.directory))) {
       throw const NetdiskException('浏览器个人资料或网盘页面无效', 'invalid_profile');
     }
@@ -167,15 +179,16 @@ class NetdiskBrowserTool {
     final ProcessResult result;
     try {
       result = await _run('/usr/bin/open', [
-        '-n',
+        if (profile != null) '-n',
         '-a',
         browser.application,
-        '--args',
-        '--profile-directory=${profile.directory}',
-        if (![
-          '$_home/Library/Application Support/Google/Chrome/Local State',
-          '$_home/Library/Application Support/Microsoft Edge/Local State',
-        ].contains(browser.localStatePath))
+        if (profile != null) '--args',
+        if (profile != null) '--profile-directory=${profile.directory}',
+        if (profile != null &&
+            ![
+              '$_home/Library/Application Support/Google/Chrome/Local State',
+              '$_home/Library/Application Support/Microsoft Edge/Local State',
+            ].contains(browser.localStatePath))
           '--user-data-dir=${File(browser.localStatePath).parent.path}',
         launchUrl,
       ]);

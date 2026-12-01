@@ -11,6 +11,20 @@ import 'model/task_batch_scope.dart';
 typedef TaskBatchTransport = Future<Response<dynamic>>
     Function(String method, String path, {Map<String, dynamic>? data});
 
+Map<String, dynamic> _preparedNetdiskWire(
+    TaskBatchOperationRef operation, List<Map<String, dynamic>> reqs) {
+  if (reqs.isEmpty ||
+      reqs.any((item) =>
+          item['req'] is! Map || item['req']['protocol'] != 'netdisk')) {
+    throw ArgumentError('invalid_prepared_netdisk_batch');
+  }
+  return jsonDecode(jsonEncode({
+    'version': 1,
+    'operationId': operation.operationId,
+    'reqs': reqs,
+  })) as Map<String, dynamic>;
+}
+
 /// Dedicated S2 client. It never generates IDs, retries, falls back or persists.
 class TaskBatchApi {
   static const _path = '/api/v1/task-batches/operations';
@@ -27,6 +41,11 @@ class TaskBatchApi {
           ..['operationId'] = operation.operationId;
     return _send(operation, TaskBatchAction.create, 'POST', _path, data: data);
   }
+
+  Future<TaskBatchReply> createPreparedNetdisk(
+          TaskBatchOperationRef operation, List<Map<String, dynamic>> reqs) =>
+      _send(operation, TaskBatchAction.create, 'POST', _path,
+          data: _preparedNetdiskWire(operation, reqs));
 
   /// A query only reads the receipt; unknown/pending does not initiate creation.
   Future<TaskBatchReply> query(TaskBatchOperationRef operation) => _send(
@@ -144,6 +163,11 @@ class ScopedTaskBatchApi {
           ..['operationId'] = operation.operationId;
     return _send(operation, TaskBatchAction.create, 'POST', _path, data: data);
   }
+
+  Future<ScopedTaskBatchReply> createPreparedNetdisk(
+          TaskBatchOperationRef operation, List<Map<String, dynamic>> reqs) =>
+      _send(operation, TaskBatchAction.create, 'POST', _path,
+          data: _preparedNetdiskWire(operation, reqs));
 
   Future<ScopedTaskBatchReply> query(TaskBatchOperationRef operation) => _send(
       operation,

@@ -11,10 +11,12 @@ import (
 	"github.com/GopeedLab/gopeed/pkg/base"
 	model "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +26,45 @@ type APIClient struct {
 	// API calls share a small per-account budget and its rate-limit cooldown.
 	budget *transfer.Budget
 	source transfer.SourceKey
+	// onCookiesUpdated receives server-rotated cookies from allowed hosts.
+	onCookiesUpdated func([]model.Cookie)
+}
+
+type apiRateLimit struct{ until time.Time }
+
+func (*apiRateLimit) Error() string { return "netdisk API rate limited" }
+
+var errTransientAPI = errors.New("transient netdisk API failure")
+
+// Only call this for directory reads and link resolution. A provider can use
+// POST for either; the HTTP method alone does not establish that a replay is safe.
+func retryProviderRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
+	result, err := read()
+	if ctx.Err() != nil {
+		return result, err
+	}
+	if errors.Is(err, errTransientAPI) {
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+			return read()
+		}
+	}
+	var cooldown *apiRateLimit
+	if errors.As(err, &cooldown) && !cooldown.until.IsZero() &&
+		time.Until(cooldown.until) < transfer.QueuedDeferThreshold {
+		return read()
+	}
+	return result, err
+}
+
+func resolveDownload(ctx context.Context, p Provider, client *APIClient, ss *Session, src model.Source, file model.File) (*Download, error) {
+	return retryProviderRead(ctx, func() (*Download, error) { return p.Resolve(ctx, client, ss, src, file) })
+}
+
+func listProvider(ctx context.Context, p Provider, client *APIClient, ss *Session, src model.Source, cursor string) (*model.Listing, error) {
+	return retryProviderRead(ctx, func() (*model.Listing, error) { return p.List(ctx, client, ss, src, cursor) })
 }
 
 // apiTransport reuses the downloader's multiplexed API transport for the
@@ -204,16 +245,55 @@ func (c *APIClient) Do(ctx context.Context, method, raw string, body []byte, hea
 				errors.Is(err, transfer.ErrRecoveryWork) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return nil, err
 		}
-		return nil, Fail("network_error", "网盘接口请求失败，请检查网络或代理")
+		out := &Error{Code: "network_error", Message: "网盘接口请求失败，请检查网络或代理"}
+		var networkError net.Error
+		if (errors.As(err, &networkError) && networkError.Timeout()) || errors.Is(err, io.EOF) ||
+			errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			out.cause = errTransientAPI
+		}
+		return nil, out
 	}
+	rateLimited := transfer.IsRateLimitStatus(res.StatusCode)
+	var cooldown time.Time
 	if c.budget != nil {
-		if transfer.IsRateLimitStatus(res.StatusCode) {
-			// Later calls wait for the server's cooldown; this call is not replayed
-			// because it may have side effects such as a transfer.
+		if rateLimited {
+			// Admission for every later request observes this account's cooldown.
 			wait, ok := transfer.ParseRetryAfter(res.Header.Get("Retry-After"), time.Now())
-			c.budget.APIRateLimited(c.source, wait, ok)
+			cooldown = c.budget.APIRateLimited(c.source, wait, ok)
 		} else {
 			c.budget.APISucceeded(c.source)
+		}
+	}
+	if c.onCookiesUpdated != nil && res != nil {
+		if setCookies := res.Cookies(); len(setCookies) > 0 && c.Allowed(r.URL) {
+			rotated := make([]model.Cookie, 0, len(setCookies))
+			for _, ck := range setCookies {
+				if ck.Name == "" || ck.Value == "" {
+					continue
+				}
+				domain := ck.Domain
+				if domain == "" {
+					domain = r.URL.Hostname()
+				}
+				path := ck.Path
+				if path == "" {
+					path = "/"
+				}
+				mc := model.Cookie{
+					Name:   ck.Name,
+					Value:  ck.Value,
+					Domain: domain,
+					Path:   path,
+					Secure: ck.Secure,
+				}
+				if !ck.Expires.IsZero() && ck.Expires.Unix() > 0 {
+					mc.Expires = float64(ck.Expires.Unix())
+				}
+				rotated = append(rotated, mc)
+			}
+			if len(rotated) > 0 {
+				c.onCookiesUpdated(rotated)
+			}
 		}
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
@@ -238,6 +318,15 @@ func (c *APIClient) Do(ctx context.Context, method, raw string, body []byte, hea
 					return nil, err
 				}
 			}
+		}
+		if rateLimited {
+			return nil, &Error{Code: "rate_limited", Message: fmt.Sprintf("网盘接口请求过于频繁（HTTP %d），请稍后重试", res.StatusCode), cause: &apiRateLimit{until: cooldown}}
+		}
+		if res.StatusCode == http.StatusUnauthorized {
+			return nil, Fail("expired", "网盘登录已失效，请重新同步浏览器")
+		}
+		if res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout {
+			return nil, &Error{Code: "network_error", Message: fmt.Sprintf("网盘网关暂时无法响应（HTTP %d），请稍后重试", res.StatusCode), cause: errTransientAPI}
 		}
 		return nil, Fail("api_error", fmt.Sprintf("网盘接口返回 HTTP %d", res.StatusCode))
 	}

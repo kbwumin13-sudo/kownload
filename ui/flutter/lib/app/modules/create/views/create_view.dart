@@ -49,6 +49,7 @@ import '../../task/controllers/task_controller.dart';
 import '../../task/controllers/task_recovery_feedback.dart';
 import '../../task/views/task_batch_groups.dart';
 import '../../task/views/http_completion_status.dart';
+import '../../task/views/mac_task_progress.dart';
 import '../../../routes/app_pages.dart';
 import '../../../services/batch_preview.dart';
 import '../../../views/compact_checkbox.dart';
@@ -111,6 +112,7 @@ class _ManualBatchAttempt {
   final String? expectedSha256;
   final HttpPathIntent? pathIntent;
   final bool protocolDialog;
+  final NetdiskPrepared? netdiskPrepared;
   final bool? previewFromBrowser;
   final String? webMediaDraft;
   final int pathDraftEpoch, pathRevision;
@@ -126,6 +128,7 @@ class _ManualBatchAttempt {
       {this.expectedSha256,
       this.pathIntent,
       this.protocolDialog = false,
+      this.netdiskPrepared,
       this.previewFromBrowser,
       this.webMediaDraft,
       this.pathDraftEpoch = 0,
@@ -353,12 +356,14 @@ class CreateViewState extends State<CreateView> {
   bool _manualBusy = false;
   bool _batchPreviewOpen = false;
   bool _webMediaOpen = false;
+  bool _openingPastedShare = false;
   Future<bool> Function(BatchPreviewDraft)? _browserBatchPreview;
   final _manualNotice = RxnString();
 
   void _manualInputChanged() {
     final text = _urlController.text;
     if (text == _manualObservedText) return;
+    final previous = _manualObservedText;
     _invalidatePathPreview();
     _manualObservedText = text;
     final wasWaiting = _manualBusy;
@@ -372,6 +377,17 @@ class CreateViewState extends State<CreateView> {
       _manualNotice.value = null;
     }
     if (wasWaiting) _endManualConfirmationWait();
+    // A multi-character edit can be a paste or clipboard prefill. Avoid
+    // opening the dialog while the user is typing a share address.
+    if (text.isNotEmpty &&
+        !previous.startsWith(text) &&
+        !(text.startsWith(previous) && text.length == previous.length + 1)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && text == _urlController.text) {
+          unawaited(_openPastedShare(text));
+        }
+      });
+    }
   }
 
   CreateTaskBatch _manualPayload(List<String> urls, Options opts) =>
@@ -415,7 +431,7 @@ class CreateViewState extends State<CreateView> {
     }
     if (attempt.protocolDialog)
       return _netdiskOpen.value &&
-          _pathPolicyOptIn &&
+          _pathPolicyOptIn == (attempt.pathIntent != null) &&
           attempt.pathDraftEpoch == _pathDraftEpoch &&
           attempt.input == _urlController.text.trim();
     return _checksumDraftMatches(attempt) &&
@@ -609,14 +625,16 @@ class CreateViewState extends State<CreateView> {
       CreateTaskBatch? previewBatch,
       bool? previewFromBrowser,
       bool protocolDialog = false,
+      NetdiskPrepared? netdiskPrepared,
+      ScopedTaskBatchApi? preparationScope,
       String? webMediaDraft,
       String? operationId}) async {
     if (_manualBatch != null) {
       await _queryManualBatch();
       return;
     }
-    final snapshot = activeApiSnapshot;
-    if (snapshot?.taskBatchRoute?.supported != true) {
+    final snapshot = preparationScope?.snapshot ?? activeApiSnapshot;
+    if (snapshot == null || snapshot.taskBatchRoute?.supported != true) {
       _manualNotice.value = '当前连接尚不能确认批次归属，未提交任务。';
       return;
     }
@@ -663,7 +681,8 @@ class CreateViewState extends State<CreateView> {
     setState(() => _manualBusy = true);
     _manualNotice.value = '正在检查批次能力…';
     try {
-      final identity = await ScopedTaskBatchApi.readIdentity(snapshot!);
+      final identity = preparationScope?.identity ??
+          await ScopedTaskBatchApi.readIdentity(snapshot);
       if (!mounted || epoch != _manualEpoch || !snapshot.isCurrent) {
         return;
       }
@@ -671,7 +690,8 @@ class CreateViewState extends State<CreateView> {
           ? HttpPathApi(
               snapshot: snapshot, identity: identity, request: pathRequest)
           : expectedSha256 == null
-              ? ScopedTaskBatchApi(snapshot: snapshot, identity: identity)
+              ? preparationScope ??
+                  ScopedTaskBatchApi(snapshot: snapshot, identity: identity)
               : VerifiedHttpApi(
                   snapshot: snapshot,
                   identity: identity,
@@ -705,6 +725,7 @@ class CreateViewState extends State<CreateView> {
           expectedSha256: expectedSha256,
           pathIntent: pathRequest?.pathIntent,
           protocolDialog: protocolDialog,
+          netdiskPrepared: netdiskPrepared,
           previewFromBrowser: previewFromBrowser,
           webMediaDraft: webMediaDraft,
           pathDraftEpoch: _pathDraftEpoch,
@@ -759,7 +780,9 @@ class CreateViewState extends State<CreateView> {
       }
       attempt.sent = true;
       _manualNotice.value = '正在提交批次…';
-      final reply = await bound.create(operation, frozen);
+      final reply = netdiskPrepared != null && pathRequest == null
+          ? await bound.createPreparedNetdisk(operation, netdiskPrepared.reqs)
+          : await bound.create(operation, frozen);
       await _acceptManualReply(attempt, epoch, reply);
     } catch (_) {
       if (mounted && epoch == _manualEpoch) {
@@ -1224,6 +1247,7 @@ class CreateViewState extends State<CreateView> {
       _clipboardChecked = true;
       // read clipboard
       Clipboard.getData('text/plain').then((value) {
+        if (!mounted || _urlController.text.isNotEmpty) return;
         final clipboardText = value?.text ?? '';
         if (clipboardText.isNotEmpty) {
           if (parseNetdiskInputs(clipboardText).isNotEmpty ||
@@ -2268,6 +2292,7 @@ class CreateViewState extends State<CreateView> {
   void _drainQueuedInputs() {
     if (!mounted ||
         controller.isConfirming.value ||
+        _openingPastedShare ||
         _netdiskOpen.value ||
         _onboarding != null ||
         _panelRequest?.browserOperationId != null ||
@@ -2910,16 +2935,12 @@ class CreateViewState extends State<CreateView> {
     final failed = task.status == Status.error;
     final done = task.status == Status.done;
     final completion = HttpCompletionView.forTask(task);
+    final transfer = MacTaskTransfer(task,
+        completion: completion, stats: running ? list.stats[task.id] : null);
     final diskImageLabel = task.diskImageStatusKey?.tr;
     final total = task.meta.res?.size ?? 0;
-    final progress =
-        total > 0 ? (task.progress.downloaded / total).clamp(0.0, 1.0) : 0.0;
-    final showProgress = !done &&
-        task.handoff?.blocked != true &&
-        (running || task.progress.downloaded > 0);
-    final etaMinutes = (running &&
-            total > task.progress.downloaded &&
-            task.progress.speed > 0)
+    final speed = transfer.speed;
+    final etaMinutes = speed != null && total > task.progress.downloaded
         ? ((total - task.progress.downloaded) / task.progress.speed / 60).ceil()
         : null;
     final metaLine = [
@@ -2944,12 +2965,12 @@ class CreateViewState extends State<CreateView> {
                                           ? '已暂停 · ${Util.fmtByte(task.progress.downloaded)} / ${Util.fmtByte(total)}'
                                           : '已暂停')
                                       : '等待下载'),
-      if (running && task.progress.speed > 0)
-        '${Util.fmtByte(task.progress.speed)}/s',
+      if (speed != null) speed,
       if (etaMinutes != null) '约 $etaMinutes 分钟',
     ].join(' · ');
 
     return AppleHoverSurface(
+      key: ValueKey(task.id),
       builder: (context, hovered) => AnimatedContainer(
         duration: AppleMotion.duration(context, AppleMotion.fast),
         curve: AppleMotion.snappy,
@@ -2981,18 +3002,9 @@ class CreateViewState extends State<CreateView> {
                         letterSpacing: -0.1,
                         fontWeight: FontWeight.w500,
                         color: c.text)),
-                if (showProgress) ...[
+                if (transfer.fraction != null) ...[
                   const SizedBox(height: 5),
-                  AppleSmoothProgress(
-                    value: progress,
-                    height: 3,
-                    color: failed
-                        ? c.danger
-                        : (running
-                            ? c.accent
-                            : c.secondary.withValues(alpha: .36)),
-                    trackColor: c.text.withValues(alpha: c.dark ? .09 : .065),
-                  ),
+                  MacTaskProgressBar(transfer: transfer, height: 3),
                 ],
                 const SizedBox(height: 4),
                 if (failed && completion == null && diskImageLabel == null)
@@ -3437,7 +3449,7 @@ class CreateViewState extends State<CreateView> {
         },
       );
 
-  Future<void> _discardWebPage(String id, ActiveApiSnapshot? snapshot) async {
+  Future<void> _discardResolve(String id, ActiveApiSnapshot? snapshot) async {
     try {
       if (widget.resolvedTaskDiscarder case final discard?) {
         await discard(id);
@@ -3508,13 +3520,15 @@ class CreateViewState extends State<CreateView> {
       }
     } finally {
       if (page != null && !usedPage) {
-        unawaited(_discardWebPage(page.id, snapshot));
+        unawaited(_discardResolve(page.id, snapshot));
       }
     }
   }
 
   Future<void> _doConfirm({bool previewWebMedia = false}) async {
-    if (controller.isConfirming.value) {
+    if (controller.isConfirming.value ||
+        _openingPastedShare ||
+        _netdiskOpen.value) {
       return;
     }
     final initialInput = _urlController.text.trim();
@@ -3548,7 +3562,8 @@ class CreateViewState extends State<CreateView> {
       }
       if (Util.isMacos()) _syncDefaultDownloadPath();
       _confirmController.start();
-      if (_manualBatch?.protocolDialog == true) {
+      if (_manualBatch?.protocolDialog == true &&
+          _manualBatch?.netdiskPrepared == null) {
         await _queryManualBatch();
         return;
       }
@@ -3766,22 +3781,28 @@ class CreateViewState extends State<CreateView> {
           final draft = eligible ? _webMediaDraft(submitUrl) : null;
           final rr = await (widget.taskResolver ?? resolve)(
               ResolveTask(req: request, opts: opt));
-          _checkCaptureCompletion();
-          if (draft != null && rr.httpInlineHtml && rr.id.isNotEmpty) {
-            await _previewWebMedia(
-                request,
-                opt,
-                draft,
-                () => mounted &&
-                    epoch == _manualEpoch &&
-                    activeApiSnapshot == snapshot &&
-                    _canPreviewWebMedia(_urlController.text.trim()) &&
-                    _webMediaDraft(submitUrl) == draft,
-                snapshot,
-                page: rr);
-            return;
+          try {
+            _checkCaptureCompletion();
+            if (draft != null && rr.httpInlineHtml && rr.id.isNotEmpty) {
+              await _previewWebMedia(
+                  request,
+                  opt,
+                  draft,
+                  () => mounted &&
+                      epoch == _manualEpoch &&
+                      activeApiSnapshot == snapshot &&
+                      _canPreviewWebMedia(_urlController.text.trim()) &&
+                      _webMediaDraft(submitUrl) == draft,
+                  snapshot,
+                  page: rr);
+              return;
+            }
+            await _showResolveDialog(rr);
+          } finally {
+            if (rr.id.isNotEmpty && parseProtocol(submitUrl) == Protocol.bt) {
+              unawaited(_discardResolve(rr.id, snapshot));
+            }
           }
-          await _showResolveDialog(rr);
         }
       }
     } catch (e) {
@@ -3802,6 +3823,43 @@ class CreateViewState extends State<CreateView> {
         _manualConfirmationStop = null;
       }
       if (confirmation == _confirmationEpoch) _releaseConfirmation();
+    }
+  }
+
+  Future<void> _openPastedShare(String draft) async {
+    final app = Get.find<AppController>();
+    bool current() => mounted &&
+        ModalRoute.of(context)?.isCurrent != false &&
+        draft == _urlController.text &&
+        !controller.isConfirming.value &&
+        !controller.showAdvanced.value &&
+        !_netdiskOpen.value &&
+        _manualBatch == null &&
+        _netdiskRequest.value == null &&
+        _panelRequest == null &&
+        _originalRequest == null &&
+        app.pendingUpdateTask.value == null;
+    if (_openingPastedShare || !current()) return;
+    final shares = parseNetdiskInputs(draft);
+    if (shares.length != 1 ||
+        shares.single.source.shareId.isEmpty ||
+        ordinaryNetdiskCompanionLinks(draft).isNotEmpty ||
+        _expectedSha256Controller.text.trim().isNotEmpty) return;
+    _openingPastedShare = true;
+    _createdIds.clear();
+    _panelError.value = null;
+    MacPanel.cancelAutoHide();
+    try {
+      if (!await _ensureMacOnboarding() || !current()) return;
+      if (await _showNetdisk(shares.single) &&
+          mounted && draft == _urlController.text) {
+        await _completeCreate();
+      }
+    } catch (error) {
+      if (mounted) _panelError.value = error.toString();
+    } finally {
+      _openingPastedShare = false;
+      if (mounted) _drainQueuedInputs();
     }
   }
 
@@ -3827,10 +3885,14 @@ class CreateViewState extends State<CreateView> {
             (list?.recovery.stage(task) ?? RecoveryStage.rejected).label;
         return true;
       }
-      final resumed = await _showNetdisk(
-          NetdiskInput.fromRequest(task.meta.req),
-          options: Options.fromJson(task.meta.opts.toJson()),
-          proxy: task.meta.req.proxy, onResume: () async {
+      final input = NetdiskInput.fromRequest(task.meta.req);
+      final extra = task.meta.req.extra;
+      final canCopy = Util.isMacos() &&
+          input.source.provider == 'baidu' &&
+          input.source.shareId.isNotEmpty &&
+          extra is Map &&
+          extra['deferred'] == true;
+      Future<void> resumeOriginal([String? copySession]) async {
         if (snapshot?.isCurrent == false) {
           throw NetdiskException(
               'taskRecoveryRejected'.tr, 'recovery_rejected');
@@ -3843,6 +3905,13 @@ class CreateViewState extends State<CreateView> {
             !canSyncTaskLogin(current)) {
           throw NetdiskException(
               'taskRecoveryRejected'.tr, 'recovery_rejected');
+        }
+        if (copySession != null) {
+          await api.authorizeBaiduCopy(copySession, [current.id]);
+          if (snapshot?.isCurrent == false) {
+            throw NetdiskException(
+                'taskRecoveryRejected'.tr, 'recovery_rejected');
+          }
         }
         if (list == null) {
           await api.continueTask(current.id);
@@ -3858,7 +3927,13 @@ class CreateViewState extends State<CreateView> {
                   ? 'recovery_rejected'
                   : 'recovery_unconfirmed');
         }
-      });
+      }
+
+      final resumed = await _showNetdisk(input,
+          options: Options.fromJson(task.meta.opts.toJson()),
+          proxy: task.meta.req.proxy,
+          onResume: () => resumeOriginal(),
+          onResumeCopy: canCopy ? (session) => resumeOriginal(session) : null);
       if (resumed && mounted) {
         if (identical(appController.pendingUpdateTask.value, pending)) {
           appController.pendingUpdateTask.value = null;
@@ -3888,7 +3963,8 @@ class CreateViewState extends State<CreateView> {
   Future<bool> _showNetdisk(NetdiskInput input,
       {Options? options,
       RequestProxy? proxy,
-      Future<void> Function()? onResume}) async {
+      Future<void> Function()? onResume,
+      Future<void> Function(String sessionId)? onResumeCopy}) async {
     if (_netdiskOpen.value) return false;
     _netdiskOpen.value = true;
     if (Util.isMacos()) MacPanel.resize(700);
@@ -3899,8 +3975,33 @@ class CreateViewState extends State<CreateView> {
       if (protected && !await _requirePathCapability(PathCreateVariant.netdisk))
         return false;
       if (!mounted) return false;
+      final pending = _manualBatch;
+      final pendingPrepared = onResume == null &&
+              pending?.input == _urlController.text.trim() &&
+              (pending?.pathIntent != null) == protected
+          ? pending?.netdiskPrepared
+          : null;
+      final snapshot = activeApiSnapshot;
+      final legacyBatch = !Util.isMacos() && !protected && onResume == null &&
+              snapshot?.taskBatchRoute?.supported != true
+          ? LegacyNetdiskSubmission()
+          : null;
+      ScopedTaskBatchApi? preparationScope;
+      Future<void> bindPreparation() async {
+        if (snapshot == null ||
+            !snapshot.isCurrent ||
+            snapshot.taskBatchRoute?.supported != true) {
+          throw const NetdiskException('当前连接无法确认网盘批次归属。', 'batch_not_sent');
+        }
+        try {
+          final identity = await ScopedTaskBatchApi.readIdentity(snapshot);
+          preparationScope = ScopedTaskBatchApi(snapshot: snapshot, identity: identity);
+        } catch (_) {
+          throw const NetdiskException('暂时无法确认网盘批次归属，请稍后重试。', 'batch_not_sent');
+        }
+      }
       return await showDialog<bool>(
-            context: Get.context!,
+            context: context,
             barrierDismissible: false,
             builder: (_) => NetdiskView(
                 input: input,
@@ -3911,8 +4012,26 @@ class CreateViewState extends State<CreateView> {
                 api: netdiskApi,
                 browserTool: netdiskBrowserTool,
                 pathIntent: protected ? _pathIntent : null,
-                submitPrepared: protected ? _submitPreparedPath : null,
-                onResume: onResume),
+                beforePrepare: onResume == null && legacyBatch == null
+                    ? bindPreparation
+                    : null,
+                submitPrepared: protected
+                    ? (prepared, intent) => _submitNetdiskPrepared(prepared,
+                        preparationScope: preparationScope,
+                        pathRequest: HttpPathCreateRequest.netdisk(
+                            reqs: prepared.reqs,
+                            batchId: prepared.batchId,
+                            pathIntent: HttpPathIntent(
+                                path: intent.path, origin: intent.wireOrigin)))
+                    : null,
+                submitBatch: protected || onResume != null
+                    ? null
+                    : legacyBatch?.submitOrQuery ??
+                        (prepared) => _submitNetdiskPrepared(prepared,
+                            preparationScope: preparationScope),
+                pendingPrepared: pendingPrepared,
+                onResume: onResume,
+                onResumeCopy: onResumeCopy),
           ) ==
           true;
     } finally {
@@ -4036,35 +4155,40 @@ class CreateViewState extends State<CreateView> {
     return false;
   }
 
-  Future<List<String>> _submitPreparedPath(
-      NetdiskPrepared prepared, PathIntent intent) async {
-    final request = HttpPathCreateRequest.netdisk(
-        reqs: prepared.reqs,
-        batchId: prepared.batchId,
-        pathIntent:
-            HttpPathIntent(path: intent.path, origin: intent.wireOrigin));
+  Future<List<String>> _submitNetdiskPrepared(NetdiskPrepared prepared,
+      {HttpPathCreateRequest? pathRequest,
+      ScopedTaskBatchApi? preparationScope}) async {
     final existing = _manualBatch;
     if (existing != null &&
-        (!existing.protocolDialog ||
-            (existing.api is HttpPathApi &&
-                (existing.api as HttpPathApi).request.batchId !=
-                    prepared.batchId))) {
+        (existing.netdiskPrepared?.batchId != prepared.batchId ||
+            existing.operation.operationId != prepared.operationId ||
+            (existing.api is HttpPathApi) != (pathRequest != null))) {
       throw const NetdiskException(
-          '请先查询原批次；不会创建新的 operation。', 'query_required');
+          '请先查询原批次。', 'query_required');
     }
+    _manualNotice.value = null;
     await _submitManualBatch(const [], Options(),
-        preparedRequest: request, protocolDialog: true);
+        preparedRequest: pathRequest,
+        previewBatch: CreateTaskBatch.fromJson({'reqs': prepared.reqs}),
+        operationId: prepared.operationId,
+        netdiskPrepared: prepared,
+        preparationScope: preparationScope,
+        protocolDialog: true);
+    if (existing == null &&
+        _manualBatch?.sent == true &&
+        _manualBatch?.conflicted == false &&
+        (_manualBatch?.lastReply?.requiresQuery ?? true)) {
+      await _queryManualBatch();
+    }
     final attempt = _manualBatch;
     final reply = attempt?.lastReply;
-    if (attempt?.protocolDialog == true &&
+    if (attempt?.netdiskPrepared?.batchId == prepared.batchId &&
         attempt!.conflicted == false &&
         attempt.api.snapshot.isCurrent &&
         attempt.pathDraftEpoch == _pathDraftEpoch &&
-        attempt.api is HttpPathApi &&
-        (attempt.api as HttpPathApi).request.batchId == prepared.batchId &&
         reply != null &&
         !reply.requiresQuery &&
-        reply.receipt?.createdCount == prepared.reqs.length &&
+        reply.createdTaskIds.length == prepared.reqs.length &&
         reply.receipt?.failedCount == 0) {
       final ids = reply.createdTaskIds;
       _createdIds.addAll(ids);
@@ -4073,7 +4197,8 @@ class CreateViewState extends State<CreateView> {
       return ids;
     }
     throw NetdiskException(_manualNotice.value ?? 'queryOriginalBatch'.tr,
-        'query_required', {'taskIds': reply?.createdTaskIds ?? const []});
+        attempt?.netdiskPrepared == null ? 'batch_not_sent' : 'query_required',
+        {'taskIds': reply?.createdTaskIds ?? const []});
   }
 
   /// Shows a dialog to ask if user wants to update pending task or create new

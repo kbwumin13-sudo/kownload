@@ -11,6 +11,7 @@ class ScopedBatchFixture {
   String dataset = 'a' * 32;
   String mode = 'success';
   bool persistent = true, unsupportedPreflight = false, verified = false;
+  bool matchMemberCount = false;
   Completer<void>? postGate;
   int inFlight = 0;
   final requests = <Map<String, dynamic>>[];
@@ -53,6 +54,7 @@ class ScopedBatchFixture {
     verified = false;
     persistent = true;
     unsupportedPreflight = false;
+    matchMemberCount = false;
     postGate = null;
     override = null;
     requests.clear();
@@ -180,7 +182,9 @@ class ScopedBatchFixture {
     if (postGate != null) await postGate!.future;
     receipts[op] = receipt(op,
         state: mode == 'partial' && !verified ? 'pending' : 'settled',
-        count: verified ? 1 : 2);
+        count: matchMemberCount
+            ? (body!['reqs'] as List).length
+            : (verified ? 1 : 2));
     if (mode == 'lostAck') {
       final socket = await req.response.detachSocket(writeHeaders: false);
       socket.destroy();

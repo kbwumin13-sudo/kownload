@@ -88,6 +88,7 @@ class DirectorySelector extends StatefulWidget {
   final ValueChanged<String>? onPathEdited;
   final bool showRenderedPlaceholders;
   final bool inlineActions;
+  final TextStyle? textStyle;
 
   const DirectorySelector({
     Key? key,
@@ -101,6 +102,7 @@ class DirectorySelector extends StatefulWidget {
     this.onPathEdited,
     this.showRenderedPlaceholders = false,
     this.inlineActions = false,
+    this.textStyle,
   }) : super(key: key);
 
   @override
@@ -295,6 +297,7 @@ class _DirectorySelectorState extends State<DirectorySelector> {
             }
 
             return TextFormField(
+              style: widget.textStyle,
               textAlignVertical:
                   Util.isMacos() ? TextAlignVertical.center : null,
               readOnly:

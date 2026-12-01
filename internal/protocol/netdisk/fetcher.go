@@ -108,6 +108,8 @@ type fetcherView struct {
 	linkTime   time.Duration
 }
 
+const browserVerificationPhase = "网盘需要浏览器验证"
+
 type Fetcher struct {
 	pathFreeze         atomic.Pointer[frozenPath]
 	recovery           atomic.Pointer[transfer.RecoveryLease]
@@ -493,7 +495,7 @@ func (f *Fetcher) Start() error {
 	f.mu.Unlock()
 	go func() {
 		defer close(runDone)
-		child, ctx, err := f.startChild(ctx, operation, e, nil)
+		child, ctx, err := f.startChild(ctx, operation, e, nil, false)
 		for attempt := 0; attempt < 2; attempt++ {
 			if err == nil {
 				err = child.WaitContext(ctx)
@@ -505,6 +507,10 @@ func (f *Fetcher) Start() error {
 				return
 			}
 			if attempt == 0 && refreshable(err) {
+				// Baidu CDN endpoints occasionally refuse concurrent range reads
+				// with 403 near the tail; fall back to a single connection on the
+				// bounded refresh attempt while keeping the saved checkpoint.
+				singleConn := e.Provider == "baidu" && strings.Contains(err.Error(), "403")
 				f.mu.Lock()
 				if f.checkOperationLocked(ctx, operation) == nil {
 					f.phase, f.refresh = "刷新网盘下载地址", true
@@ -514,7 +520,7 @@ func (f *Fetcher) Start() error {
 				var plan *netdiskRefreshPlan
 				plan, err = f.prepareRefresh(ctx, operation)
 				if err == nil {
-					child, ctx, err = f.startChild(ctx, operation, e, plan)
+					child, ctx, err = f.startChild(ctx, operation, e, plan, singleConn)
 				}
 				if err == nil {
 					continue
@@ -531,10 +537,19 @@ func (f *Fetcher) Start() error {
 		if f.checkRunResult(ctx, operation, err) != nil {
 			return
 		}
+		cleanupPending := false
 		if err == nil && f.pathFreeze.Load() == nil {
 			cleanctx, c := context.WithTimeout(ctx, 40*time.Second)
 			if ctl, ctlErr := f.controllerForContext(cleanctx); ctlErr == nil {
-				f.service.Complete(cleanctx, ctl, f.meta.Req, e)
+				if compErr := f.service.Complete(cleanctx, ctl, f.meta.Req, e); compErr != nil {
+					var ce *cloud.CleanupError
+					if errors.As(compErr, &ce) {
+						// Local file is verified and saved; keep cleanup independently retryable.
+						cleanupPending = true
+					} else {
+						err = compErr
+					}
+				}
 			}
 			c()
 		}
@@ -548,7 +563,11 @@ func (f *Fetcher) Start() error {
 			f.downloaded = child.Progress().TotalDownloaded()
 		}
 		if err == nil {
-			f.phase = "已完成"
+			if cleanupPending {
+				f.phase = "下载完成，临时副本待清理"
+			} else {
+				f.phase = "已完成"
+			}
 			if f.pathFreeze.Load() != nil {
 				f.completedOperation = operation
 			}
@@ -556,6 +575,10 @@ func (f *Fetcher) Start() error {
 			f.phase = "下载失败"
 			if _, deferred := transfer.AsDeferred(err); deferred {
 				f.phase = "等待网盘接口冷却"
+			}
+			var providerError *cloud.Error
+			if errors.As(err, &providerError) && providerError.Code == "verification_required" {
+				f.phase = browserVerificationPhase
 			}
 			f.refresh = true
 		}
@@ -572,7 +595,7 @@ func (f *Fetcher) Start() error {
 	return nil
 }
 
-func (f *Fetcher) startChild(ctx context.Context, operation uint64, e *model.ReqExtra, plan *netdiskRefreshPlan) (*httpfetch.Fetcher, context.Context, error) {
+func (f *Fetcher) startChild(ctx context.Context, operation uint64, e *model.ReqExtra, plan *netdiskRefreshPlan, singleConn bool) (*httpfetch.Fetcher, context.Context, error) {
 	f.mu.Lock()
 	if err := f.checkOperationLocked(ctx, operation); err != nil {
 		f.mu.Unlock()
@@ -599,7 +622,7 @@ func (f *Fetcher) startChild(ctx context.Context, operation uint64, e *model.Req
 		return nil, ctx, err
 	}
 	*e = *clone(current)
-	err = f.syncOptions(child)
+	err = f.syncOptions(child, singleConn)
 	if err == nil {
 		child.Meta().Res = clone(f.meta.Res)
 	}
@@ -622,7 +645,7 @@ func refreshable(err error) bool {
 	return err != nil && (strings.Contains(err.Error(), "尚未完整") || httpfetch.IsExpiredLinkError(err))
 }
 
-func (f *Fetcher) syncOptions(child *httpfetch.Fetcher) error {
+func (f *Fetcher) syncOptions(child *httpfetch.Fetcher, singleConn bool) error {
 	opts := f.meta.Opts.Clone()
 	if opts.Extra == nil && child.Meta().Opts != nil {
 		opts.Extra = child.Meta().Opts.Extra
@@ -632,6 +655,13 @@ func (f *Fetcher) syncOptions(child *httpfetch.Fetcher) error {
 	}
 	if opts.Extra == nil {
 		opts.Extra = &httpmodel.OptsExtra{Connections: 16}
+	}
+	if singleConn {
+		if extra, ok := opts.Extra.(*httpmodel.OptsExtra); ok && extra != nil && extra.Connections > 1 {
+			copied := *extra
+			copied.Connections = 1
+			opts.Extra = &copied
+		}
 	}
 	child.Meta().Opts = opts
 	return nil
@@ -888,6 +918,11 @@ func (f *Fetcher) Progress() fetcher.Progress {
 	}
 	return fetcher.Progress{downloaded}
 }
-func (f *Fetcher) Wait() error { return <-f.done }
+func (f *Fetcher) Wait() error {
+	f.mu.Lock()
+	done := f.done
+	f.mu.Unlock()
+	return <-done
+}
 
 var _ fetcher.Fetcher = (*Fetcher)(nil)

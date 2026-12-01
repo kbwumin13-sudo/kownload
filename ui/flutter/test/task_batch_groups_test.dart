@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Progress;
 import 'package:hive/hive.dart';
@@ -83,6 +84,15 @@ void main() {
             namespace: TaskBatchOperationRef.namespaceV1, operationId: id));
   }
 
+  final history = find.byKey(const ValueKey('task-batch-history'));
+  final groups = find.byKey(const ValueKey('task-batch-groups'));
+  Finder batch(String id) => find.byKey(ValueKey('batch-$id'));
+
+  Future<void> openHistory(WidgetTester t) async {
+    await t.tap(history);
+    await t.pumpAndSettle();
+  }
+
   testWidgets(
       'actual empty TaskView still displays full-pending group without any POST or writes',
       (t) async {
@@ -102,13 +112,17 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(GetMaterialApp(
         theme: macTheme(Brightness.light), home: const TaskView()));
-    await spin(
-        t, () => find.text('已创建 0 · 失败 0 · 待创建 2').evaluate().isNotEmpty);
+    await spin(t, () => find.textContaining('2 项待创建').evaluate().isNotEmpty);
     expect(find.text('暂无任务'), findsOneWidget);
-    expect(find.text('批次 pending-op'), findsOneWidget);
-    await t.tap(find.text('批次 pending-op'));
+    expect(batch('pending-op'), findsNothing);
+    expect(t.getSize(groups).height, lessThanOrEqualTo(48));
+    await openHistory(t);
+    expect(find.text('已创建 0 · 失败 0 · 待创建 2'), findsOneWidget);
+    expect(find.textContaining('pending-op'), findsNothing);
+    await t.tap(batch('pending-op'));
     await t.pumpAndSettle();
     expect(find.text('待创建 · 大小未知'), findsNWidgets(2));
+    expect(find.text('批次编号 pending-op'), findsOneWidget);
     expect(f.posts, 0);
     expect(box.get(TaskBatchJournalStore.storageKey), before);
   });
@@ -125,12 +139,9 @@ void main() {
       task('history-task-0', 'stale-deleted.bin'),
       task('history-task-1', 'foreign.bin')
     ], journal: store))));
-    await spin(
-        t,
-        () =>
-            find.text('批次 history').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
-    await t.tap(find.text('批次 history'));
+    await spin(t, () => find.textContaining('1 个待确认').evaluate().isNotEmpty);
+    await openHistory(t);
+    await t.tap(batch('history'));
     await t.pumpAndSettle();
     expect(find.text('已创建，任务已移除'), findsOneWidget);
     expect(find.text('创建关联尚未确认，未采用当前任务状态'), findsOneWidget);
@@ -148,12 +159,10 @@ void main() {
             body: TaskBatchGroups(
                 tasks: [task('current-task-0', 'saved-file.bin')],
                 journal: store))));
-    await spin(
-        t,
-        () =>
-            find.text('批次 current').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
-    await t.tap(find.text('批次 current'));
+    await spin(t, () => find.text('1 个批次').evaluate().isNotEmpty);
+    await openHistory(t);
+    expect(find.textContaining('saved-file.bin'), findsOneWidget);
+    await t.tap(batch('current'));
     await t.pumpAndSettle();
     expect(find.text('saved-file.bin'), findsOneWidget);
     expect(find.text('下载中 · 已下载 500 字节 · 大小未知'), findsOneWidget);
@@ -176,11 +185,9 @@ void main() {
     await t.pumpWidget(MaterialApp(
         home:
             Scaffold(body: TaskBatchGroups(tasks: const [], journal: store))));
-    await spin(
-        t,
-        () =>
-            find.text('已创建 1 · 失败 0 · 待创建 1').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
+    await spin(t, () => find.textContaining('1 项待创建').evaluate().isNotEmpty);
+    await openHistory(t);
+    expect(find.text('已创建 1 · 失败 0 · 待创建 1'), findsOneWidget);
     expect(f.posts, 0);
     expect(f.scopedGets, 1);
     expect(box.get(TaskBatchJournalStore.storageKey), before);
@@ -192,11 +199,9 @@ void main() {
     await t.pumpWidget(MaterialApp(
         home:
             Scaffold(body: TaskBatchGroups(tasks: const [], journal: store))));
-    await spin(
-        t,
-        () =>
-            find.text('结果未知，仅可查询').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
+    await spin(t, () => find.textContaining('1 个待确认').evaluate().isNotEmpty);
+    await openHistory(t);
+    expect(find.text('结果未知，仅可查询'), findsOneWidget);
     expect(find.text('已创建 0 · 失败 0 · 待创建 0'), findsNothing);
     expect(f.posts, 0);
   });
@@ -209,12 +214,9 @@ void main() {
             body: TaskBatchGroups(
                 tasks: [task('uncertain-task-0', 'unverified.bin')],
                 journal: store))));
-    await spin(
-        t,
-        () =>
-            find.text('批次 uncertain').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
-    await t.tap(find.text('批次 uncertain'));
+    await spin(t, () => find.text('1 个批次').evaluate().isNotEmpty);
+    await openHistory(t);
+    await t.tap(batch('uncertain'));
     await t.pumpAndSettle();
     expect(find.text('unverified.bin'), findsNothing);
     expect(find.text('已创建，任务状态尚未读取'), findsNWidgets(2));
@@ -229,7 +231,9 @@ void main() {
     await t.pumpWidget(MaterialApp(
         home:
             Scaffold(body: TaskBatchGroups(tasks: const [], journal: store))));
-    await spin(t, () => find.text('另有 1 个原连接引用已隔离保留。').evaluate().isNotEmpty);
+    await spin(t, () => find.text('1 个其他连接引用').evaluate().isNotEmpty);
+    await openHistory(t);
+    expect(find.text('另有 1 个原连接引用已隔离保留。'), findsOneWidget);
     expect(f.scopedGets, 0);
     expect(f.posts, 0);
     expect(box.get(TaskBatchJournalStore.storageKey), before);
@@ -245,11 +249,8 @@ void main() {
     await t.runAsync(() => record('event-op'));
     f.receipts['event-op'] = f.receipt('event-op', state: 'pending');
     TaskBatchGroups.referencesChanged();
-    await spin(
-        t,
-        () =>
-            find.text('批次 event-op').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
+    await spin(t, () => find.textContaining('1 项待创建').evaluate().isNotEmpty);
+    expect(batch('event-op'), findsNothing);
     final requests = f.requests.length;
     await t.pump(const Duration(seconds: 10));
     expect(f.requests.length, requests);
@@ -285,14 +286,82 @@ void main() {
     await t.pumpWidget(MaterialApp(
         home:
             Scaffold(body: TaskBatchGroups(tasks: const [], journal: store))));
-    await spin(
-        t,
-        () =>
-            find.text('显示更多批次').evaluate().isNotEmpty &&
-            find.text('正在查询…').evaluate().isEmpty);
+    await spin(t, () => find.text('可加载更多').evaluate().isNotEmpty);
+    await openHistory(t);
     await t.tap(find.text('显示更多批次'));
-    await spin(t, () => find.text('批次 later').evaluate().isNotEmpty);
+    await spin(t, () => batch('later').evaluate().isNotEmpty);
     expect(f.posts, 0);
     expect(box.get(TaskBatchJournalStore.storageKey), isNull);
   });
+
+  testWidgets(
+    'narrow dark history exposes errors, keyboard and reduced motion',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(260, 420));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      const id = 'nd-very-long-technical-operation-id';
+      final receipt = f.receipt(id, count: 1);
+      receipt['members'][0]['state'] = 'failed';
+      receipt['members'][0]['error'] = '测试创建失败';
+      receipt['taskIds'] = <String>[];
+      receipt['createdCount'] = 0;
+      receipt['failedCount'] = 1;
+      f.receipts[id] = receipt;
+      for (var i = 0; i < 9; i++) {
+        final settledId = 'nd-settled-$i';
+        f.receipts[settledId] = f.receipt(settledId);
+      }
+      await t.pumpWidget(
+        MaterialApp(
+          theme: macTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              size: const Size(260, 420),
+              textScaler: const TextScaler.linear(1.5),
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Column(
+              children: [
+                TaskBatchGroups(tasks: const [], journal: store),
+                const Expanded(child: Center(child: Text('下载列表'))),
+              ],
+            ),
+          ),
+        ),
+      );
+      await spin(t, () => find.textContaining('1 项创建失败').evaluate().isNotEmpty);
+      final collapsedHeight = t.getSize(groups).height;
+      expect(collapsedHeight, lessThanOrEqualTo(48));
+      expect(t.widget<Semantics>(history).properties.expanded, isFalse);
+      expect(t.getSemantics(history).getSemanticsData().label,
+          contains('1 项创建失败 · 10 个批次'));
+      expect(find.byType(AnimatedSize), findsNothing);
+      expect(find.textContaining(id), findsNothing);
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(t.widget<Semantics>(history).properties.expanded, isTrue);
+      expect(batch(id), findsOneWidget);
+      await t.tap(batch(id));
+      await t.pumpAndSettle();
+      expect(find.text('创建失败 · 测试创建失败'), findsOneWidget);
+      expect(t.getSize(groups).height, lessThan(190));
+      expect(find.text('下载列表'), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(t.getSize(groups).height, collapsedHeight);
+      expect(t.widget<Semantics>(history).properties.expanded, isFalse);
+      expect(t.takeException(), isNull);
+      final gets = f.scopedGets;
+      await t.tap(find.byTooltip('刷新批次'));
+      await spin(
+        t,
+        () => f.scopedGets > gets && find.text('正在查询…').evaluate().isEmpty,
+      );
+      expect(f.posts, 0);
+    },
+  );
 }

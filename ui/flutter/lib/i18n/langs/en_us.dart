@@ -96,6 +96,10 @@ const enUS = {
     'taskRecoveryCheckHandoff': 'Check the browser handoff first',
     'taskRecoveryCheckDisk':
         'Check destination permissions and free space, then retry',
+    'taskRecoveryVerifyDriveHint':
+        'On the original share page, use the drive’s Download button and complete any verification it requests. Then sync your sign-in again and resume the original task.',
+    'taskFailureDriveVerification': 'Drive requires browser verification',
+    'taskRecoveryOpenDriveShare': 'Open original share',
     'taskRecoverySyncDriveHint':
         'Sign in to the original drive page with the same account, sync, and then confirm resuming the original task.',
     'taskRecoveryMediaHint':

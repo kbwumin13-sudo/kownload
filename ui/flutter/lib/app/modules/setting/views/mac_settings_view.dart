@@ -4,6 +4,8 @@ import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../api/model/downloader_config.dart';
+import '../../../../api/model/options.dart';
+import '../../../../api/netdisk.dart';
 import '../../../../core/common/start_config.dart';
 import '../../../routes/app_pages.dart';
 import '../../../../i18n/message.dart';
@@ -19,6 +21,7 @@ import '../../../../util/release_updates.dart';
 import '../../../../util/util.dart';
 import '../../../views/directory_selector.dart';
 import '../../app/controllers/app_controller.dart';
+import '../../create/views/netdisk_view.dart';
 import '../../../services/browser_integration.dart';
 import '../controllers/setting_controller.dart';
 import 'api_endpoint_draft.dart';
@@ -63,6 +66,10 @@ class _MacSettingsViewState extends State<MacSettingsView> {
   String? _browserSaveError;
   final _browserGroupKey = GlobalKey();
   bool _browserFocused = false;
+  final _netdiskApi = NetdiskApi();
+  List<NetdiskAccountConnection> _netdiskAccounts = [];
+  bool _netdiskAccountsLoading = false;
+  String? _netdiskAccountsNotice;
 
   @override
   void initState() {
@@ -71,7 +78,125 @@ class _MacSettingsViewState extends State<MacSettingsView> {
         TextEditingController(text: _app.downloaderConfig.value.downloadDir);
     _loadRoutes();
     _loadDock();
+    _loadNetdiskAccounts();
     _app.browserIntegration.addListener(_browserChanged);
+  }
+
+  Future<void> _loadNetdiskAccounts() async {
+    if (_netdiskAccountsLoading) return;
+    setState(() => _netdiskAccountsLoading = true);
+    try {
+      final list = await _netdiskApi.accounts();
+      if (mounted) {
+        setState(() {
+          _netdiskAccounts = list;
+          _netdiskAccountsNotice = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _netdiskAccountsNotice = '暂时无法读取网盘账号连接，请稍后刷新。');
+      }
+    } finally {
+      if (mounted) setState(() => _netdiskAccountsLoading = false);
+    }
+  }
+
+  Future<void> _verifyNetdiskAccount(NetdiskAccountConnection account) async {
+    setState(() => _netdiskAccountsNotice = null);
+    try {
+      await _netdiskApi.verifyAccount(account.id);
+      await _loadNetdiskAccounts();
+      if (mounted) setState(() => _netdiskAccountsNotice = '账号连接验证正常。');
+    } catch (e) {
+      await _loadNetdiskAccounts();
+      if (mounted) setState(() => _netdiskAccountsNotice = e.toString());
+    }
+  }
+
+  Future<void> _reconnectNetdiskAccount(
+      NetdiskAccountConnection account) async {
+    final url = switch (account.provider) {
+      'baidu' => 'https://pan.baidu.com/disk/main',
+      'quark' => 'https://pan.quark.cn/list#/list/all',
+      _ => null,
+    };
+    if (url == null) return;
+    final restored = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => NetdiskView(
+            input: NetdiskInput(
+                NetdiskSource(provider: account.provider, url: url)),
+            options: Options(),
+            api: _netdiskApi,
+            reconnectAccount: account));
+    if (restored != true || !mounted) return;
+    await _loadNetdiskAccounts();
+    if (mounted) setState(() => _netdiskAccountsNotice = '已重新连接原账号。');
+  }
+
+  Future<void> _setDefaultNetdiskAccount(
+      NetdiskAccountConnection account) async {
+    try {
+      await _netdiskApi.setDefaultAccount(account.id);
+      await _loadNetdiskAccounts();
+      if (mounted) {
+        setState(() => _netdiskAccountsNotice = '已更新默认账号（不影响已有任务归属）。');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _netdiskAccountsNotice = e.toString());
+    }
+  }
+
+  Future<void> _removeNetdiskAccount(NetdiskAccountConnection account) async {
+    final providerName = netdiskProviders[account.provider] ?? account.provider;
+    final label =
+        account.displayName.isNotEmpty ? account.displayName : account.accountId;
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+              title: Text('移除 $providerName 连接？'),
+              content: Text(
+                  '将从本机 macOS 钥匙串删除 ${label.isNotEmpty ? label : '该账号'} 的登录凭据。已有下载任务、已下载文件和断点都会保留。'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: const Text('取消')),
+                TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('移除')),
+              ],
+            ));
+    if (confirmed != true || !mounted) return;
+    try {
+      final affected = await _netdiskApi.removeAccount(account.id);
+      await _loadNetdiskAccounts();
+      if (mounted) {
+        setState(() => _netdiskAccountsNotice = affected > 0
+            ? '已移除此连接；仍有 $affected 个未完成批次或副本保留原记录。'
+            : '已移除此连接，钥匙串凭据已清理。');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _netdiskAccountsNotice = e.toString());
+    }
+  }
+
+  String _netdiskAccountStatusText(NetdiskAccountConnection account) {
+    final status = switch (account.status) {
+      'active' => '已连接',
+      'pending_save' => '凭据待保存',
+      'keychain_locked' => '钥匙串已锁定',
+      'needs_verification' => '待验证（网络异常）',
+      'revoked' => '已失效，请重新连接',
+      _ => account.status,
+    };
+    final tags = <String>[
+      if (account.isDefault) '默认',
+      if (status.isNotEmpty) status,
+      if (account.allowAutoTransfer) '已保存转存许可',
+    ];
+    return tags.join(' · ');
   }
 
   void _browserChanged() {
@@ -419,8 +544,11 @@ class _MacSettingsViewState extends State<MacSettingsView> {
       valueListenable: MacPanel.settingsSection,
       builder: (context, requestedSection, _) {
         // Legacy advanced links keep the existing editors reachable in Download.
-        final download = const ['download', 'advanced', 'connections']
-            .contains(requestedSection);
+        final download = const [
+          'download',
+          'advanced',
+          'connections',
+        ].contains(requestedSection);
         if (requestedSection != 'browser') _browserFocused = false;
         if (requestedSection == 'browser' && !_browserFocused) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -436,92 +564,136 @@ class _MacSettingsViewState extends State<MacSettingsView> {
           body: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: ListView(
-                key: ValueKey(
-                    'mac-settings-${download ? 'download' : 'general'}'),
-                physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics()),
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 18),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(download ? '下载设置' : '通用设置',
-                              style: TextStyle(
-                                  fontSize: 18,
-                                  letterSpacing: -0.3,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.text)),
-                          const SizedBox(height: 2),
-                          Text(download ? '保存位置与下载行为' : '外观、浏览器助手与使用习惯',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: c.secondary.withValues(alpha: .82))),
-                        ]),
+              constraints: const BoxConstraints(maxWidth: 660),
+              child: TweenAnimationBuilder<double>(
+                key: ValueKey(download),
+                tween: Tween(begin: 0.0, end: 1.0),
+                duration: AppleMotion.duration(
+                  context,
+                  AppleMotion.fast,
+                  reducedDuration: Duration.zero,
+                ),
+                curve: AppleMotion.easeOut,
+                builder: (context, value, child) => Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, 5 * (1 - value)),
+                    child: child,
                   ),
-                  if (_saveError != null)
+                ),
+                child: ListView(
+                  key: ValueKey(
+                    'mac-settings-${download ? 'download' : 'general'}',
+                  ),
+                  physics: const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 28),
+                  children: [
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: c.danger.withValues(alpha: c.dark ? .16 : .08),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                              color: c.danger.withValues(alpha: .32),
-                              width: .6),
+                      padding: const EdgeInsets.only(bottom: 22),
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          download ? '下载设置' : '通用设置',
+                          style: TextStyle(
+                            fontSize: 25,
+                            height: 1.2,
+                            letterSpacing: -.6,
+                            fontWeight: FontWeight.w600,
+                            color: c.text,
+                          ),
                         ),
-                        child: Row(children: [
-                          Expanded(
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(_saveError!,
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color:
-                                          Theme.of(context).colorScheme.error)),
+                      ),
+                    ),
+                    if (_saveError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.danger.withValues(
+                              alpha: c.dark ? .16 : .08,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: c.danger.withValues(alpha: .32),
+                              width: .6,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          MacButton(onPressed: _save, child: const Text('重试')),
-                        ]),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Text(
+                                    _saveError!,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.error,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              MacButton(
+                                onPressed: _save,
+                                child: const Text('重试'),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  if (download) ..._download(context) else ..._general(context),
-                  SizedBox(
-                    height: 20,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: AppleStatusSwitcher(
-                        child: _saving
-                            ? Text('正在保存…',
-                                key: const ValueKey('saving'),
-                                style:
-                                    TextStyle(fontSize: 11, color: c.secondary))
-                            : _saved
-                                ? Row(
-                                    key: const ValueKey('saved'),
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(CupertinoIcons.checkmark_circle_fill,
-                                          size: 12, color: c.success),
-                                      const SizedBox(width: 4),
-                                      Text('已保存',
+                    if (download)
+                      ..._download(context)
+                    else
+                      ..._general(context),
+                    SizedBox(
+                      height: 20,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: AppleStatusSwitcher(
+                          child: _saving
+                              ? Text(
+                                  '正在保存…',
+                                  key: const ValueKey('saving'),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: c.secondary,
+                                  ),
+                                )
+                              : _saved
+                                  ? Row(
+                                      key: const ValueKey('saved'),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          CupertinoIcons.checkmark_circle_fill,
+                                          size: 12,
+                                          color: c.success,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '已保存',
                                           style: TextStyle(
-                                              fontSize: 11,
-                                              color: c.secondary)),
-                                    ],
-                                  )
-                                : const SizedBox.shrink(
-                                    key: ValueKey('idle')),
+                                            fontSize: 11,
+                                            color: c.secondary,
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  : const SizedBox.shrink(
+                                      key: ValueKey('idle')),
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -539,7 +711,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
         ? cfg.extra.locale
         : 'zh_CN';
     return [
-      _group(context, '使用习惯', [
+      _group(context, '使用习惯', CupertinoIcons.slider_horizontal_3, [
         _row(context, '启动与菜单栏',
             detail: '通过菜单栏图标或快捷键打开轻面板。',
             control: MacButton(
@@ -570,7 +742,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
         _toggle(context, '下载完成后通知', cfg.extra.desktopNotification,
             (value) => cfg.extra.desktopNotification = value),
       ]),
-      _group(context, '外观与语言', [
+      _group(context, '外观与语言', CupertinoIcons.circle_lefthalf_fill, [
         _row(context, '外观',
             control: _menu<String>(
                 value: mode,
@@ -599,7 +771,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
       ]),
       KeyedSubtree(
           key: _browserGroupKey,
-          child: _group(context, '浏览器助手', [
+          child: _group(context, '浏览器助手', CupertinoIcons.compass, [
             for (final entry in _browserNames.entries)
               _row(context, '${entry.value} 注册与诊断',
                   detail: _routeText(entry.key),
@@ -611,7 +783,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
           ])),
       Obx(() {
         final latest = _settings.latestVersion.value;
-        return _group(context, '关于', [
+        return _group(context, '关于', CupertinoIcons.info_circle, [
           _row(context, 'kownload',
               detail: '版本 ${packageInfo.version}（${packageInfo.buildNumber}）',
               control: MacButton(
@@ -982,20 +1154,31 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     if (cfg.maxRunning > 0) counts.add(cfg.maxRunning);
     final sortedCounts = counts.toList()..sort();
     return [
-      _group(context, '保存与开始', [
+      _group(context, '保存与开始', CupertinoIcons.folder, [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('保存位置', style: TextStyle(fontSize: 13)),
-            const SizedBox(height: 8),
-            DirectorySelector(
-              controller: _directory,
-              showLabel: false,
-              allowEdit: true,
-              inlineActions: true,
-              onEditComplete: _saveDirectory,
-            ),
+            LayoutBuilder(builder: (context, constraints) {
+              const label = Text('保存位置', style: TextStyle(fontSize: 13));
+              final field = DirectorySelector(
+                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w400),
+                controller: _directory,
+                showLabel: false,
+                allowEdit: true,
+                inlineActions: true,
+                onEditComplete: _saveDirectory,
+              );
+              if (constraints.maxWidth < 420) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [label, const SizedBox(height: 8), field]);
+              }
+              return Row(children: [
+                const Expanded(child: label),
+                const SizedBox(width: 12),
+                Expanded(flex: 3, child: field),
+              ]);
+            }),
             if (_directoryError != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -1024,17 +1207,127 @@ class _MacSettingsViewState extends State<MacSettingsView> {
                     : () => _editSection('pathPolicy', 'pathPolicyTitle'.tr),
                 child: const Text('编辑…'))),
       ]),
-      _group(context, '下载完成后', [
+      _group(
+        context,
+        '网盘账号',
+        CupertinoIcons.cloud,
+        [
+          if (_netdiskAccounts.isEmpty)
+            _row(
+              context,
+              '已记住的网盘账号',
+              detail: _netdiskAccountsNotice ??
+                  '首次下载百度网盘或夸克网盘分享并勾选“在这台 Mac 记住此账号”后，账号会显示在这里，重启后可直接复用。',
+              control: MacButton(
+                key: const ValueKey('settings-netdisk-refresh'),
+                onPressed:
+                    _netdiskAccountsLoading ? null : _loadNetdiskAccounts,
+                child: Text(_netdiskAccountsLoading ? '刷新中…' : '刷新'),
+              ),
+            ),
+          for (final account in _netdiskAccounts)
+            _row(
+              context,
+              '${netdiskProviders[account.provider] ?? account.provider} · ${account.displayName.isNotEmpty ? account.displayName : '已连接账号'}',
+              detail: _netdiskAccountStatusText(account),
+              control: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  MacButton(
+                    onPressed: () => _verifyNetdiskAccount(account),
+                    child: const Text('验证'),
+                  ),
+                  const SizedBox(width: 6),
+                  PopupMenuButton<String>(
+                    key: ValueKey('settings-netdisk-actions-${account.id}'),
+                    tooltip: '管理${account.displayName.isEmpty ? '网盘账号' : account.displayName}',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 132),
+                    iconSize: 18,
+                    icon: Icon(
+                      CupertinoIcons.ellipsis_circle,
+                      color: MacColors.of(context).secondary,
+                    ),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(32, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    position: PopupMenuPosition.under,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                    popUpAnimationStyle: AnimationStyle(
+                        duration: AppleMotion.duration(context, AppleMotion.fast,
+                            reducedDuration: Duration.zero)),
+                    itemBuilder: (context) => [
+                      if (!account.isDefault)
+                        const PopupMenuItem(
+                          value: 'default',
+                          height: 34,
+                          child: Text('设为默认'),
+                        ),
+                      if (const {'baidu', 'quark'}.contains(account.provider))
+                        PopupMenuItem(
+                          key: ValueKey(
+                            'settings-netdisk-reconnect-${account.id}',
+                          ),
+                          value: 'reconnect',
+                          height: 34,
+                          child: const Text('重新连接…'),
+                        ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        height: 34,
+                        child: Text(
+                          '移除连接…',
+                          style: TextStyle(color: MacColors.of(context).danger),
+                        ),
+                      ),
+                    ],
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'default':
+                          _setDefaultNetdiskAccount(account);
+                        case 'reconnect':
+                          _reconnectNetdiskAccount(account);
+                        case 'remove':
+                          _removeNetdiskAccount(account);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          if (_netdiskAccounts.isNotEmpty && _netdiskAccountsNotice != null)
+            Semantics(
+              liveRegion: true,
+              child: _row(context, '账号状态提示', detail: _netdiskAccountsNotice),
+            ),
+        ],
+        footnote: _netdiskAccounts.isEmpty ? null : '需要临时转存时，可在确认下载时授权。',
+      ),
+      _group(context, '下载完成后', CupertinoIcons.check_mark_circled, [
         _toggle(context, '自动解压压缩包', cfg.archive.autoExtract,
             (value) => cfg.archive.autoExtract = value),
         if (cfg.archive.autoExtract)
           _toggle(context, '解压成功后删除压缩包', cfg.archive.deleteAfterExtract,
               (value) => cfg.archive.deleteAfterExtract = value),
       ]),
-      _group(context, '连接与工具', [
+      _group(context, '连接与工具', CupertinoIcons.wrench, [
         ExpansionTile(
           key: const ValueKey('settings-advanced'),
-          title: const Text('协议、媒体与代理'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+          expandedAlignment: Alignment.topLeft,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          expansionAnimationStyle: AnimationStyle(
+            duration: AppleMotion.duration(
+              context,
+              AppleMotion.fast,
+              reducedDuration: Duration.zero,
+            ),
+            curve: AppleMotion.easeOut,
+          ),
+          title: const Text('协议、媒体与代理', style: TextStyle(fontSize: 13)),
           children: [
             for (final entry in const {
               'media': '媒体下载工具',
@@ -1071,7 +1364,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
           ],
         ),
       ]),
-      _group(context, '种子文件', [
+      _group(context, '种子文件', CupertinoIcons.doc_on_doc, [
         _toggle(context, '下载种子文件后自动添加任务', cfg.autoTorrent.enable,
             (value) => cfg.autoTorrent.enable = value),
         if (cfg.autoTorrent.enable)
@@ -1083,72 +1376,117 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     ];
   }
 
-  Widget _group(BuildContext context, String title, List<Widget> rows) {
+  Widget _group(
+    BuildContext context,
+    String title,
+    IconData icon,
+    List<Widget> rows, {
+    String? footnote,
+  }) {
     final c = MacColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 22),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 14, bottom: 8),
-          child: Text(title,
-              style: TextStyle(
-                  fontSize: 12.5,
-                  letterSpacing: -0.05,
-                  fontWeight: FontWeight.w600,
-                  color: c.secondary)),
-        ),
-        Container(
-          decoration: BoxDecoration(
-            color: c.cardGlass,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: c.hairline, width: .5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 8),
+            child: Semantics(
+              header: true,
+              child: Row(
+                children: [
+                  Icon(icon, size: 15, color: c.secondary),
+                  const SizedBox(width: 7),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(11),
-            child: Column(children: [
-              for (var i = 0; i < rows.length; i++) ...[
-                rows[i],
-                if (i < rows.length - 1)
-                  Divider(
-                      height: .5,
-                      thickness: .5,
-                      indent: 14,
-                      endIndent: 14,
-                      color: c.hairline),
-              ],
-            ]),
+          Container(
+            decoration: BoxDecoration(
+              color: c.cardGlass,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: c.hairline, width: .5),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: Column(
+                children: [
+                  for (var i = 0; i < rows.length; i++) ...[
+                    rows[i],
+                    if (i < rows.length - 1)
+                      Divider(
+                        height: .5,
+                        thickness: .5,
+                        indent: 14,
+                        endIndent: 14,
+                        color: c.hairline,
+                      ),
+                  ],
+                ],
+              ),
+            ),
           ),
-        ),
-      ]),
+          if (footnote != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 7, 4, 0),
+              child: Text(
+                footnote,
+                style: TextStyle(
+                  color: c.secondary,
+                  fontSize: 11.5,
+                  height: 1.4,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _row(BuildContext context, String title,
-      {String? detail, Widget? control}) {
+  Widget _row(
+    BuildContext context,
+    String title, {
+    String? detail,
+    Widget? control,
+  }) {
     final c = MacColors.of(context);
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 42),
+      constraints: const BoxConstraints(minHeight: 44),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        child: Row(children: [
-          Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: TextStyle(fontSize: 13, color: c.text)),
-              if (detail != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Text(detail,
-                      style: TextStyle(
-                          fontSize: 11, height: 1.35, color: c.secondary)),
-                ),
-            ]),
-          ),
-          if (control != null) ...[
-            const SizedBox(width: 18),
-            control,
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: TextStyle(fontSize: 13, color: c.text)),
+                  if (detail != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        detail,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.4,
+                          color: c.secondary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (control != null) ...[const SizedBox(width: 12), control],
           ],
-        ]),
+        ),
       ),
     );
   }

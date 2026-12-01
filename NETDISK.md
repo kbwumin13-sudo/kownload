@@ -8,19 +8,25 @@ Provider IDs: `baidu aliyun mcloud tcloud xunlei quark uc 123pan guangya`。
 
 ## REST（助手forward path不带/api/v1）
 
-- GET `/netdisk/providers` -> ProviderInfo[]。
-- POST `/netdisk/browser/request` `{source,instanceId?}` -> BrowserRequest。
+- GET `/netdisk/providers` -> ProviderInfo[]（含可选 `capabilities`）。
+- GET `/netdisk/accounts` -> AccountConnection[]（仅公开元数据，不含密文）；POST `/netdisk/accounts/{id}/verify` 在线核验；PUT `/netdisk/accounts/{id}/default` 设为默认；PUT `/netdisk/accounts/{id}/transfer-policy` 切换自动临时转存许可；DELETE `/netdisk/accounts/{id}` 删除钥匙串凭据并移除连接（保留任务与断点）。
+- POST `/netdisk/browser/request` `{source,instanceId?,rememberAccount?,allowAutoTransfer?,reconnectAccountId?}` -> BrowserRequest。
 - GET `/netdisk/browser/requests/{id}` -> BrowserRequest；DELETE同一路径取消。
 - POST `/netdisk/browser/claim` `{requestId?,sourcePage,instanceId,browser,contextId}` -> null 或 `{request:BrowserRequest,nonce}`。
-- POST `/netdisk/browser/capture` `{requestId?,nonce?,capture:Capture}` -> `{sessionId,source,files}`。无requestId仅用于明确网页用户点击；等待App请求需要nonce及同一instance/context/share绑定。
-- POST `/netdisk/list` `{source,sessionId,cursor?,proxy?}` -> Listing。
-- POST `/netdisk/prepare` `{source,sessionId,files,opts,proxy?}` -> `{batchId,reqs:CreateTaskBatchItem[]}`。只能在用户确认所选文件后调用；目录返回元数据任务，在实际下载时按需转存。
-- GET `/netdisk/transfers` -> TransferReceipt[]；POST `/netdisk/cleanup` `{batchId}` 重试完成批次清理。
+- POST `/netdisk/browser/capture` `{requestId?,nonce?,capture:Capture}` -> `{sessionId,source,files,accountConnection?}`。无requestId仅用于明确网页用户点击；等待App请求需要nonce及同一instance/context/share绑定。
+- POST `/netdisk/list` `{source,sessionId?,accountConnectionId?,cursor?,proxy?}` -> Listing。无会话时优先使用已记住的默认/指定账号打开新分享，再回退到同一分享的内存会话或访客预览。百度与 123 云盘支持访客列目录，结果里的 `sessionId` 为空，下载前仍需浏览器授权。
+- POST `/netdisk/prepare` `{source,sessionId?,accountConnectionId?,operationId?,allowTemporaryTransfer?,files,opts,proxy?}` -> `{batchId,operationId?,reqs:CreateTaskBatchItem[]}`。只能在用户确认所选文件后调用；单文件与目录分享统一先持久化批次清单再按槽位取链/转存，相同 `operationId` 幂等返回、意图冲突返回 `operation_conflict`。
+- GET `/netdisk/operations/{id}` -> 已受理准备操作的只读查询。
+- macOS 默认入口复用准备时的 `operationId`，通过同数据域的持久批次接口创建。响应丢失后按原 ID 查询。
+- 新批次只有明确提供 `allowTemporaryTransfer: true` 且持有符合驱动身份要求的账号时才执行必要的转存。百度网页验证错误保留验证流程。
+- GET `/netdisk/transfers` -> TransferReceipt[]；POST `/netdisk/transfers/{batchId}/reconcile` 只读核对中断的异步转存任务；POST `/netdisk/cleanup` `{batchId}` 重试完成批次清理。
 - POST `/tasks/batch` `{reqs}` 创建prepare返回的任务。
 
 REST标准返回 `{code:0,msg:"",data}`。网盘错误返回 `{code:1,msg:中文信息,data:{reasonCode:login_required|transfer_required|...}}`。不打印原始Cookie/token。Capture鉴权仅内存，公开file及task extra过滤临时认证信息。
 
 App打开选定profile时只在来源URL添加公开相关标识`gopeed_request=<requestId>`，它不是认证或capture权限；nonce仍只在Native桥内返回。未配对请求只接受该标识对应的页面认领，之后绑定instance/context，同instance换document时旋转nonce。任务/来源URL去掉此标识，避免其他profile现有标签抢先认领。
+
+分享默认用所选浏览器的当前个人资料同步。只有打开「选择其他个人资料」时才读取资料名称。同步状态查询遇到本机连接错误或超时时，在同一请求上有限重试。
 
 ## 网页选择进入App
 
@@ -37,7 +43,9 @@ Flutter以此显示网盘确认及保存位置，调用prepare及tasks/batch。
 
 ## 大目录准备与启动恢复
 
-目录准备仅递归列举元数据、分页去重及校验路径，不预取全批下载链接。任务按下载槽位取新链接，默认以各文件原名展示排队项。夸克/UC 在同一内存会话内复用目录遍历学到的分享文件令牌，禁止将其写进任务或批次清单。
+目录准备仅递归列举元数据、分页去重及校验路径。分享目录和手动选中的多个分享文件都先创建任务，取得下载槽位后再取链。夸克/UC 在同一内存会话内复用目录遍历学到的分享文件令牌，禁止将其写进任务或批次清单。
+
+目录读取和取链遇到瞬时连接中断、网关不可用或短时限流时最多自动重试一次。HTTP 401 进入登录恢复流程。转存和删除仅沿用各自的回执与完成检查。
 
 分享目录持久化原来源、账号和文件清单；某个成员确实需要转存时，写入转存意图并串行创建一次整批副本，校验 source_id、大小、hash、相对路径及专用目录后映射回原任务。整批成功才清理；转存失败、保存失败及不确定结果保留回执，禁止自动重复转存。批次转存保留原 Prepare 的五分钟操作预算，暂停仍可取消。
 

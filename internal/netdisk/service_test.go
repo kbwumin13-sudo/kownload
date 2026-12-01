@@ -8,6 +8,7 @@ import (
 	model "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
 	"strings"
 	"testing"
+	"time"
 )
 
 type testProvider struct {
@@ -16,6 +17,102 @@ type testProvider struct {
 	resolved      []string
 	cleaned       []string
 	lists         int
+}
+
+type guestListingProvider struct {
+	testProvider
+	info model.ProviderInfo
+	seen *Session
+}
+
+func (p *guestListingProvider) Info() model.ProviderInfo { return p.info }
+
+func (p *guestListingProvider) List(ctx context.Context, client *APIClient, session *Session, src model.Source, cursor string) (*model.Listing, error) {
+	p.seen = session
+	return p.testProvider.List(ctx, client, session, src, cursor)
+}
+
+func TestGuestShareListingDoesNotGrantDownloadPermission(t *testing.T) {
+	for _, provider := range []struct{ id, host string }{{"baidu", "pan.baidu.com"}, {"123pan", "www.123pan.com"}} {
+		t.Run(provider.id, func(t *testing.T) {
+			p := &guestListingProvider{info: model.ProviderInfo{ID: provider.id, Hosts: []string{provider.host}}}
+			s := NewService(p)
+			ctx := context.Background()
+			src, err := s.Detect("https://" + provider.host + "/s/share?pwd=code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := &base.Request{URL: src.URL}
+			listing, err := s.List(ctx, nil, req, src, "", "")
+			if err != nil || listing.SessionID != "" || p.seen.ID != "" || p.seen.Capture.AccountID != "" || len(s.sessions) != 0 {
+				t.Fatalf("guest listing created authorization: listing=%v err=%v", listing, err)
+			}
+			_, err = s.Prepare(ctx, nil, req, src, "", listing.Files, nil)
+			adapterError(t, err, "login_required")
+			src.ShareID = "different"
+			_, err = s.List(ctx, nil, req, src, "", "")
+			adapterError(t, err, "invalid_source")
+			if p.lists != 1 {
+				t.Fatalf("mismatched source reached the provider: %d calls", p.lists)
+			}
+		})
+	}
+}
+
+func TestListReusesOnlyUnambiguousSessionForSameShare(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		url       string
+		password  string
+		age       time.Duration
+		conflict  bool
+		wantReuse bool
+	}{
+		{name: "same share", url: "https://pan.quark.cn/s/share", password: "code", wantReuse: true},
+		{name: "other share", url: "https://pan.quark.cn/s/other", password: "code"},
+		{name: "different code", url: "https://pan.quark.cn/s/share", password: "wrong"},
+		{name: "expired", url: "https://pan.quark.cn/s/share", password: "code", age: 9 * time.Hour},
+		{name: "two profiles", url: "https://pan.quark.cn/s/share", password: "code", conflict: true},
+		{name: "personal drive", url: "https://pan.quark.cn/list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &testProvider{}
+			service := NewService(p)
+			capture := model.Capture{Provider: "quark", SourcePage: "https://pan.quark.cn/s/share",
+				InstanceID: "first-profile", AccountID: "same-account", ContextID: "first-tab",
+				Share: map[string]string{"password": "code"}}
+			first, err := service.Capture("", "", capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			capture.ContextID = "second-tab"
+			if tc.conflict {
+				capture.InstanceID = "other-profile"
+			}
+			second, err := service.Capture("", "", capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Add(-tc.age)
+			service.sessions[first.SessionID].CreatedAt = now.Add(-time.Minute)
+			service.sessions[second.SessionID].CreatedAt = now
+			src, err := service.Detect(tc.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.Password = tc.password
+			listing, err := service.List(context.Background(), nil, &base.Request{URL: src.URL}, src, "", "")
+			if !tc.wantReuse {
+				if typed, ok := err.(*Error); !ok || typed.Code != "login_required" || p.lists != 0 {
+					t.Fatalf("unexpected implicit authorization: result=%v err=%v calls=%d", listing, err, p.lists)
+				}
+				return
+			}
+			if err != nil || listing.SessionID != second.SessionID || p.lists != 1 {
+				t.Fatalf("did not reuse newest matching session: result=%v err=%v calls=%d", listing, err, p.lists)
+			}
+		})
+	}
 }
 
 func (*testProvider) Info() model.ProviderInfo {
@@ -36,14 +133,16 @@ func (p *testProvider) Resolve(_ context.Context, _ *APIClient, _ *Session, src 
 	return &Download{URL: "https://cdn.quark.cn/" + f.ID, File: f}, nil
 }
 func (p *testProvider) Transfer(_ context.Context, _ *APIClient, _ *Session, src model.Source, fs []model.File, batch string) (*model.TransferReceipt, error) {
-	out := clone(fs)
-	for i := range out {
-		out[i].ID = "copy-" + out[i].ID
+	receipt := &model.TransferReceipt{FolderID: "temporary-folder"}
+	for _, file := range fs {
+		id := "copy-" + file.ID
 		if p.duplicate {
-			out[i].ID = "copy-A"
+			id = "copy-A"
 		}
+		receipt.Files = append(receipt.Files, mappedFile(file, id, receipt.FolderID))
+		receipt.CreatedIDs = append(receipt.CreatedIDs, id)
 	}
-	return &model.TransferReceipt{CreatedIDs: []string{"temporary-folder"}, FolderID: "temporary-folder", Files: out}, nil
+	return receipt, nil
 }
 func TestCaptureCannotMaskDifferentShareWithPageData(t *testing.T) {
 	s := NewService(&testProvider{})
@@ -71,11 +170,37 @@ func TestUnpairedRequestNeedsCorrelatedBrowserLaunch(t *testing.T) {
 		t.Fatal("handoff marker persisted")
 	}
 }
+
+type batchTestTransferProvider struct{ testProvider }
+
+func (*batchTestTransferProvider) VerifyAccount(context.Context, *APIClient, *Session) (*VerifiedAccount, error) {
+	return &VerifiedAccount{AccountID: "account-one", IdentityVerified: true, SupportsPersist: true}, nil
+}
+
+func (p *batchTestTransferProvider) transferTo(ctx context.Context, c *APIClient, ss *Session, src model.Source, fs []model.File, batch string, prior *model.TransferReceipt) (*model.TransferReceipt, error) {
+	next, err := p.Transfer(ctx, c, ss, src, fs, batch)
+	if err != nil {
+		return prior, err
+	}
+	r := clone(prior)
+	r.Files = append(r.Files, next.Files...)
+	r.CreatedIDs = append(r.CreatedIDs, next.CreatedIDs...)
+	return r, nil
+}
+
 func TestDuplicateTransferFileIDsNeverEnableCleanup(t *testing.T) {
-	p := &testProvider{needsTransfer: true, duplicate: true}
+	p := &batchTestTransferProvider{testProvider{needsTransfer: true, duplicate: true}}
 	s := NewService(p)
-	cap := testCapture(t, s)
-	_, e := s.Prepare(context.Background(), controller.NewController(), &base.Request{URL: cap.Source.URL}, cap.Source, cap.SessionID, []model.File{{ID: "A", Name: "a", Size: 3}, {ID: "B", Name: "b", Size: 4}}, nil)
+	cap := rememberedDeferredCapture(t, s)
+	out, e := s.PrepareWithOptions(context.Background(), controller.NewController(), &base.Request{URL: cap.Source.URL}, cap.Source, cap.SessionID,
+		[]model.File{{ID: "A", Name: "a", Size: 3}, {ID: "B", Name: "b", Size: 4}}, nil, PrepareOptions{AllowTemporaryTransfer: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = deferredResolve(s, out, 0); e != nil {
+		t.Fatal(e)
+	}
+	_, e = deferredResolve(s, out, 1)
 	if e == nil {
 		t.Fatal("duplicate transfer accepted")
 	}
@@ -176,13 +301,23 @@ func TestPreparePaginationKeepsDistinctFilesAndCachesLinks(t *testing.T) {
 	}
 }
 func TestTransferCleanupWaitsForWholeBatch(t *testing.T) {
-	p := &testProvider{needsTransfer: true}
+	p := &batchTestTransferProvider{testProvider{needsTransfer: true}}
 	s := NewService(p)
-	cap := testCapture(t, s)
+	cap := rememberedDeferredCapture(t, s)
 	req := &base.Request{URL: cap.Source.URL}
-	out, e := s.Prepare(context.Background(), controller.NewController(), req, cap.Source, cap.SessionID, []model.File{{ID: "A", Name: "a", Size: 3}, {ID: "B", Name: "b", Size: 4}}, nil)
+	out, e := s.PrepareWithOptions(context.Background(), controller.NewController(), req, cap.Source, cap.SessionID,
+		[]model.File{{ID: "A", Name: "a", Size: 3}, {ID: "B", Name: "b", Size: 4}}, nil, PrepareOptions{AllowTemporaryTransfer: true})
 	if e != nil {
 		t.Fatal(e)
+	}
+	if len(out.Reqs) != 2 || len(p.resolved) != 0 || len(s.Transfers()) != 0 {
+		t.Fatal("preparing multiple selected files fetched links or created copies")
+	}
+	for i, item := range out.Reqs {
+		download, err := deferredResolve(s, out, i)
+		if err != nil || download.File.ID != item.Req.Extra.(*model.ReqExtra).File.ID {
+			t.Fatalf("could not resolve original task through its copy: %v", err)
+		}
 	}
 	if e = s.Cleanup(context.Background(), controller.NewController(), req, out.BatchID); e == nil {
 		t.Fatal("active batch cleaned")
@@ -192,11 +327,11 @@ func TestTransferCleanupWaitsForWholeBatch(t *testing.T) {
 		t.Fatal("partial batch cleaned")
 	}
 	s.Complete(context.Background(), controller.NewController(), req, out.Reqs[1].Req.Extra.(*model.ReqExtra))
-	if len(p.cleaned) != 1 || p.cleaned[0] != "temporary-folder" {
+	if len(p.cleaned) != 2 || p.cleaned[0] != "copy-A" || p.cleaned[1] != "copy-B" {
 		t.Fatal(p.cleaned)
 	}
 	s.Complete(context.Background(), controller.NewController(), req, out.Reqs[1].Req.Extra.(*model.ReqExtra))
-	if len(p.cleaned) != 1 {
+	if len(p.cleaned) != 2 {
 		t.Fatal("duplicate cleanup")
 	}
 }

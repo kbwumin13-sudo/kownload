@@ -346,7 +346,9 @@ type Fetcher struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	// downloadLoop lifecycle tracking
+	// A delegating fetcher can capture these completion channels while Start
+	// or Resolve is publishing one. Lifecycle owners still serialize starts.
+	writerChannelsMu sync.Mutex
 	downloadLoopDone chan struct{} // Closed when downloadLoop exits
 
 	// Resolve connection control
@@ -672,7 +674,9 @@ func (f *Fetcher) ResolveContext(ctx context.Context, req *base.Request, opts *b
 	}
 
 	res.Files = append(res.Files, file)
+	f.connMu.Lock()
 	f.meta.Res = res
+	f.connMu.Unlock()
 	f.rememberRepresentation(resp, res.Size)
 	f.rememberCoverageResolve(resp, res.Size)
 
@@ -691,7 +695,9 @@ func (f *Fetcher) ResolveContext(ctx context.Context, req *base.Request, opts *b
 	keepResponse = true
 	if res.Range && res.Size > 0 && !f.verifiedOutputPolicy.Load() {
 		f.prefetchStopCh = make(chan struct{})
+		f.writerChannelsMu.Lock()
 		f.prefetchDoneCh = make(chan struct{})
+		f.writerChannelsMu.Unlock()
 		go f.asyncPrefetch(req.URL, res.Size)
 	}
 	f.setState(stateResolved)
@@ -1160,7 +1166,9 @@ func (f *Fetcher) doStart() error {
 	f.ctx, f.cancel = context.WithCancel(f.recoveryContext(f.boundRunContext()))
 
 	// Create downloadLoop lifecycle channel
+	f.writerChannelsMu.Lock()
 	f.downloadLoopDone = make(chan struct{})
+	f.writerChannelsMu.Unlock()
 	f.streamExit = make(chan struct{}, 1)
 	f.deferred.Store(nil)
 	f.policyFailure.Store(nil)
@@ -3070,10 +3078,12 @@ func (f *Fetcher) Stats() any {
 			transferring++
 		}
 	}
+	segmentMap := f.segmentMapLocked()
 	f.connMu.Unlock()
 
 	stats := &fhttp.Stats{
 		Connections:       statsConnections,
+		SegmentMap:        segmentMap,
 		ActiveStreams:     active,
 		ConfiguredStreams: int(f.configuredStreams.Load()),
 	}

@@ -151,7 +151,7 @@ func BuildServer(startCfg *model.StartConfig) (*http.Server, net.Listener, error
 	registerPathOperationRoutes(r, core)
 	registerVerifiedHTTPEventRoutes(r, verifiedHTTPEventsAdapter{core: Downloader})
 	r.Methods(http.MethodPost).Path("/api/v1/resolve").HandlerFunc(Resolve)
-	r.Methods(http.MethodDelete).Path("/api/v1/resolve/{id}").HandlerFunc(DiscardHTTPResolve)
+	r.Methods(http.MethodDelete).Path("/api/v1/resolve/{id}").HandlerFunc(DiscardResolve)
 	r.Methods(http.MethodPost).Path("/api/v1/media/inspect").HandlerFunc(InspectMedia)
 	if startCfg.Network == "unix" {
 		registerMediaToolRoute(r, core)
@@ -161,14 +161,24 @@ func BuildServer(startCfg *model.StartConfig) (*http.Server, net.Listener, error
 	}
 	r.Methods(http.MethodGet, http.MethodPost).Path("/api/v1/browser/handoff").HandlerFunc(browserHandoffHandler(core))
 	r.Methods(http.MethodGet).Path("/api/v1/netdisk/providers").HandlerFunc(NetdiskProviders)
+	r.Methods(http.MethodGet).Path("/api/v1/netdisk/accounts").HandlerFunc(NetdiskAccounts)
+	r.Methods(http.MethodPost).Path("/api/v1/netdisk/accounts/{id}/verify").HandlerFunc(NetdiskAccountVerify)
+	r.Methods(http.MethodPut).Path("/api/v1/netdisk/accounts/{id}/default").HandlerFunc(NetdiskAccountSetDefault)
+	r.Methods(http.MethodPut).Path("/api/v1/netdisk/accounts/{id}/transfer-policy").HandlerFunc(NetdiskAccountTransferPolicy)
+	r.Methods(http.MethodDelete).Path("/api/v1/netdisk/accounts/{id}").HandlerFunc(NetdiskAccountDelete)
 	r.Methods(http.MethodPost).Path("/api/v1/netdisk/browser/request").HandlerFunc(NetdiskBrowserRequest)
 	r.Methods(http.MethodGet, http.MethodDelete).Path("/api/v1/netdisk/browser/requests/{id}").HandlerFunc(NetdiskBrowserStatus)
 	r.Methods(http.MethodPost).Path("/api/v1/netdisk/browser/claim").HandlerFunc(NetdiskClaim)
 	r.Methods(http.MethodPost).Path("/api/v1/netdisk/browser/capture").HandlerFunc(NetdiskCapture)
 	r.Methods(http.MethodPost).Path("/api/v1/netdisk/list").HandlerFunc(NetdiskList)
 	r.Methods(http.MethodPost).Path("/api/v1/netdisk/prepare").HandlerFunc(NetdiskPrepare)
+	r.Methods(http.MethodGet).Path("/api/v1/netdisk/operations/{id}").HandlerFunc(NetdiskOperation)
 	r.Methods(http.MethodGet).Path("/api/v1/netdisk/transfers").HandlerFunc(NetdiskTransfers)
+	r.Methods(http.MethodPost).Path("/api/v1/netdisk/transfers/{batchId}/reconcile").HandlerFunc(NetdiskReconcileTransfer)
 	r.Methods(http.MethodPost).Path("/api/v1/netdisk/cleanup").HandlerFunc(NetdiskCleanup)
+	if startCfg.Network == "unix" {
+		r.Methods(http.MethodPost).Path("/api/v1/netdisk/recover-copy").HandlerFunc(NetdiskRecoverCopy)
+	}
 	submissions := newSubmissionLedger()
 	r.Methods(http.MethodPost).Path("/api/v1/tasks").HandlerFunc(submissions.wrap(CreateTask))
 	r.Methods(http.MethodPost).Path("/api/v1/tasks/batch").HandlerFunc(submissions.wrap(CreateTaskBatch))

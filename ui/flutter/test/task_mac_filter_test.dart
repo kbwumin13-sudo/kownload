@@ -12,8 +12,10 @@ import 'package:gopeed/api/model/resource.dart';
 import 'package:gopeed/api/model/task.dart';
 import 'package:gopeed/app/modules/task/controllers/task_controller.dart';
 import 'package:gopeed/app/modules/task/views/task_view.dart';
+import 'package:gopeed/app/modules/task/views/mac_task_progress.dart';
 import 'package:gopeed/app/modules/app/controllers/app_controller.dart';
 import 'package:gopeed/macos/mac_appearance.dart';
+import 'package:gopeed/macos/mac_widgets.dart';
 
 Task makeTask(String id, String name, String url, Status status) => Task(
       id: id,
@@ -36,6 +38,8 @@ Task makeTask(String id, String name, String url, Status status) => Task(
     );
 
 void main() {
+  final panel = find.byKey(const ValueKey('mac-task-details-panel'));
+  final archiveRow = find.byKey(const ValueKey('run'));
   final tasks = [
     makeTask('run', 'Archive.ZIP', 'https://example.com/one', Status.running),
     makeTask('pause', 'Video', 'https://example.com/TWO', Status.pause),
@@ -85,10 +89,11 @@ void main() {
     Get.put<AppController>(_FakeAppController());
     Get.put<TaskController>(TaskController());
     Get.put<MacTaskListController>(_FakeMacTaskListController(tasks));
-    await tester.pumpWidget(const GetMaterialApp(home: Scaffold(body: TaskView())));
+    await tester
+        .pumpWidget(const GetMaterialApp(home: Scaffold(body: TaskView())));
     await tester.pump();
     expect(find.byType(CupertinoTextField), findsNothing);
-    expect(find.text('Archive.ZIP'), findsOneWidget);
+    expect(archiveRow, findsOneWidget);
     MacAppearance.toolbarSearchQuery.value = 'missing';
     await tester.pump();
     expect(find.text('Archive.ZIP'), findsNothing);
@@ -148,11 +153,11 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Archive.ZIP'), findsOneWidget);
+      expect(archiveRow, findsOneWidget);
       expect(find.text('Report'), findsNothing);
       list.error.value = 'offline';
       await tester.pump();
-      expect(find.text('Archive.ZIP'), findsOneWidget);
+      expect(archiveRow, findsOneWidget);
       expect(find.text('刷新失败，正在重试'), findsOneWidget);
       list.error.value = null;
       await tester.pump();
@@ -170,23 +175,23 @@ void main() {
 
       await tester.enterText(find.byType(CupertinoTextField), 'archive');
       await tester.pump();
-      expect(find.text('Archive.ZIP'), findsOneWidget);
+      expect(archiveRow, findsOneWidget);
       expect(find.text('Video'), findsNothing);
-      await tester.tap(find.text('Archive.ZIP'));
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.text('https://example.com/one'), findsNothing);
-      expect(inspectorStates.last, {'visible': false, 'enabled': true});
-      MacAppearance.inspectorRequests.value++;
-      await tester.pump();
-      expect(find.text('https://example.com/one'), findsOneWidget);
+      await tester.tap(archiveRow);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
       expect(inspectorStates.last, {'visible': true, 'enabled': true});
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
       expect(find.text('https://example.com/one'), findsNothing);
+      await tester.tap(find.text('任务信息'));
+      await tester.pumpAndSettle();
+      expect(find.text('https://example.com/one'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
       expect(inspectorStates.last, {'visible': false, 'enabled': true});
       MacAppearance.inspectorRequests.value++;
-      await tester.pump();
-      expect(find.text('https://example.com/one'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
@@ -208,12 +213,12 @@ void main() {
       await tester.tap(find.text('Video'));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.tap(find.text('Waiting'));
+      await tester.tap(find.byKey(const ValueKey('wait')));
       await tester.pump(const Duration(milliseconds: 350));
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
       expect(list.selectedTaskIds, ['pause', 'ready', 'wait']);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-      await tester.tap(find.text('Archive.ZIP'));
+      await tester.tap(archiveRow);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await tester.pump(const Duration(milliseconds: 350));
       expect(list.selectedTaskIds, ['pause', 'ready', 'wait', 'run']);
@@ -232,21 +237,17 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       expect(list.selectedTaskIds, tasks.map((task) => task.id).toList());
 
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
       MacAppearance.inspectorRequests.value++;
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+      await tester.tap(find.text('任务信息'));
+      await tester.pumpAndSettle();
       expect(find.text('https://example.com/three'), findsOneWidget);
-      final handle = find.byWidgetPredicate((widget) =>
-          widget is MouseRegion &&
-          widget.cursor == SystemMouseCursors.resizeLeftRight);
-      final initialLeft = tester.getTopLeft(handle).dx;
-      await tester.drag(handle, const Offset(-100, 0));
-      await tester.pump();
-      expect(tester.getTopLeft(handle).dx, lessThan(initialLeft));
-      await tester.binding.setSurfaceSize(const Size(600, 700));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-      expect(tester.getTopLeft(handle).dx, greaterThanOrEqualTo(300));
 
       list.selectedTaskIds([]);
       await tester.tap(find.byType(CupertinoTextField));
@@ -256,6 +257,125 @@ void main() {
       expect(list.selectedTaskIds, isEmpty);
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('macOS details stay above the list in $brightness',
+        (tester) async {
+      if (!Platform.isMacOS) return;
+      final appearance = MacAppearance.state.value;
+      MacAppearance.state.value = const MacAppearanceState(nativeToolbar: true);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.binding.setSurfaceSize(null);
+        MacAppearance.state.value = appearance;
+        Get.reset();
+      });
+      // Live transfer bars keep ticking while these layout transitions finish.
+      Future<void> finishDetailsTransition() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+
+      final first = makeTask(
+          'partial', 'Archive.zip', 'https://fixture.invalid/a', Status.running)
+        ..protocol = Protocol.http;
+      first.meta.res!.size = 4096;
+      first.progress.downloaded = 1024;
+      first.progress.speed = 512;
+      final second = makeTask(
+          'waiting', 'Download.iso', 'https://fixture.invalid/b', Status.pause)
+        ..protocol = Protocol.http;
+      second.meta.res!.size = 8192;
+      second.progress.downloaded = 4096;
+      Get.put<AppController>(_FakeAppController());
+      Get.put<TaskController>(TaskController());
+      final list = Get.put<MacTaskListController>(
+          _FakeMacTaskListController([first, second]));
+      await tester.binding.setSurfaceSize(const Size(500, 700));
+      await tester.pumpWidget(GetMaterialApp(
+        theme: ThemeData(brightness: brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: brightness == Brightness.dark),
+          child: child!,
+        ),
+        home: const Scaffold(body: TaskView()),
+      ));
+      await finishDetailsTransition();
+
+      final firstRow = find.byKey(const ValueKey('partial'));
+      final secondRow = find.byKey(const ValueKey('waiting'));
+      final close = find.byTooltip('收起任务详情');
+      Finder inPanel(String text) =>
+          find.descendant(of: panel, matching: find.text(text));
+
+      expect(inPanel('25%'), findsOneWidget);
+      expect(inPanel('512 B/s'), findsOneWidget);
+      expect(tester.getBottomLeft(panel).dy,
+          lessThanOrEqualTo(tester.getTopLeft(firstRow).dy));
+      expect(tester.getSize(panel).height, lessThanOrEqualTo(312));
+      expect(list.selectedTaskIds, isEmpty);
+      await tester.tap(close);
+      await finishDetailsTransition();
+      list.tasks.refresh();
+      await finishDetailsTransition();
+      expect(panel, findsNothing);
+
+      await tester.binding.setSurfaceSize(const Size(900, 700));
+      await finishDetailsTransition();
+      final closedTop = tester.getTopLeft(firstRow).dy;
+      final rowWidth = tester.getSize(firstRow).width;
+      await tester.tap(firstRow);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 55));
+      final midTop = tester.getTopLeft(firstRow).dy;
+      await finishDetailsTransition();
+      final openTop = tester.getTopLeft(firstRow).dy;
+      expect(openTop, greaterThan(closedTop));
+      expect(tester.getSize(firstRow).width, rowWidth);
+      if (brightness == Brightness.light) {
+        expect(midTop, inExclusiveRange(closedTop, openTop));
+      } else {
+        expect(midTop, openTop);
+      }
+      expect(find.byType(Dialog), findsNothing);
+
+      final palette = MacColors(brightness == Brightness.dark);
+      final name =
+          find.descendant(of: firstRow, matching: find.text('Archive.zip'));
+      expect(tester.widget<Text>(name).style?.color, palette.text);
+      final selectedFill = find.descendant(
+          of: firstRow,
+          matching: find.byWidgetPredicate((widget) =>
+              widget is AnimatedContainer &&
+              (widget.decoration as BoxDecoration?)?.color ==
+                  palette.selection));
+      expect(selectedFill, findsOneWidget);
+      expect(
+        find.descendant(
+            of: firstRow, matching: find.byType(MacTaskProgressBar)),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('任务信息'));
+      await finishDetailsTransition();
+      expect(inPanel(first.meta.req.url), findsOneWidget);
+      await tester.tap(secondRow);
+      await finishDetailsTransition();
+      expect(inPanel('25%'), findsNothing);
+      expect(inPanel('50%'), findsOneWidget);
+      expect(inPanel(first.meta.req.url), findsNothing);
+      expect(inPanel(second.meta.req.url), findsNothing);
+      await tester.tap(find.text('任务信息'));
+      await finishDetailsTransition();
+      expect(inPanel(second.meta.req.url), findsOneWidget);
+      await tester.tap(close);
+      await finishDetailsTransition();
+      expect(panel, findsNothing);
+      expect(tester.getTopLeft(firstRow).dy, closedTop);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
 
 class _FakeAppController extends AppController {

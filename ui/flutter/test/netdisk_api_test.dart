@@ -5,6 +5,7 @@ import 'package:gopeed/api/model/options.dart';
 import 'package:gopeed/api/model/request.dart';
 import 'package:gopeed/api/model/task.dart';
 import 'package:gopeed/api/netdisk.dart';
+import 'package:gopeed/api/task_batch_api.dart';
 
 import 'netdisk_test_support.dart';
 
@@ -13,6 +14,67 @@ Response response(dynamic data, {int code = 0, String msg = ''}) => Response(
     data: {'code': code, 'msg': msg, 'data': data});
 
 void main() {
+  test(
+      'client without dataset routing uses one legacy operation POST and same-ID readback',
+      () async {
+    final prepared = NetdiskPrepared.fromJson({
+      'batchId': 'prepare-batch',
+      'operationId': 'nd-legacy',
+      'reqs': [
+        {
+          'req': {'protocol': 'netdisk', 'url': mockSource.url},
+          'opts': {'path': '/downloads'}
+        },
+      ],
+    });
+    final requests = <(String, String, Map<String, dynamic>?)>[];
+    var accepted = false;
+    final submission = LegacyNetdiskSubmission(
+        api: TaskBatchApi(transport: (method, path, {data}) async {
+      requests.add((method, path, data));
+      if (method == 'POST') {
+        throw DioException(
+            requestOptions: RequestOptions(path: path),
+            type: DioExceptionType.receiveTimeout);
+      }
+      return Response<dynamic>(
+          requestOptions: RequestOptions(path: path),
+          statusCode: 200,
+          data: {
+            'code': 0,
+            'data': {
+              'version': 1,
+              'operationId': 'nd-legacy',
+              'state': accepted ? 'settled' : 'pending',
+              'members': [
+                {
+                  'index': 0,
+                  'taskId': 'task',
+                  'state': accepted ? 'created' : 'pending'
+                }
+              ],
+              'taskIds': accepted ? ['task'] : [],
+              'createdCount': accepted ? 1 : 0,
+              'failedCount': 0,
+              'pendingCount': accepted ? 0 : 1,
+            }
+          });
+    }));
+    await expectLater(
+        submission.submitOrQuery(prepared), throwsA(isA<NetdiskException>()));
+    accepted = true;
+    expect(await submission.submitOrQuery(prepared), ['task']);
+    const root = '/api/v1/task-batches/operations';
+    expect(requests.map((r) => (r.$1, r.$2)), [
+      ('POST', root),
+      ('GET', '$root/nd-legacy'),
+      ('GET', '$root/nd-legacy'),
+    ]);
+    expect(requests.first.$3,
+        {'version': 1, 'operationId': 'nd-legacy', 'reqs': prepared.reqs});
+    expect(requests.skip(1).map((r) => r.$3), [null, null]);
+  });
+
   for (final (type, reason, message) in [
     (DioExceptionType.connectionTimeout, 'connection_error', '无法连接下载服务，请稍后重试'),
     (DioExceptionType.connectionError, 'connection_error', '无法连接下载服务，请稍后重试'),
@@ -277,7 +339,7 @@ void main() {
         [const NetdiskFile(id: 'f', name: 'file', isDir: true)],
         Options(path: '/downloads'),
         proxy: RequestProxy(mode: RequestProxyMode.none));
-    expect(await api.createBatch(prepared), ['task']);
+    expect(prepared.reqs.single['req']['url'], source.url);
     expect(calls.map((c) => c.$1), [
       '/api/v1/netdisk/providers',
       '/api/v1/netdisk/browser/request',
@@ -285,18 +347,20 @@ void main() {
       '/api/v1/netdisk/browser/requests/request',
       '/api/v1/netdisk/list',
       '/api/v1/netdisk/prepare',
-      '/api/v1/tasks/batch',
     ]);
-    expect(calls[1].$3, {'source': source.toJson(), 'instanceId': 'instance'});
+    expect(calls[1].$3, {
+      'source': source.toJson(),
+      'instanceId': 'instance',
+      'allowAutoTransfer': false,
+    });
     expect(calls[4].$3['source']['parentId'], 'folder');
     expect(calls[4].$3['cursor'], 'page1');
     expect(calls[5].$3['files'][0]['isDir'], true);
     expect(calls[5].$3['proxy']['mode'], 'none');
-    expect(calls.last.$3, {'reqs': prepared.reqs});
+    expect(calls[5].$3['allowTemporaryTransfer'], isFalse);
   });
 
-  test('reasonCode and partial batch data survive HTTP and standard errors',
-      () async {
+  test('reasonCode survives HTTP and standard errors', () async {
     for (final httpError in [false, true]) {
       final api = NetdiskApi(
           forward: (path, {required method, data, queryParameters}) async {
@@ -315,27 +379,6 @@ void main() {
           throwsA(isA<NetdiskException>()
               .having((e) => e.reasonCode, 'reason', 'login_required')));
     }
-    final api = NetdiskApi(
-        forward: (path, {required method, data, queryParameters}) async =>
-            response({
-              'reasonCode': 'partial_batch',
-              'taskIds': ['created']
-            }, code: 1, msg: '第二项失败'));
-    final prepared = NetdiskPrepared.fromJson({
-      'batchId': 'b',
-      'reqs': [{}, {}]
-    });
-    await expectLater(
-        api.createBatch(prepared),
-        throwsA(isA<NetdiskException>()
-            .having((e) => e.data['taskIds'], 'created IDs', ['created'])));
-    final incomplete = NetdiskApi(
-        forward: (path, {required method, data, queryParameters}) async =>
-            response(['one']));
-    await expectLater(
-        incomplete.createBatch(prepared),
-        throwsA(isA<NetdiskException>()
-            .having((e) => e.reasonCode, 'reason', 'partial_batch')));
   });
 
   test('netdisk task protocol round-trips alongside the existing protocols',

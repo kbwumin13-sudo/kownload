@@ -16,7 +16,23 @@ import (
 // see NETDISK_PROVIDERS.md for upstream attribution and operation boundaries.
 func BuiltinProviders() []Provider {
 	return []Provider{
-		&baiduProvider{providerBase{model.ProviderInfo{ID: "baidu", Name: "百度网盘", Hosts: []string{"pan.baidu.com", "yun.baidu.com"}, APIHosts: []string{"pcs.baidu.com"}}}},
+		&baiduProvider{providerBase{model.ProviderInfo{
+			ID: "baidu", Name: "百度网盘",
+			Hosts:    []string{"pan.baidu.com", "yun.baidu.com"},
+			APIHosts: []string{"pcs.baidu.com"},
+			Capabilities: &model.ProviderCapabilities{
+				PersonalList:       true,
+				ShareList:          true,
+				GuestList:          true,
+				PersistentAccount:  true,
+				CredentialRotation: true,
+				AutoTransfer:       true,
+				TransferReconcile:  true,
+				SafeCleanup:        true,
+				ContentDigest:      "md5",
+				VerifiedTier:       "pilot",
+			},
+		}}},
 		&aliyunProvider{providerBase{model.ProviderInfo{ID: "aliyun", Name: "阿里云盘", Hosts: []string{"alipan.com", "aliyundrive.com"}, APIHosts: []string{"api.alipan.com", "api.aliyundrive.com"}}}},
 		&mcloudProvider{providerBase{model.ProviderInfo{ID: "mcloud", Name: "中国移动云盘", Hosts: []string{"yun.139.com", "caiyun.139.com"}, APIHosts: []string{"caiyun.139.com"}}}},
 		&tcloudProvider{providerBase{model.ProviderInfo{ID: "tcloud", Name: "天翼云盘", Hosts: []string{"cloud.189.cn"}, APIHosts: []string{"api.cloud.189.cn"}}}},

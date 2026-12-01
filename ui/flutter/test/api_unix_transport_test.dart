@@ -32,18 +32,34 @@ void main() {
         await Future<void>.delayed(const Duration(seconds: 61));
         data = {
           'batchId': 'batch',
+          'operationId': payload['operationId'],
           'reqs': [
             {
-              'req': {'url': payload['source']['url']},
+              'req': {
+                'url': payload['source']['url'],
+                'protocol': 'netdisk',
+              },
               'opts': payload['opts']
             }
           ]
         };
-      } else if (route.endsWith('/batch')) {
+      } else if (route == '/api/v1/task-batches/operations') {
         final payload = jsonDecode(body) as Map<String, dynamic>;
         expect((payload['reqs'] as List).single['opts']['extra']['connections'],
             4);
-        data = ['created-task'];
+        expect(payload['operationId'], 'nd-unix');
+        data = {
+          'version': 1,
+          'operationId': 'nd-unix',
+          'state': 'settled',
+          'members': [
+            {'index': 0, 'taskId': 'created-task', 'state': 'created'}
+          ],
+          'taskIds': ['created-task'],
+          'createdCount': 1,
+          'failedCount': 0,
+          'pendingCount': 0,
+        };
       }
       request.response.headers.contentType = ContentType.json;
       request.response.write(jsonEncode({'code': 0, 'data': data}));
@@ -60,8 +76,10 @@ void main() {
         'session',
         [const NetdiskFile(id: 'file', name: '文件.mov', size: 100)],
         Options(path: '/downloads', extra: OptsExtraHttp(connections: 4)),
+        operationId: 'nd-unix',
         proxy: RequestProxy(mode: RequestProxyMode.follow));
-    expect(await client.createBatch(prepared), ['created-task']);
+    expect(await LegacyNetdiskSubmission().submitOrQuery(prepared),
+        ['created-task']);
     expect(received['source']['shareId'], 'test');
     expect(received['files'].single['name'], '文件.mov');
     expect(received['proxy']['mode'], 'follow');

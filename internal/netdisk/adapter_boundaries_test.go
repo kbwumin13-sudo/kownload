@@ -9,6 +9,28 @@ import (
 	"testing"
 )
 
+func TestBaiduSharedDownloadReportsBrowserVerification(t *testing.T) {
+	p := adapterProvider(t, "baidu")
+	s := adapterSession("baidu")
+	s.Capture.Share = map[string]string{"uk": "123", "shareid": "456"}
+	src := model.Source{Provider: "baidu", URL: "https://pan.baidu.com/s/1share", ShareID: "1share"}
+	c := adapterClient(p, s, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/share/tplconfig":
+			return adapterJSON(`{"errno":0,"data":{"sign":"signature","timestamp":123456}}`), nil
+		case "/api/sharedownload":
+			return adapterJSON(`{"errno":-20,"show_msg":"private-response"}`), nil
+		default:
+			t.Fatalf("unexpected route %s", r.URL.Path)
+			return nil, nil
+		}
+	})
+	_, err := p.Resolve(context.Background(), c, s, src, model.File{ID: "100", Name: "file"})
+	if typed, ok := err.(*Error); !ok || typed.Code != "verification_required" || strings.Contains(err.Error(), "private-response") {
+		t.Fatalf("wanted browser verification, got %v", err)
+	}
+}
+
 func TestAdaptersBaiduShareSignatureAndPathRecovery(t *testing.T) {
 	p := adapterProvider(t, "baidu")
 	s := adapterSession("baidu")

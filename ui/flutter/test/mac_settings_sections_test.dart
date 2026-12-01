@@ -1207,6 +1207,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('settings switch immediately under reduced motion and keep the directory editable',
+      (tester) async {
+    if (!Platform.isMacOS) return;
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _mountSettings(tester, 'general');
+    MacPanel.settingsSection.value = 'download';
+    await tester.pump();
+    final field = find.byType(TextFormField);
+    final label = find.text('保存位置');
+    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.getRect(label).right, lessThan(tester.getRect(field).left));
+    await tester.binding.setSurfaceSize(const Size(430, 600));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(label).bottom, lessThan(tester.getRect(field).top));
+    MacPanel.settingsSection.value = 'general';
+    await tester.pump();
+    expect(find.text('登录项…').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('general offers ordinary preferences and the shared guide',
       (tester) async {
     if (!Platform.isMacOS) return;

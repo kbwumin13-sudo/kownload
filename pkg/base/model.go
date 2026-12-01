@@ -300,13 +300,21 @@ func (cfg *DownloaderProxyConfig) ToHandler() func(r *http.Request) (*url.URL, e
 		return nil
 	}
 	if cfg.System {
-		safeProxyReloadConf()
-		return ieproxy.GetProxyFunc()
+		return currentSystemProxyRoute().handler
 	}
 	if cfg.Scheme == "" || cfg.Host == "" {
 		return nil
 	}
 	return http.ProxyURL(util.BuildProxyUrl(cfg.Scheme, cfg.Host, cfg.Usr, cfg.Pwd))
+}
+
+// HandlerAndPolicyID captures the route and its pooling identity together.
+func (cfg *DownloaderProxyConfig) HandlerAndPolicyID() (func(*http.Request) (*url.URL, error), string) {
+	if cfg != nil && cfg.Enable && cfg.System {
+		route := currentSystemProxyRoute()
+		return route.handler, route.poolID
+	}
+	return cfg.ToHandler(), cfg.PolicyID()
 }
 
 // PolicyID identifies the proxy behaviour of ToHandler for connection
@@ -318,17 +326,20 @@ func (cfg *DownloaderProxyConfig) PolicyID() string {
 		return "direct"
 	}
 	if cfg.System {
-		conf := ieproxy.GetConf()
-		env := []string{}
-		for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
-			env = append(env, os.Getenv(key))
-		}
-		return "system:" + policyDigest(fmt.Sprintf("%+v", conf), strings.Join(env, "\x00"))
+		return currentSystemProxyRoute().poolID
 	}
 	if cfg.Scheme == "" || cfg.Host == "" {
 		return "direct"
 	}
 	return "global:" + policyDigest(cfg.Scheme, cfg.Host, cfg.Usr, cfg.Pwd)
+}
+
+func systemProxyPolicyID(conf ieproxy.ProxyConf) string {
+	env := []string{}
+	for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+		env = append(env, os.Getenv(key))
+	}
+	return "system:" + policyDigest(fmt.Sprintf("%+v", conf), strings.Join(env, "\x00"))
 }
 
 // PolicyID identifies a request-level custom proxy, or "" to follow settings.
@@ -359,8 +370,7 @@ func (cfg *DownloaderProxyConfig) ToUrl() *url.URL {
 		return nil
 	}
 	if cfg.System {
-		safeProxyReloadConf()
-		static := ieproxy.GetConf().Static
+		static := reloadSystemProxyConfig().Static
 		if static.Active && len(static.Protocols) > 0 {
 			// If only one protocol, use it
 			if len(static.Protocols) == 1 {
@@ -387,11 +397,11 @@ func (cfg *DownloaderProxyConfig) ToUrl() *url.URL {
 
 var prcLock sync.Mutex
 
-func safeProxyReloadConf() {
+func reloadSystemProxyConfig() ieproxy.ProxyConf {
 	prcLock.Lock()
 	defer prcLock.Unlock()
 
-	ieproxy.ReloadConf()
+	return ieproxy.ReloadConf()
 }
 
 func parseUrlSafe(rawUrl string) *url.URL {

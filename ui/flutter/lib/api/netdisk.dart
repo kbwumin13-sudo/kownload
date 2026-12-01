@@ -4,6 +4,8 @@ import 'api.dart' as api;
 import 'model/options.dart';
 import 'model/request.dart';
 import 'model/task.dart';
+import 'model/task_batch_operation.dart';
+import 'task_batch_api.dart';
 
 /// Public page hosts only. APIHosts are never used to classify pasted links.
 const netdiskProviders = <String, String>{
@@ -249,16 +251,92 @@ List<String> ordinaryNetdiskCompanionLinks(String text) {
   return result;
 }
 
+class NetdiskProviderCapabilities {
+  final bool personalList;
+  final bool shareList;
+  final bool guestList;
+  final bool persistentAccount;
+  final bool credentialRotation;
+  final bool autoTransfer;
+  final bool transferReconcile;
+  final bool safeCleanup;
+  final String contentDigest;
+  final String verifiedTier;
+
+  const NetdiskProviderCapabilities({
+    this.personalList = false,
+    this.shareList = false,
+    this.guestList = false,
+    this.persistentAccount = false,
+    this.credentialRotation = false,
+    this.autoTransfer = false,
+    this.transferReconcile = false,
+    this.safeCleanup = false,
+    this.contentDigest = '',
+    this.verifiedTier = '',
+  });
+
+  factory NetdiskProviderCapabilities.fromJson(Map<String, dynamic> json) =>
+      NetdiskProviderCapabilities(
+        personalList: json['personalList'] as bool? ?? false,
+        shareList: json['shareList'] as bool? ?? false,
+        guestList: json['guestList'] as bool? ?? false,
+        persistentAccount: json['persistentAccount'] as bool? ?? false,
+        credentialRotation: json['credentialRotation'] as bool? ?? false,
+        autoTransfer: json['autoTransfer'] as bool? ?? false,
+        transferReconcile: json['transferReconcile'] as bool? ?? false,
+        safeCleanup: json['safeCleanup'] as bool? ?? false,
+        contentDigest: json['contentDigest'] as String? ?? '',
+        verifiedTier: json['verifiedTier'] as String? ?? '',
+      );
+}
+
 class NetdiskProviderInfo {
   final String id;
   final String name;
   final List<String> hosts;
   final List<String> apiHosts;
+  final NetdiskProviderCapabilities? capabilities;
   NetdiskProviderInfo.fromJson(Map<String, dynamic> json)
       : id = json['id'] as String,
         name = json['name'] as String,
         hosts = List<String>.from(json['hosts'] as List? ?? []),
-        apiHosts = List<String>.from(json['apiHosts'] as List? ?? []);
+        apiHosts = List<String>.from(json['apiHosts'] as List? ?? []),
+        capabilities = json['capabilities'] is Map
+            ? NetdiskProviderCapabilities.fromJson(
+                Map<String, dynamic>.from(json['capabilities'] as Map))
+            : null;
+}
+
+class NetdiskAccountConnection {
+  final int version;
+  final String id;
+  final String provider;
+  final String accountId;
+  final bool identityVerified;
+  final String displayName;
+  final String authMode;
+  final int authRevision;
+  final String preferredBrowser;
+  final bool isDefault;
+  final bool allowAutoTransfer;
+  final String status;
+  final String lastError;
+
+  NetdiskAccountConnection.fromJson(Map<String, dynamic> json)
+      : version = (json['version'] as num?)?.toInt() ?? 1,
+        id = json['id'] as String? ?? '',
+        provider = json['provider'] as String? ?? '',
+        accountId = json['accountId'] as String? ?? '',
+        identityVerified = json['identityVerified'] as bool? ?? false,
+        displayName = json['displayName'] as String? ?? '',
+        authMode = json['authMode'] as String? ?? '',
+        authRevision = (json['authRevision'] as num?)?.toInt() ?? 0,
+        preferredBrowser = json['preferredBrowser'] as String? ?? '',
+        isDefault = json['isDefault'] as bool? ?? false,
+        allowAutoTransfer = json['allowAutoTransfer'] as bool? ?? false,
+        status = json['status'] as String? ?? '',
+        lastError = json['lastError'] as String? ?? '';
 }
 
 class NetdiskListing {
@@ -267,6 +345,11 @@ class NetdiskListing {
   final List<NetdiskFile> files;
   final String nextPage;
   final String title;
+  final String accountConnectionId;
+  final String accountDisplayName;
+  final String accountStatus;
+  final bool accountRemembered;
+  final bool allowAutoTransfer;
   NetdiskListing.fromJson(Map<String, dynamic> json)
       : source =
             NetdiskSource.fromJson(Map<String, dynamic>.from(json['source'])),
@@ -275,7 +358,12 @@ class NetdiskListing {
             .map((f) => NetdiskFile.fromJson(Map<String, dynamic>.from(f)))
             .toList(),
         nextPage = json['nextPage'] as String? ?? '',
-        title = json['title'] as String? ?? '';
+        title = json['title'] as String? ?? '',
+        accountConnectionId = json['accountConnectionId'] as String? ?? '',
+        accountDisplayName = json['accountDisplayName'] as String? ?? '',
+        accountStatus = json['accountStatus'] as String? ?? '',
+        accountRemembered = json['accountRemembered'] as bool? ?? false,
+        allowAutoTransfer = json['allowAutoTransfer'] as bool? ?? false;
 }
 
 class NetdiskBrowserRequest {
@@ -285,6 +373,9 @@ class NetdiskBrowserRequest {
   final String sessionId;
   final String message;
   final String instanceId;
+  final bool rememberAccount;
+  final bool allowAutoTransfer;
+  final String accountConnectionId;
   NetdiskBrowserRequest.fromJson(Map<String, dynamic> json)
       : id = json['id'] as String,
         source =
@@ -292,14 +383,19 @@ class NetdiskBrowserRequest {
         state = json['state'] as String,
         sessionId = json['sessionId'] as String? ?? '',
         message = json['message'] as String? ?? '',
-        instanceId = json['instanceId'] as String? ?? '';
+        instanceId = json['instanceId'] as String? ?? '',
+        rememberAccount = json['rememberAccount'] as bool? ?? false,
+        allowAutoTransfer = json['allowAutoTransfer'] as bool? ?? false,
+        accountConnectionId = json['accountConnectionId'] as String? ?? '';
 }
 
 class NetdiskPrepared {
   final String batchId;
+  final String operationId;
   final List<Map<String, dynamic>> reqs;
   NetdiskPrepared.fromJson(Map<String, dynamic> json)
       : batchId = json['batchId'] as String,
+        operationId = json['operationId'] as String? ?? '',
         reqs = (json['reqs'] as List)
             .map((r) => Map<String, dynamic>.from(r))
             .toList();
@@ -312,6 +408,43 @@ class NetdiskException implements Exception {
   const NetdiskException(this.message, this.reasonCode, [this.data]);
   @override
   String toString() => message;
+}
+
+/// For clients without desktop dataset routing. Keep a single prepared attempt
+/// alive in the dialog and use Core's legacy durable operation readback.
+class LegacyNetdiskSubmission {
+  final TaskBatchApi _api;
+  String? _operationId;
+  bool _conflicted = false;
+
+  LegacyNetdiskSubmission({TaskBatchApi? api}) : _api = api ?? TaskBatchApi();
+
+  Future<List<String>> submitOrQuery(NetdiskPrepared prepared) async {
+    if (_conflicted ||
+        (_operationId != null && _operationId != prepared.operationId)) {
+      throw const NetdiskException('当前选择与原批次冲突。', 'operation_conflict');
+    }
+    final operation = TaskBatchOperationRef(
+        namespace: TaskBatchOperationRef.namespaceV1,
+        operationId: prepared.operationId);
+    final queryOnly = _operationId != null;
+    _operationId = operation.operationId;
+    var reply = queryOnly
+        ? await _api.query(operation)
+        : await _api.createPreparedNetdisk(operation, prepared.reqs);
+    if (reply.statusCode == 409) {
+      _conflicted = true;
+      throw const NetdiskException('当前选择与原批次冲突。', 'operation_conflict');
+    }
+    if (!queryOnly && reply.requiresQuery) reply = await _api.query(operation);
+    if (!reply.requiresQuery &&
+        reply.createdTaskIds.length == prepared.reqs.length &&
+        reply.receipt?.failedCount == 0) {
+      return reply.createdTaskIds;
+    }
+    throw NetdiskException(
+        '批次结果尚未全部确认。', 'query_required', {'taskIds': reply.createdTaskIds});
+  }
 }
 
 typedef NetdiskForward = Future<Response> Function(String path,
@@ -401,14 +534,61 @@ class NetdiskApi {
   }
 
   Future<NetdiskBrowserRequest> requestBrowser(NetdiskSource source,
-          {String? instanceId}) async =>
+          {String? instanceId,
+          bool rememberAccount = false,
+          bool allowAutoTransfer = false,
+          String? reconnectAccountId}) async =>
       NetdiskBrowserRequest.fromJson(
         Map<String, dynamic>.from(
             await _call('/netdisk/browser/request', method: 'POST', data: {
           'source': source.toJson(),
-          if (instanceId?.isNotEmpty ?? false) 'instanceId': instanceId
+          if (instanceId?.isNotEmpty ?? false) 'instanceId': instanceId,
+          if (rememberAccount) 'rememberAccount': true,
+          'allowAutoTransfer': allowAutoTransfer,
+          if (reconnectAccountId?.isNotEmpty ?? false)
+            'reconnectAccountId': reconnectAccountId,
         })),
       );
+
+  Future<List<NetdiskAccountConnection>> accounts() async =>
+      (await _call('/netdisk/accounts') as List)
+          .map((a) => NetdiskAccountConnection.fromJson(
+              Map<String, dynamic>.from(a as Map)))
+          .toList();
+
+  Future<NetdiskAccountConnection> verifyAccount(String id) async =>
+      NetdiskAccountConnection.fromJson(Map<String, dynamic>.from(await _call(
+          '/netdisk/accounts/${Uri.encodeComponent(id)}/verify',
+          method: 'POST')));
+
+  Future<NetdiskAccountConnection> setDefaultAccount(String id) async =>
+      NetdiskAccountConnection.fromJson(Map<String, dynamic>.from(await _call(
+          '/netdisk/accounts/${Uri.encodeComponent(id)}/default',
+          method: 'PUT')));
+
+  Future<NetdiskAccountConnection> setAccountTransferPolicy(
+          String id, bool allowAutoTransfer) async =>
+      NetdiskAccountConnection.fromJson(Map<String, dynamic>.from(await _call(
+          '/netdisk/accounts/${Uri.encodeComponent(id)}/transfer-policy',
+          method: 'PUT',
+          data: {'allowAutoTransfer': allowAutoTransfer})));
+
+  Future<int> removeAccount(String id) async {
+    final data = await _call('/netdisk/accounts/${Uri.encodeComponent(id)}',
+        method: 'DELETE');
+    if (data is Map && data['affectedBatches'] is num) {
+      return (data['affectedBatches'] as num).toInt();
+    }
+    return 0;
+  }
+
+  Future<void> authorizeBaiduCopy(
+      String sessionId, List<String> taskIds) async {
+    await _call('/netdisk/recover-copy', method: 'POST', data: {
+      'sessionId': sessionId,
+      'taskIds': taskIds,
+    });
+  }
 
   Future<NetdiskBrowserRequest> browserStatus(String id) async =>
       NetdiskBrowserRequest.fromJson(Map<String, dynamic>.from(
@@ -419,41 +599,47 @@ class NetdiskApi {
   }
 
   Future<NetdiskListing> list(NetdiskSource source, String sessionId,
-          {String cursor = '', RequestProxy? proxy}) async =>
+          {String cursor = '',
+          String? accountConnectionId,
+          RequestProxy? proxy}) async =>
       NetdiskListing.fromJson(Map<String, dynamic>.from(
           await _call('/netdisk/list', method: 'POST', data: {
         'source': source.toJson(),
         'sessionId': sessionId,
         if (cursor.isNotEmpty) 'cursor': cursor,
+        if (accountConnectionId?.isNotEmpty ?? false)
+          'accountConnectionId': accountConnectionId,
         if (proxy != null) 'proxy': proxy.toJson()
       })));
 
   Future<NetdiskPrepared> prepare(NetdiskSource source, String sessionId,
-          List<NetdiskFile> files, Options opts, {RequestProxy? proxy}) async =>
+          List<NetdiskFile> files, Options opts,
+          {String? operationId,
+          String? accountConnectionId,
+          bool allowTemporaryTransfer = false,
+          RequestProxy? proxy}) async =>
       NetdiskPrepared.fromJson(Map<String, dynamic>.from(
           await _call('/netdisk/prepare', method: 'POST', data: {
         'source': source.toJson(),
         'sessionId': sessionId,
         'files': files.map((f) => f.toJson()).toList(),
         'opts': opts.toJson(),
+        'allowTemporaryTransfer': allowTemporaryTransfer,
+        if (operationId?.isNotEmpty ?? false) 'operationId': operationId,
+        if (accountConnectionId?.isNotEmpty ?? false)
+          'accountConnectionId': accountConnectionId,
         if (proxy != null) 'proxy': proxy.toJson()
       })));
-
-  Future<List<String>> createBatch(NetdiskPrepared prepared) async {
-    final data = await _call('/tasks/batch',
-        method: 'POST', data: {'reqs': prepared.reqs});
-    if (data is! List ||
-        data.any((id) => id is! String || id.isEmpty) ||
-        data.length != prepared.reqs.length) {
-      throw const NetdiskException('批次返回的任务数量不完整，请检查任务列表', 'partial_batch');
-    }
-    return List<String>.from(data);
-  }
 
   Future<List<Map<String, dynamic>>> transfers() async =>
       (await _call('/netdisk/transfers') as List)
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+
+  Future<Map<String, dynamic>> reconcileTransfer(String batchId) async =>
+      Map<String, dynamic>.from(await _call(
+          '/netdisk/transfers/${Uri.encodeComponent(batchId)}/reconcile',
+          method: 'POST') as Map);
 
   Future<void> cleanup(String batchId) async {
     await _call('/netdisk/cleanup', method: 'POST', data: {'batchId': batchId});

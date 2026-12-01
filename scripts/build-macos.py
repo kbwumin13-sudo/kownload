@@ -164,7 +164,7 @@ def seal_candidate(app, entitlements, manifest, mcp_sdk=None):
     verify_packaged_mcp(app, manifest, execute_version=True)
 
 
-def verify_repository_archive(bundle, archive, source, commit):
+def verify_repository_archive(bundle, archive, source, commit, source_path='.', source_files=None):
     if archive is None:
         raise RuntimeError('Repository dependency requires the original Git archive')
     required = {'go.mod', 'go.sum', 'cmd/kownload-mcp/go.mod',
@@ -175,8 +175,26 @@ def verify_repository_archive(bundle, archive, source, commit):
         members = {m.name: m for m in tree.getmembers()}
         if not required <= members.keys():
             raise RuntimeError('Repository source archive is incomplete')
+        if source_path != '.':
+            def subtree(entries):
+                matches = [member for member in entries if member.name == source_path or
+                           member.name.startswith(source_path + '/')]
+                if len({member.name for member in matches}) != len(matches):
+                    raise RuntimeError('Repository backport archive contains duplicate entries')
+                for member in matches:
+                    name = pathlib.PurePosixPath(member.name)
+                    if ('..' in name.parts or name.as_posix() != member.name or
+                            not (member.isdir() or member.isfile())):
+                        raise RuntimeError('Repository backport archive contains a non-regular entry')
+                return {member.name for member in matches if member.isfile()}
+
+            if subtree(tree.getmembers()) != source_files:
+                raise RuntimeError('Repository backport archive differs from the build source file set')
+            if subtree(bundle.getmembers()) != source_files:
+                raise RuntimeError('Repository backport source is absent from the source bundle')
         for name, member in members.items():
-            if name not in required and not name.endswith('.go'):
+            if name not in required and not (name in source_files if source_files is not None
+                                               else name.endswith('.go')):
                 continue
             relative = pathlib.PurePosixPath(name)
             if relative.is_absolute() or '..' in relative.parts or not member.isfile():
@@ -207,17 +225,45 @@ def add_module_sources(bundle, modules, go, source, mcp_index=None,
     # Includes the union of dependencies actually linked by the engine, hosts
     # and nested MCP module. Exact module ZIPs are shared, not omitted/doubled.
     notices = load('kownload_source_notices', source / 'scripts/collect-macos-notices.py')
+    repository_files = set()
     for module in modules:
         meta = notices.module_source(go, source, module, source_commit)
         if meta.get('SourceKind') == 'repository':
-            if (module.get('sourceKind') != 'repository' or
-                    module.get('sourceCommit') != source_commit or
-                    module.get('sourcePath') != '.' or
+            if (module != notices.repository_index(module, meta) or
                     meta['SourceCommit'] != source_commit):
                 raise RuntimeError('Repository dependency source context differs')
-            verify_repository_archive(bundle, original_archive, source, source_commit)
+            verify_repository_archive(bundle, original_archive, source, source_commit,
+                                      meta['SourcePath'], meta.get('SourceFiles'))
+            repository_files.update(meta.get('SourceFiles', ()))
             continue
         bundle.add(meta['Zip'], arcname='dependency-sources/go/' + pathlib.Path(meta['Zip']).name.replace('.zip', '') + '-' + hashlib.sha256(module['module'].encode()).hexdigest()[:12] + '.zip')
+    return repository_files
+
+
+def verify_bundled_repository_sources(path, source, repository_files):
+    if not repository_files:
+        return
+    remaining = set(repository_files)
+    with tarfile.open(path, 'r|gz') as bundle:
+        for member in bundle:
+            if member.name not in repository_files:
+                continue
+            if (member.name not in remaining or not member.isfile() or
+                    bundle.extractfile(member).read() != (source / member.name).read_bytes()):
+                raise RuntimeError('Repository backport source bytes differ in the source bundle')
+            remaining.remove(member.name)
+    if remaining:
+        raise RuntimeError('Repository backport source is absent from the source bundle')
+
+
+def write_source_bundle(path, archive, modules, go, source, mcp_index, commit):
+    # The tracked source archive is supplemented by exact module source archives.
+    with tarfile.open(path, 'w:gz') as bundle:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
+            for member in tree.getmembers():
+                bundle.addfile(member, tree.extractfile(member) if member.isfile() else None)
+        repository_files = add_module_sources(bundle, modules, go, source, mcp_index, commit, archive)
+    verify_bundled_repository_sources(path, source, repository_files)
 
 
 def main():
@@ -380,7 +426,7 @@ def main():
     shutil.copytree(source / 'browser-media-extension/_locales', helper / '_locales')
     shutil.copy2(source / 'LICENSE', helper / 'LICENSE')
     shutil.copy2(source / 'THIRD_PARTY_NOTICES.md', helper / 'THIRD_PARTY_NOTICES.md')
-    shutil.copytree(source / 'third_party', helper / 'third_party')
+    notices.copy_third_party_notices(source, helper)
     source_name = f'kownload-v{release}-source.tar.gz'
     source_notice = (f'kownload {release} (build {build})\nSource commit: {commit}\n'
         f'Corresponding Source: {source_name}, distributed beside this package.\n'
@@ -390,7 +436,7 @@ def main():
          'Distribute this binary and its Corresponding Source together.\n') +
         'Publication must include the source archive, build instructions,\n'
         'dependency source locations and license notices.\n'
-        'Exact Go dependency source archives: go-modules.json in Corresponding Source\n'
+        'Exact Go dependency source locations: go-modules.json in Corresponding Source\n'
         '(also App Contents/Resources/legal/go-modules.json).\n'
         'Flutter dependencies: ui/flutter/pubspec.lock in Corresponding Source;\n'
         'Flutter/Dart source: official versions identified in build-manifest.json.\n')
@@ -443,12 +489,7 @@ def main():
         for file in sorted(helper.rglob('*')):
             if file.is_file():
                 z.write(file, 'kownload-browser-helper/' + str(file.relative_to(helper)))
-    # The tracked source archive is supplemented by exact module source archives.
-    with tarfile.open(destination / source_name, 'w:gz') as bundle:
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
-            for member in tree.getmembers():
-                bundle.addfile(member, tree.extractfile(member) if member.isfile() else None)
-        add_module_sources(bundle, modules, go, source, mcp_index, commit, archive)
+    write_source_bundle(destination / source_name, archive, modules, go, source, mcp_index, commit)
     (destination / 'go-modules.json').write_text(json.dumps(modules, indent=2) + '\n')
     (destination / 'build-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     assets = [dmg, helper_zip, destination / source_name]

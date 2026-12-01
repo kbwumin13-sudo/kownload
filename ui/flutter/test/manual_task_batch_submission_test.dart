@@ -580,11 +580,11 @@ void main() {
     MacPanel.incoming.value = null;
     MacPanel.taskResult.value = null;
     await checksum(t, showGroups: true);
-    await spin(
-        t,
-        () =>
-            find.byKey(ValueKey('batch-$op')).evaluate().isNotEmpty &&
-            find.text('已创建 1 · 失败 0 · 待创建 0').evaluate().isNotEmpty);
+    await spin(t, () => find.text('1 个批次').evaluate().isNotEmpty);
+    await t.tap(find.byKey(const ValueKey('task-batch-history')));
+    await t.pumpAndSettle();
+    expect(find.byKey(ValueKey('batch-$op')), findsOneWidget);
+    expect(find.text('已创建 1 · 失败 0 · 待创建 0'), findsOneWidget);
     expect(input(t), 'https://fixture.invalid/single');
     expect(
         t
@@ -882,9 +882,17 @@ void main() {
         f.unsupportedPreflight = true;
       }
       await mount(t);
-      await t.enterText(
-          find.byKey(const ValueKey('panel-download-input')), entry.value);
-      await t.tap(find.text('更多选项'));
+      if (entry.key == 'netdisk') {
+        await t.tap(find.text('更多选项'));
+        await t.pumpAndSettle();
+        await t.enterText(find.byWidgetPredicate((widget) =>
+            widget is TextFormField && identical(widget.controller, urlInput)),
+            entry.value);
+      } else {
+        await t.enterText(
+            find.byKey(const ValueKey('panel-download-input')), entry.value);
+        await t.tap(find.text('更多选项'));
+      }
       await t.pumpAndSettle();
       final digest = find.byKey(const ValueKey('http-expected-sha256'));
       await t.ensureVisible(digest);

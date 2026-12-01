@@ -153,7 +153,11 @@ void main() {
     await tester.pumpWidget(GetMaterialApp(
         theme: macTheme(Brightness.light), home: const TaskView()));
     await tester.pumpAndSettle();
-    expect(find.textContaining('正在校验 SHA-256'), findsOneWidget);
+    final verifying = find.textContaining('正在校验 SHA-256');
+    expect(find.descendant(of: find.byKey(const ValueKey('http')), matching: verifying),
+        findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('mac-task-details-panel')), matching: verifying),
+        findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '已完成'));
     await tester.pumpAndSettle();
     expect(find.textContaining('校验完成状态未确认'), findsOneWidget);
@@ -189,12 +193,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    Finder rowStatus(String id, String text) => find.descendant(
+        of: find.byKey(ValueKey(id)), matching: find.textContaining(text));
     await mount(phase('verifying'));
-    expect(find.textContaining('正在校验 SHA-256'), findsOneWidget);
+    expect(rowStatus('http', '正在校验 SHA-256'), findsOneWidget);
+    expect(rowStatus('bt', '正在校验 SHA-256'), findsNothing);
+    expect(rowStatus('media', '正在校验 SHA-256'), findsNothing);
     expect(find.textContaining('Merging'), findsOneWidget);
     expect(find.textContaining('校验并保存完成'), findsNothing);
     await mount(phase('published_pending_commit'));
-    expect(find.textContaining('正在保存完成状态'), findsOneWidget);
+    expect(rowStatus('http', '正在保存完成状态'), findsOneWidget);
     http.status = Status.done;
     list.tasks.refresh();
     await tester.pump();

@@ -37,8 +37,8 @@ func Resolve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func DiscardHTTPResolve(w http.ResponseWriter, r *http.Request) {
-	if err := Downloader.DiscardHTTPResolve(mux.Vars(r)["id"]); err != nil {
+func DiscardResolve(w http.ResponseWriter, r *http.Request) {
+	if err := Downloader.DiscardResolve(mux.Vars(r)["id"]); err != nil {
 		WriteJson(w, model.NewErrorResult(err.Error()))
 		return
 	}

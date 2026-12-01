@@ -7,6 +7,11 @@ import "context"
 func (f *Fetcher) WaitContext(ctx context.Context) error {
 	select {
 	case err := <-f.doneCh:
+		// A delegating protocol can capture quiescence before this child starts.
+		// Join the actual writers before publishing a completed child result.
+		if joinErr := f.CaptureRunQuiescence()(ctx); joinErr != nil {
+			return joinErr
+		}
 		return err
 	case <-ctx.Done():
 		return ctx.Err()

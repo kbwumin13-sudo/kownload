@@ -3,12 +3,16 @@ package bt
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,18 +25,17 @@ import (
 	"github.com/GopeedLab/gopeed/pkg/base"
 	"github.com/GopeedLab/gopeed/pkg/protocol/bt"
 	"github.com/GopeedLab/gopeed/pkg/util"
+	analog "github.com/anacrolix/log"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 )
 
 var (
-	cfg         *torrent.ClientConfig
-	client      *torrent.Client
-	lock        sync.Mutex
-	closeCtx    context.Context
-	closeFunc   func()
-	torrentRefs = make(map[*torrent.Torrent]*torrentRef)
+	lock         sync.Mutex
+	clients      = make(map[string]*proxyClient)
+	torrentRefs  = make(map[*torrent.Torrent]*torrentRef)
+	dhtBootstrap recentDHTBootstrap
 	// configureClient lets tests keep every client this package creates off
 	// the network. Production leaves it nil.
 	configureClient func(*torrent.ClientConfig)
@@ -44,6 +47,8 @@ var (
 var resolveTimeout = 45 * time.Second
 
 var errMetadataNotReady = errors.New("种子信息尚未就绪")
+var errInvalidInfoHash = errors.New("磁力链接或种子文件缺少有效哈希")
+var errMismatchedV2InfoHash = errors.New("种子元数据与磁力链接的完整 v2 哈希不匹配")
 
 type metadataResolveError struct{ cause error }
 
@@ -57,9 +62,22 @@ func (e *metadataResolveError) Error() string {
 func (e *metadataResolveError) Unwrap() error { return e.cause }
 
 type torrentRef struct {
-	count       int
-	owned       bool
-	pathStorage *pathStorage
+	count           int
+	owned           bool
+	pathStorage     *pathStorage
+	client          *proxyClient
+	trackerHash     metainfo.Hash
+	trackerAttempts *trackerCounters
+}
+
+type proxyClient struct {
+	*torrent.Client
+	peers           *peerObservation
+	trackerAttempts *sync.Map
+	policy          string
+	dataDir         string
+	listenPort      int
+	cancel          context.CancelFunc
 }
 
 type Fetcher struct {
@@ -77,7 +95,10 @@ type Fetcher struct {
 	uploadDoneCh    chan any
 	opMu            sync.Mutex
 	closeOnce       sync.Once
-	heldTorrent     *torrent.Torrent // protected by opMu; references use the global lock
+	trackerAttempts *trackerCounters   // protected by opMu
+	peerAttempts    *peerCounters      // protected by opMu
+	heldTorrent     *torrent.Torrent   // protected by opMu; references use the global lock
+	expectedV2Hash  *[sha256.Size]byte // protected by opMu
 	resolveMu       sync.Mutex
 	resolveCancel   context.CancelFunc
 	seedMu          sync.Mutex   // guards data.SeedBytes and data.SeedTime, updated by doUpload
@@ -100,34 +121,86 @@ func (f *Fetcher) Setup(ctl *controller.Controller) {
 	return
 }
 
-// initClientLocked must be called under lock, together with AddTorrentSpec.
-func (f *Fetcher) initClientLocked() (err error) {
-	if client != nil {
-		return
+// clientLocked must be called under lock, together with AddTorrentSpec.
+func (f *Fetcher) clientLocked(policy string, requestProxy *base.RequestProxy) (*proxyClient, error) {
+	if requestProxy != nil && requestProxy.Mode == base.RequestProxyModeCustom && requestProxy.ToHandler() == nil {
+		return nil, errors.New("BT 自定义代理缺少协议或地址")
 	}
-	if closeCtx == nil {
-		closeCtx, closeFunc = context.WithCancel(context.Background())
+	if client := clients[policy]; client != nil {
+		return client, nil
 	}
 
-	cfg = torrent.NewDefaultClientConfig()
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.ConfigureAnacrolixDhtServer = dhtBootstrap.configure
 	cfg.Seed = true
-	cfg.Bep20 = fmt.Sprintf("-GP%s-", parseBep20())
-	cfg.ExtendedHandshakeClientVersion = fmt.Sprintf("Gopeed %s", base.Version)
+	cfg.Bep20 = "-KW" + bep20Version(base.Version) + "-"
+	cfg.ExtendedHandshakeClientVersion = "kownload " + base.Version
 	cfg.ListenPort = f.config.ListenPort
-	cfg.HTTPProxy = f.ctl.GetProxy(f.meta.Req.Proxy)
+	for _, client := range clients {
+		if cfg.ListenPort == client.listenPort {
+			// Only one client can bind the configured incoming port.
+			cfg.ListenPort = 0
+			break
+		}
+	}
+	if policy == "" {
+		// Trackers, web seeds and metainfo sources share this client. Read the
+		// current global route even when an older torrent still holds it open.
+		getProxy := f.ctl.GetProxy
+		cfg.HTTPProxy = func(req *http.Request) (*url.URL, error) {
+			if proxy := getProxy(nil); proxy != nil {
+				return proxy(req)
+			}
+			return nil, nil
+		}
+	} else {
+		cfg.HTTPProxy = requestProxy.ToHandler()
+	}
 	dnsResolver := &DnsCacheResolver{RefreshTimeout: 5 * time.Minute}
 	cfg.TrackerDialContext = dnsResolver.DialContext
 	if configureClient != nil {
 		configureClient(cfg)
 	}
-	client, err = torrent.NewClient(cfg)
+	// Replace the outbound dialers while retaining the same listeners and DHT sockets.
+	wrapPeerDialers := cfg.DialForPeerConns
+	if wrapPeerDialers {
+		cfg.DialForPeerConns = false
+	}
+	// Every task sets its own storage. The unused default must not open a
+	// competing piece database when another proxy policy needs a client.
+	cfg.DefaultStorage = storage.NewFileOpts(storage.NewFileClientOpts{ClientBaseDir: cfg.DataDir})
+	attempts := new(sync.Map)
+	if cfg.Logger.IsZero() {
+		cfg.Logger = analog.Default
+	}
+	if cfg.Slogger == nil {
+		cfg.Slogger = cfg.Logger.Slogger()
+	}
+	cfg.Slogger = slog.New(trackerLog{Handler: cfg.Slogger.Handler(), active: attempts})
+	native, err := torrent.NewClient(cfg)
 	if err != nil {
-		return
+		return nil, err
 	}
 
-	closeCtx, closeFunc = context.WithCancel(context.Background())
-	go dnsResolver.Run(closeCtx)
-	return
+	peers := new(peerObservation)
+	if wrapPeerDialers {
+		proxyHostnames := true
+		for _, listener := range native.Listeners() {
+			if dialer, ok := listener.(torrent.Dialer); ok {
+				useForHostnames := proxyHostnames && strings.HasPrefix(dialer.DialerNetwork(), "tcp")
+				native.AddDialer(peerProxyDialer{Dialer: dialer, proxy: cfg.HTTPProxy, proxyHostnames: useForHostnames, observation: peers})
+				if useForHostnames {
+					proxyHostnames = false
+				}
+			}
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &proxyClient{Client: native, peers: peers, trackerAttempts: attempts, policy: policy, dataDir: cfg.DataDir, listenPort: cfg.ListenPort, cancel: cancel}
+	clients[policy] = client
+	go dnsResolver.Run(ctx)
+	return client, nil
 }
 
 func (f *Fetcher) Resolve(req *base.Request, opts *base.Options) error {
@@ -297,24 +370,26 @@ func (f *Fetcher) releaseTorrent() error {
 	if f.heldTorrent == nil {
 		return nil
 	}
-	releaseTorrentRefLocked(f.heldTorrent)
+	err := releaseTorrentRefLocked(f.heldTorrent)
 	f.heldTorrent = nil
-	if client != nil && len(client.Torrents()) == 0 {
-		return closeClientLocked()
-	}
-	return nil
+	f.peerAttempts = nil
+	f.expectedV2Hash = nil
+	return err
 }
 
-func releaseTorrentRefLocked(t *torrent.Torrent) {
+func releaseTorrentRefLocked(t *torrent.Torrent) error {
 	if ref := torrentRefs[t]; ref != nil {
 		ref.count--
 		if ref.count == 0 {
 			delete(torrentRefs, t)
+			ref.client.trackerAttempts.Delete(ref.trackerHash)
 			if ref.owned {
 				t.Drop()
 			}
+			return closeEmptyClientLocked(ref.client)
 		}
 	}
+	return nil
 }
 
 func (f *Fetcher) Meta() *fetcher.FetcherMeta {
@@ -322,23 +397,68 @@ func (f *Fetcher) Meta() *fetcher.FetcherMeta {
 }
 
 func (f *Fetcher) Stats() any {
-	var stats torrent.TorrentStats
-	if f.torrent != nil {
-		stats = f.torrent.Stats()
-	} else {
-		stats = torrent.TorrentStats{}
-	}
+	f.opMu.Lock()
+	defer f.opMu.Unlock()
 	f.seedMu.Lock()
 	seedBytes, seedTime := f.data.SeedBytes, f.data.SeedTime
 	f.seedMu.Unlock()
-	return &bt.Stats{
-		TotalPeers:       stats.TotalPeers,
-		ActivePeers:      stats.ActivePeers,
-		ConnectedSeeders: stats.ConnectedSeeders,
-		SeedBytes:        seedBytes,
-		SeedRatio:        f.seedRadio(),
-		SeedTime:         seedTime,
+	result := &bt.Stats{
+		MetadataReady: f.meta.Res != nil,
+		SeedBytes:     seedBytes,
+		SeedRatio:     f.seedRadio(),
+		SeedTime:      seedTime,
 	}
+	native := f.heldTorrent
+	if native == nil {
+		return result
+	}
+	if f.trackerAttempts != nil {
+		snapshot := f.trackerAttempts.snapshot()
+		result.TrackerAnnounces = &snapshot
+	}
+	if f.peerAttempts != nil {
+		snapshot := f.peerAttempts.snapshot()
+		result.PeerAttempts = &snapshot
+	}
+	result.MetadataReady = false
+	select {
+	case <-native.GotInfo():
+		result.MetadataReady = true
+	default:
+	}
+	stats := native.Stats()
+	result.TotalPeers = stats.TotalPeers
+	result.ActivePeers = stats.ActivePeers
+	result.ConnectedSeeders = stats.ConnectedSeeders
+	result.PendingPeers = stats.PendingPeers
+	result.ConnectingPeers = stats.HalfOpenPeers
+	if result.MetadataReady {
+		total := int(native.NumPieces())
+		available := connectedPieceAvailability(native, total)
+		result.SegmentMap = torrentSegmentMap(native, total, stats.PiecesComplete)
+		verified := stats.PiecesComplete
+		if result.SegmentMap != nil {
+			// Detailed runs are sampled separately from the native gauges.
+			verified = 0
+			for _, segment := range result.SegmentMap.Segments {
+				verified += int(segment.Downloaded)
+			}
+		}
+		result.TotalPieces, result.VerifiedPieces, result.AvailablePieces = &total, &verified, &available
+	}
+	return result
+}
+
+func connectedPieceAvailability(native *torrent.Torrent, total int) int {
+	peers := native.PeerConns()
+	if len(peers) == 0 || total == 0 {
+		return 0
+	}
+	pieces := peers[0].PeerPieces()
+	for _, peer := range peers[1:] {
+		pieces.Or(peer.PeerPieces())
+	}
+	return int(pieces.Rank(uint32(total - 1)))
 }
 
 func (f *Fetcher) Progress() fetcher.Progress {
@@ -503,13 +623,24 @@ func (f *Fetcher) Patch(req *base.Request, opts *base.Options) error {
 }
 
 func (f *Fetcher) updateRes() {
+	info := f.torrent.Info()
+	hash := f.torrent.InfoHash().String()
+	if !info.HasV1() {
+		// Peer discovery uses the short hash. Task metadata keeps the full
+		// BEP 52 identity so it can be compared with the original magnet.
+		hash = fmt.Sprintf("%x", sha256.Sum256(f.torrent.Metainfo().InfoBytes))
+	}
 	res := &base.Resource{
 		Range: true,
 		Files: make([]*base.FileInfo, len(f.torrent.Files())),
-		Hash:  f.torrent.InfoHash().String(),
+		Hash:  hash,
 	}
 	// Directory torrent
-	if f.pathStorage != nil && f.torrent.Info().IsDir() || f.pathStorage == nil && f.torrent.Info().Length == 0 {
+	if f.pathStorage != nil || info.HasV2() {
+		if info.IsDir() {
+			res.Name = f.torrent.Name()
+		}
+	} else if info.Length == 0 {
 		res.Name = f.torrent.Name()
 	}
 	for i, file := range f.torrent.Files() {
@@ -660,8 +791,20 @@ func (f *Fetcher) acquireLocked(ctx context.Context, req *base.Request) (t *torr
 	} else {
 		var reader io.Reader
 		if schema == "FILE" {
-			fileUrl, _ := url.Parse(req.URL)
-			filePath := fileUrl.Path[1:]
+			fileURL, parseErr := url.Parse(req.URL)
+			if parseErr != nil || fileURL.Path == "" {
+				return nil, errors.New("无效的种子文件路径")
+			}
+			if fileURL.Host != "" && !strings.EqualFold(fileURL.Host, "localhost") {
+				return nil, errors.New("种子文件链接必须指向本地文件")
+			}
+			filePath := fileURL.Path
+			if runtime.GOOS == "windows" {
+				if drive := strings.TrimLeft(filePath, "/"); filepath.VolumeName(drive) != "" {
+					filePath = drive
+				}
+			}
+			filePath = filepath.FromSlash(filePath)
 			reader, err = os.Open(filePath)
 			if err != nil {
 				return
@@ -699,79 +842,147 @@ func (f *Fetcher) acquireLocked(ctx context.Context, req *base.Request) (t *torr
 			return
 		}
 	}
+	if spec.InfoHash.IsZero() && !spec.InfoHashV2.Ok {
+		return nil, errInvalidInfoHash
+	}
+	seenTrackers := make(map[string]struct{})
+	spec.Trackers = validTrackerTiers(spec.Trackers, seenTrackers)
 	// Serialize client creation, acquisition and final release. A timeout must
 	// never drop a torrent which another fetcher acquired in the meantime.
-	f.torrentReady.Store(false)
 	lock.Lock()
-	if err = f.initClientLocked(); err != nil {
-		lock.Unlock()
-		return
+	t, err = f.addTorrentLocked(spec, req.Proxy)
+	lock.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
+	// Do not add external tracker to a private torrent.
+	if !privateTorrent {
+		if trackers := f.externalTrackers(req, seenTrackers); len(trackers) != 0 {
+			t.AddTrackers(trackers)
+		}
+	}
+	return t, nil
+}
+
+func (f *Fetcher) addTorrentLocked(spec *torrent.TorrentSpec, requestProxy *base.RequestProxy) (*torrent.Torrent, error) {
+	policy := requestProxy.PolicyID()
+	primaryHash := spec.InfoHash
+	if primaryHash.IsZero() {
+		primaryHash = *spec.InfoHashV2.Value.ToShort()
+	}
+	// Keep the single writer per infohash guarantee when two tasks choose
+	// different proxy routes. Reusing the other route would bypass the choice.
+	for otherPolicy, other := range clients {
+		if otherPolicy == policy {
+			continue
+		}
+		if _, exists := other.Torrent(primaryHash); exists {
+			return nil, transfer.ErrLayoutStorageHeld
+		}
+		if spec.InfoHashV2.Ok {
+			if _, exists := other.Torrent(*spec.InfoHashV2.Value.ToShort()); exists {
+				return nil, transfer.ErrLayoutStorageHeld
+			}
+		}
+	}
+	client, err := f.clientLocked(policy, requestProxy)
+	if err != nil {
+		return nil, err
 	}
 	downloadPath := f.meta.Opts.Path
 	if f.pathStorage != nil {
 		spec.Storage = f.pathStorage
 	} else {
 		spec.Storage = storage.NewFileOpts(storage.NewFileClientOpts{
-			ClientBaseDir: cfg.DataDir,
+			ClientBaseDir: client.dataDir,
 			TorrentDirMaker: func(baseDir string, info *metainfo.Info, infoHash metainfo.Hash) string {
 				return downloadPath
 			},
 		})
 	}
-	var added bool
-	t, added, err = client.AddTorrentSpec(spec)
+	counters, existing := client.trackerAttempts.LoadOrStore(primaryHash, new(trackerCounters))
+	// Bind before AddTorrentSpec can initiate any outbound connections.
+	peers := client.peers.bind(f.peerAttempts, primaryHash)
+	t, added, err := client.AddTorrentSpec(spec)
 	if err != nil {
-		if len(client.Torrents()) == 0 {
-			_ = closeClientLocked()
+		if !existing {
+			client.trackerAttempts.Delete(primaryHash)
 		}
-		lock.Unlock()
+		_ = closeEmptyClientLocked(client)
 		return nil, err
 	}
 	ref := torrentRefs[t]
 	// A shared torrent owns one storage object. Never adopt a legacy/different
 	// task's file client (or let legacy creation adopt a D6 writer) by infohash.
 	if !added && (ref == nil && f.pathStorage != nil || ref != nil && ref.pathStorage != f.pathStorage) {
-		lock.Unlock()
+		if !existing {
+			client.trackerAttempts.Delete(primaryHash)
+		}
 		return nil, transfer.ErrLayoutStorageHeld
 	}
 	if ref == nil {
-		ref = &torrentRef{owned: added, pathStorage: f.pathStorage}
+		ref = &torrentRef{owned: added, pathStorage: f.pathStorage, client: client, trackerHash: primaryHash, trackerAttempts: counters.(*trackerCounters)}
 		torrentRefs[t] = ref
+	} else if ref.trackerHash != primaryHash {
+		if !existing {
+			client.trackerAttempts.Delete(primaryHash)
+		}
 	}
 	ref.count++
 	// Acquire first: a repeated resolve/upload of the same hash must retain
 	// its metadata even if this fetcher was previously the only owner.
-	releaseTorrentRefLocked(f.heldTorrent)
+	_ = releaseTorrentRefLocked(f.heldTorrent)
+	f.torrentReady.Store(false)
 	f.heldTorrent = t
+	f.trackerAttempts = ref.trackerAttempts
+	f.peerAttempts = peers
+	f.expectedV2Hash = nil
+	if spec.InfoHashV2.Ok {
+		hash := [sha256.Size]byte(spec.InfoHashV2.Value)
+		f.expectedV2Hash = &hash
+	}
 	f.torrent = t
-	lock.Unlock()
+	return t, nil
+}
 
-	// Do not add external tracker to a private torrent.
-	if !privateTorrent {
-		// use map to deduplicate
-		trackers := make(map[string]bool)
-		if req.Extra != nil {
-			extra := req.Extra.(*bt.ReqExtra)
-			if len(extra.Trackers) > 0 {
-				for _, tracker := range extra.Trackers {
-					trackers[tracker] = true
-				}
-			}
-		}
-		if len(f.config.Trackers) > 0 {
-			for _, tracker := range f.config.Trackers {
-				trackers[tracker] = true
-			}
-		}
-		if len(trackers) > 0 {
-			announceList := make([][]string, 0)
-			for tracker := range trackers {
-				announceList = append(announceList, []string{tracker})
-			}
-			t.AddTrackers(announceList)
+func (f *Fetcher) externalTrackers(req *base.Request, seen map[string]struct{}) [][]string {
+	var trackers [][]string
+	if req.Extra != nil {
+		for _, tracker := range req.Extra.(*bt.ReqExtra).Trackers {
+			trackers = append(trackers, []string{tracker})
 		}
 	}
-	return t, nil
+	for _, tracker := range f.config.Trackers {
+		trackers = append(trackers, []string{tracker})
+	}
+	return validTrackerTiers(trackers, seen)
+}
+
+func validTrackerTiers(tiers [][]string, seen map[string]struct{}) [][]string {
+	var validated [][]string
+	for _, tier := range tiers {
+		var group []string
+		for _, raw := range tier {
+			tracker := strings.TrimSpace(raw)
+			if _, exists := seen[tracker]; exists {
+				continue
+			}
+			u, err := url.Parse(tracker)
+			if err != nil || u.Hostname() == "" || u.User != nil {
+				continue
+			}
+			switch u.Scheme {
+			case "udp", "udp4", "udp6", "http", "https", "ws", "wss":
+				seen[tracker] = struct{}{}
+				group = append(group, tracker)
+			}
+		}
+		if len(group) > 0 {
+			validated = append(validated, group)
+		}
+	}
+	return validated
 }
 
 // awaitInfo waits for t's metadata without holding opMu, so Pause, Close and
@@ -813,6 +1024,11 @@ func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, ready func(
 	if f.heldTorrent != t {
 		// Close or the newer acquisition already released this reference.
 		return err
+	}
+	// The engine indexes torrents by a 20-byte wire hash. It can return an
+	// already registered torrent whose full v2 hash differs from this request.
+	if err == nil && f.expectedV2Hash != nil && sha256.Sum256(t.Metainfo().InfoBytes) != *f.expectedV2Hash {
+		err = errMismatchedV2InfoHash
 	}
 	if err != nil {
 		_ = f.releaseTorrent()
@@ -856,20 +1072,26 @@ func closeClient() error {
 }
 
 func closeClientLocked() error {
-	if closeFunc != nil {
-		closeFunc()
+	var err error
+	for _, client := range clients {
+		err = errors.Join(err, closeProxyClientLocked(client))
 	}
-	if client != nil {
-		errs := client.Close()
-		client = nil
-		closeCtx = nil
-		closeFunc = nil
-		torrentRefs = make(map[*torrent.Torrent]*torrentRef)
-		if len(errs) > 0 {
-			return errs[0]
-		}
+	clear(torrentRefs)
+	return err
+}
+
+func closeEmptyClientLocked(client *proxyClient) error {
+	if len(client.Torrents()) != 0 {
+		return nil
 	}
-	return nil
+	return closeProxyClientLocked(client)
+}
+
+func closeProxyClientLocked(client *proxyClient) error {
+	delete(clients, client.policy)
+	client.cancel()
+	dhtBootstrap.remember(client.Client, time.Now())
+	return errors.Join(client.Close()...)
 }
 
 type FetcherManager struct {
@@ -962,11 +1184,14 @@ func (fm *FetcherManager) Close() error {
 	return closeClient()
 }
 
-// parse version to bep20 format, fixed length 4, if not enough, fill 0
-func parseBep20() string {
-	s := strings.ReplaceAll(base.Version, ".", "")
-	if len(s) < 4 {
-		s += strings.Repeat("0", 4-len(s))
-	}
-	return s
+// BEP 20 reserves four bytes for the version, excluding the build suffix.
+func bep20Version(version string) string {
+	numeric, _, _ := strings.Cut(version, "-")
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, numeric)
+	return (digits + "0000")[:4]
 }

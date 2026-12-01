@@ -35,6 +35,20 @@ for(const [id,selector,node,expected] of fixtures) test(`${id}: actual selection
   assert.equal(result.files[0].size,42);assert.equal(result.files[0].name,'selected.txt');assert.equal(result.files[0].isDir,false);
   assert.deepEqual(writes,[]);
 });
+test('baidu: share v2 resolves checked file keys against locals without selecting other files',()=>{
+  const row=(id,checked)=>({getAttribute:key=>key==='data-file-key' ? id : null,querySelector:()=>checked ? {} : null});
+  const rows=[row('27',true),row('28',false),row('29',true)];
+  const nodes={'.JS-list-view-item[data-file-key]':rows};
+  const entries=[{fs_id:27,server_filename:'folder',size:0,isdir:1},{fs_id:28,server_filename:'unchecked.txt',size:1,isdir:0}];
+  const wrapped={dump:()=>({file_list:{value:entries}})};
+  const direct={get:key=>key==='file_list' ? entries : undefined};
+  for(const locals of [wrapped,direct]) {
+    const {result}=extract('baidu',{nodes,globals:{locals}});
+    assert.deepEqual(result.files.map(({id,name,isDir})=>({id,name,isDir})),[{id:'27',name:'folder',isDir:true}]);
+  }
+  rows.splice(0,rows.length,row('27',false));
+  assert.deepEqual(extract('baidu',{nodes,globals:{locals:wrapped}}).result.files,[]);
+});
 test('all nine provider IDs and supported domain aliases are exact; spoofed domains rejected',()=>{
   assert.deepEqual(NETDISK_PROVIDERS.map(p=>p.id),['baidu','aliyun','mcloud','tcloud','xunlei','quark','uc','123pan','guangya']);
   for(const provider of NETDISK_PROVIDERS) for(const host of provider.hosts) assert.equal(detectNetdisk('https://'+host+'/')?.id,provider.id);
@@ -78,19 +92,20 @@ test('sanitizer drops URLs, auth headers, cookies and extra fields; per-file sha
   assert(!JSON.stringify(capture).includes('bad-auth'));assert(!JSON.stringify(capture).includes('bad-cookie'));assert(!JSON.stringify(capture).includes('secret.test'));
 });
 
-function browser({running=true,claimed=true,files=[file],error,hook,timeoutMs=2000,install=true,frameUrl}={}) {
+function browser({running=true,claimed=true,files=[file],error,hook,timeoutMs=2000,install=true,frameUrl,provider='quark',source=page}={}) {
   const events={},handlers=[],messages=[],queries=[],scripts=[],ports=[],memory={},logs=[];
-  let current={id:7,url:page,documentId:'doc-a'},reads=0;
+  const cookieDomain=provider==='baidu' ? 'baidu.com' : 'quark.cn';
+  let current={id:7,url:source,documentId:'doc-a'},reads=0;
   const event=key=>({addListener(fn){(events[key] ||= []).push(fn);}});
-  const sender={id:'extension-id',url:page,tab:{id:7,url:page},frameId:0,documentId:'doc-a'};
+  const sender={id:'extension-id',url:source,tab:{id:7,url:source},frameId:0,documentId:'doc-a'};
   const emit=(key,arg)=>{for(const fn of events[key] || []) fn(arg);};
   const chrome={
     storage:{local:{get:async()=>({...memory}),set:async value=>Object.assign(memory,value)}},
     tabs:{get:async()=>({...current}),onRemoved:event('removed')},
     webNavigation:{getFrame:async()=>({url:frameUrl || current.url,documentId:current.documentId}),onCommitted:event('commit'),onHistoryStateUpdated:event('spa'),onReferenceFragmentUpdated:event('hash')},
-    cookies:{getAllCookieStores:async()=>[{id:'store-a',tabIds:[7]},{id:'store-other',tabIds:[9]}],getPartitionKey:async()=>({partitionKey:{topLevelSite:'https://quark.cn',hasCrossSiteAncestor:false}}),getAll:async query=>{
+    cookies:{getAllCookieStores:async()=>[{id:'store-a',tabIds:[7]},{id:'store-other',tabIds:[9]}],getPartitionKey:async()=>({partitionKey:{topLevelSite:'https://'+cookieDomain,hasCrossSiteAncestor:false}}),getAll:async query=>{
       reads++;queries.push(query);
-      return [{name:'SID',value:'cookie-secret',domain:'.quark.cn',path:'/api',secure:true,storeId:'store-a',expirationDate:2000000000,...(query.partitionKey?{partitionKey:query.partitionKey}:{})},{name:'BAD',value:'other-cookie',domain:'.attacker.test',path:'/',storeId:'store-a'},{name:'OTHER',value:'other-store-secret',domain:'.quark.cn',path:'/',storeId:'store-other'}];
+      return [{name:'SID',value:'cookie-secret',domain:'.'+cookieDomain,path:'/api',secure:true,storeId:'store-a',expirationDate:2000000000,...(query.partitionKey?{partitionKey:query.partitionKey}:{})},{name:'BAD',value:'other-cookie',domain:'.attacker.test',path:'/',storeId:'store-a'},{name:'OTHER',value:'other-store-secret',domain:'.'+cookieDomain,path:'/',storeId:'store-other'}];
     }},
     scripting:{executeScript:async args=>{scripts.push(args);if(hook) await hook('extract',api);return [{frameId:0,documentId:'doc-a',result:{provider:'quark',sourcePage:args.args[1],files,tokens:{stoken:'token-secret'},share:{shareId:'share-a'}}}];}},
     runtime:{id:'extension-id',onMessage:{addListener(fn){handlers.push(fn);}},connectNative:()=>{
@@ -107,7 +122,7 @@ function browser({running=true,claimed=true,files=[file],error,hook,timeoutMs=20
           let response;
           if(error) response={code:1,message:error};
           else if(message.method==='ping') response={code:0,data:running};
-          else if(message.method==='forward') response={code:0,data:{code:0,data:message.params.path.endsWith('/claim') ? claimed? typeof claimed==='object'?claimed:{request:{id:'request-a',source:{provider:'quark',url:page,shareId:'share-a'},expiresAt:new Date(Date.now()+60000).toISOString()},nonce:'claim-secret'}:null : {sessionId:'session-a',source:{provider:'quark',url:page},files:[file,{id:'unselected',name:'extra.txt',size:7,isDir:false}]}}};
+          else if(message.method==='forward') response={code:0,data:{code:0,data:message.params.path.endsWith('/claim') ? claimed? typeof claimed==='object'?claimed:{request:{id:'request-a',source:{provider,url:source,shareId:'share-a'},expiresAt:new Date(Date.now()+60000).toISOString()},nonce:'claim-secret'}:null : {sessionId:'session-a',source:{provider,url:source},files:[file,{id:'unselected',name:'extra.txt',size:7,isDir:false}]}}};
           else response={code:0};
           for(const callback of callbacks) callback(response);
         });
@@ -154,6 +169,36 @@ test('explicit click wakes and submits selected-only session to non-silent Flutt
 test('empty selection blocks capture and create; passive auth sync can have zero selected files',async()=>{
   const click=browser({files:[]});assert.match((await click.send('NETDISK_CLICK')).error,/勾选/);assert.equal(click.reads,0);assert.equal(click.messages.length,1);
   const passive=browser({files:[]});assert.equal((await passive.send()).state,'synced');
+});
+test('baidu: a claimed share can sync while its folder hash changes and MAIN returns no data',async()=>{
+  const source='https://pan.baidu.com/s/share-a?gopeed_request=request-a';
+  for(const kind of ['hash','spa']) {
+    const b=browser({provider:'baidu',source});
+    b.chrome.scripting.executeScript=async()=>{
+      b.navigate(source+'#list/path=%2F',kind,'doc-a');
+      if(kind==='spa') throw new Error('MAIN extraction unavailable');
+      return [{frameId:0,documentId:'doc-a',result:null}];
+    };
+    assert.deepEqual(await b.send(),{state:'synced',count:0});
+    const capture=b.messages.at(-1).params.data;
+    assert.equal(capture.requestId,'request-a');
+    assert.equal(capture.capture.provider,'baidu');
+    assert.equal(capture.capture.cookies[0].domain,'.baidu.com');
+    assert(!b.messages.some(m=>m.method==='create'));
+  }
+});
+test('baidu: a changed request marker, changed share, or new document cancels login sync',async()=>{
+  const source='https://pan.baidu.com/s/share-a?gopeed_request=request-a';
+  for(const [url,kind,documentId] of [
+    [source.replace('request-a','request-b')+'#list','spa','doc-a'],
+    [source.replace('/share-a','/share-b'),'spa','doc-a'],
+    [source+'#list','commit','doc-b'],
+  ]) {
+    const b=browser({provider:'baidu',source,hook:(stage,api)=>{if(stage==='extract') api.navigate(url,kind,documentId);}});
+    assert.match((await b.send()).error,/来源页面/);
+    assert.equal(b.reads,0);
+    assert(!b.messages.some(m=>m.params?.path==='/api/v1/netdisk/browser/capture'));
+  }
 });
 test('sender identity, top frame, current tab URL, document and site must all match',async()=>{
   for(const change of [{id:'other-extension'},{frameId:1},{documentLifecycle:'cached'},{documentId:'stale-doc'},{url:'https://attacker.test/'},{url:'https://pan.quark.cn/s/other-share'},{tab:{id:99}}]) {

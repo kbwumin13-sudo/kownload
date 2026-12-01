@@ -169,7 +169,9 @@ func (f *Fetcher) BindRunWait(ctx context.Context) func() error {
 // excludes a new Start, then waits without holding Task/Downloader locks.
 // A run that failed before Start has no download writer to join.
 func (f *Fetcher) CaptureRunQuiescence() func(context.Context) error {
+	f.writerChannelsMu.Lock()
 	writers := []<-chan struct{}{f.downloadLoopDone, f.prefetchDoneCh}
+	f.writerChannelsMu.Unlock()
 	return func(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err

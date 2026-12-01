@@ -2,13 +2,16 @@ package netdisk
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"time"
 
+	cloud "github.com/GopeedLab/gopeed/internal/netdisk"
 	"github.com/GopeedLab/gopeed/internal/pathpolicy"
 	httpfetch "github.com/GopeedLab/gopeed/internal/protocol/http"
 	"github.com/GopeedLab/gopeed/internal/transfer"
+	"github.com/GopeedLab/gopeed/pkg/base"
 )
 
 type frozenPath struct {
@@ -178,33 +181,56 @@ func (f *Fetcher) integrityFile() (*os.File, error) {
 	return os.Open(f.meta.SingleFilepath())
 }
 
-// Core invokes this only for its fresh published+Done ACK, before invalidating
-// the same parent run. It never runs for a query, unknown ACK or failed run.
-func (f *Fetcher) PathFreezeSucceeded(ctx context.Context) error {
+// The batch must durably account for the verified output before Core commits
+// Done. Network cleanup is reserved for the published+Done callback.
+func (f *Fetcher) PathFreezeRecordPublished(ctx context.Context) error {
+	req, _, err := f.pathFreezeCompletionRequest(ctx, false)
+	if err != nil {
+		return err
+	}
+	extra, err := parseExtra(req)
+	if err != nil {
+		return err
+	}
+	return f.service.RecordPublishedFile(extra)
+}
+
+func (f *Fetcher) pathFreezeCompletionRequest(ctx context.Context, consume bool) (*base.Request, context.Context, error) {
 	if ctx == nil || ctx.Err() != nil {
-		return transfer.ErrRecoveryStale
+		return nil, nil, transfer.ErrRecoveryStale
 	}
 	binding, lease := f.pathFreeze.Load(), f.recovery.Load()
 	if binding == nil || lease == nil || lease.Context == nil || binding.owner != lease.Token.TaskID || ctx.Done() == nil || ctx.Done() != lease.Context.Done() {
-		return transfer.ErrRecoveryStale
+		return nil, nil, transfer.ErrRecoveryStale
 	}
 	if supplied := transfer.RecoveryLeaseFromContext(ctx); supplied != nil && supplied.Token != lease.Token {
-		return transfer.ErrRecoveryStale
+		return nil, nil, transfer.ErrRecoveryStale
 	}
 	if err := lease.Check(); err != nil {
-		return err
+		return nil, nil, err
 	}
 	ctx = transfer.WithRecoveryLease(ctx, lease)
 	f.mu.Lock()
 	if f.closed || f.running || f.resolving || f.completedOperation == 0 || f.completedOperation != f.operation || f.recovery.Load() != lease {
 		f.mu.Unlock()
-		return transfer.ErrRecoveryStale
+		return nil, nil, transfer.ErrRecoveryStale
 	}
 	req := clone(f.meta.Req)
-	// Consume the one local success callback even when cleanup reports failure.
-	// The durable receipt remains the existing service's retry surface.
-	f.completedOperation = 0
+	if consume {
+		// Remote cleanup may fail after local completion. The durable
+		// receipt remains available for retry.
+		f.completedOperation = 0
+	}
 	f.mu.Unlock()
+	return req, ctx, nil
+}
+
+// Core invokes this only for its fresh published+Done ACK.
+func (f *Fetcher) PathFreezeSucceeded(ctx context.Context) error {
+	req, ctx, err := f.pathFreezeCompletionRequest(ctx, true)
+	if err != nil {
+		return err
+	}
 	extra, err := parseExtra(req)
 	if err != nil {
 		return err
@@ -215,5 +241,12 @@ func (f *Fetcher) PathFreezeSucceeded(ctx context.Context) error {
 	}
 	cleanctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	return f.service.Complete(cleanctx, ctl, req, extra)
+	if err := f.service.Complete(cleanctx, ctl, req, extra); err != nil {
+		var ce *cloud.CleanupError
+		if errors.As(err, &ce) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

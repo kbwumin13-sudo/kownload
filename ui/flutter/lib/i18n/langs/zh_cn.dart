@@ -73,6 +73,10 @@ const zhCN = {
     'taskRecoveryCheckHandoff': '先检查浏览器交接',
     'taskRecoveryCheckDisk': '检查保存目录的权限和可用空间后重试',
     'taskRecoverySyncDriveHint': '在原网盘页面登录同一账号并同步，之后确认继续原任务。',
+    'taskRecoveryVerifyDriveHint':
+        '打开原网盘页面，点击网盘自己的下载按钮，按提示完成验证。回到 kownload 重新同步登录，然后继续原任务。',
+    'taskFailureDriveVerification': '网盘需要浏览器验证',
+    'taskRecoveryOpenDriveShare': '打开原分享页',
     'taskRecoveryMediaHint': '可打开来源站检查登录，或沿用原来源重试。浏览器登录不会同步给现有媒体任务。',
     'taskRecoveryReplaceHint': '获取同一文件的新下载链接，再更新原任务。',
     'taskRecoveryLinkUnavailable': '这个任务的条件不支持安全换链。请检查原来源后重试。',

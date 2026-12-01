@@ -1,10 +1,14 @@
 package netdisk
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/GopeedLab/gopeed/internal/controller"
+	"github.com/GopeedLab/gopeed/pkg/base"
 	model "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
 )
 
@@ -276,6 +280,60 @@ func TestSourceURLPersonalHomeBoundaries(t *testing.T) {
 			claim, err := s.Claim(tc.current, "browser", "chrome", "tab", request.ID)
 			if err != nil || claim != nil {
 				t.Fatalf("unrelated page claimed home request: %+v, %v", claim, err)
+			}
+		})
+	}
+}
+
+func TestPublicListAndPrepareInferShareFromURL(t *testing.T) {
+	for _, tc := range []struct {
+		provider, host, id string
+	}{
+		{"baidu", "pan.baidu.com", "1source"},
+		{"quark", "pan.quark.cn", "source"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			raw := "https://" + tc.host + "/s/" + tc.id + "?pwd=abcd"
+			src := model.Source{URL: raw}
+			p := &accountTestProvider{info: model.ProviderInfo{ID: tc.provider, Hosts: []string{tc.host}}}
+			s := NewService(p)
+			session, err := s.Capture("", "", model.Capture{
+				Provider: tc.provider, SourcePage: raw, InstanceID: "test", ContextID: "test",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, ctl := context.Background(), controller.NewController()
+			req := &base.Request{URL: raw}
+			list, err := s.List(ctx, ctl, req, src, session.SessionID, "")
+			if err != nil || list.Source.ShareID != tc.id || list.Source.Password != "abcd" || list.Files[0].ID != "file-"+tc.id {
+				t.Fatalf("list did not route to the identified share: %v, %v", list, err)
+			}
+			prepare := func(source model.Source, allow bool) (*Prepared, error) {
+				return s.PrepareWithOptions(ctx, ctl, req, source, list.SessionID, list.Files, nil,
+					PrepareOptions{OperationID: "test-operation", AllowTemporaryTransfer: allow})
+			}
+			out, err := prepare(src, false)
+			if err != nil || len(out.Reqs) != 1 {
+				t.Fatalf("prepare = %v, %v", out, err)
+			}
+			extra := out.Reqs[0].Req.Extra.(*model.ReqExtra)
+			if !extra.Deferred || extra.Source.ShareID != tc.id || extra.Source.Password != "abcd" {
+				t.Fatalf("prepared request did not bind the share: %+v", extra)
+			}
+			var typed *Error
+			if _, err = prepare(src, true); !errors.As(err, &typed) || typed.Code != "operation_conflict" {
+				t.Fatalf("changed transfer consent must conflict, got %v", err)
+			}
+			src.ShareID = "other"
+			if _, err = prepare(src, false); !errors.As(err, &typed) || typed.Code != "invalid_source" {
+				t.Fatalf("contradictory public source was accepted: %v", err)
+			}
+			// Old owned-copy requests intentionally kept the page URL while
+			// clearing the sharing ID. Loading them must preserve that intent.
+			legacy, err := s.ValidateSource(model.Source{URL: raw})
+			if err != nil || legacy.ShareID != "" {
+				t.Fatalf("legacy request was reinterpreted: %+v, %v", legacy, err)
 			}
 		})
 	}
