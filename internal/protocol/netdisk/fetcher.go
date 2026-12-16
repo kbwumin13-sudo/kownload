@@ -663,12 +663,21 @@ func (f *Fetcher) syncOptions(child *httpfetch.Fetcher, singleConn bool) error {
 	if opts.Extra == nil {
 		opts.Extra = &httpmodel.OptsExtra{Connections: 16}
 	}
+	// A heavily throttled PCS response can leave most of sixteen streams
+	// idle through the read deadline. Limit live permits, not saved ranges.
+	limit := 0
 	if singleConn {
-		if extra, ok := opts.Extra.(*httpmodel.OptsExtra); ok && extra != nil && extra.Connections > 1 {
-			copied := *extra
-			copied.Connections = 1
-			opts.Extra = &copied
+		limit = 1
+	} else if req := child.Meta().Req; req != nil {
+		if u, err := url.Parse(req.URL); err == nil && u.Scheme == "https" && u.Host == "pcs.baidu.com" &&
+			u.Path == "/rest/2.0/pcs/file" && u.Query().Get("method") == "download" {
+			limit = 2
 		}
+	}
+	if extra, ok := opts.Extra.(*httpmodel.OptsExtra); ok && extra != nil && limit > 0 && (extra.Connections > limit || extra.Connections <= 0) {
+		copied := *extra
+		copied.Connections = limit
+		opts.Extra = &copied
 	}
 	child.Meta().Opts = opts
 	return nil

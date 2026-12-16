@@ -278,6 +278,10 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 			if !baiduCookieAuth(c) {
 				return nil, LoginRequired(p.Info().Name)
 			}
+			if remote := f.Meta["remote_path"]; remote != "" {
+				return p.webFileMetadata(ctx, c, s, f, remote)
+			}
+			// Legacy ID-only recipes do not have a path to validate.
 			sign, timestamp, sigErr := p.webSignature(ctx, c, s, src)
 			if sigErr != nil {
 				return nil, sigErr

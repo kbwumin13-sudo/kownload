@@ -31,17 +31,11 @@ func TestAdaptersBaiduCookiePersonalResolveAndTransferCleanup(t *testing.T) {
 				return adapterJSON(`{"errno":0,"list":[{"fs_id":1000,"isdir":1,"server_filename":"__gopeed_batch","path":"/__gopeed_batch"}]}`), nil
 			}
 			return adapterJSON(`{"errno":0,"list":[{"fs_id":9007199254740993,"server_filename":"f","size":5,"path":"/__gopeed_batch/f"}]}`), nil
-		case "/disk/home":
-			return adapterJSON(`<script>var context={"sign1":"Plaintext","sign3":"Key","timestamp":1700000000};</script>`), nil
-		case "/api/download":
-			if e := r.ParseForm(); e != nil {
-				t.Fatal(e)
+		case "/api/filemetas":
+			if r.URL.Query().Get("target") != `["/__gopeed_batch/f"]` {
+				t.Fatal("wrong copy path")
 			}
-			// Published RC4 vector: Key / Plaintext -> BBF316E8D940AF0AD3.
-			if r.Form.Get("sign") != "u/MW6NlArwrT" || r.Form.Get("fidlist") != "[9007199254740993]" || r.Form.Get("timestamp") != "1700000000" {
-				t.Fatal(r.Form)
-			}
-			return adapterJSON(`{"errno":0,"dlink":[{"fs_id":"other","dlink":"https://cdn.example/incorrect"},{"fs_id":"9007199254740993","dlink":"https://d.baidupcs.com/f"}]}`), nil
+			return adapterJSON(`{"errno":0,"info":[{"fs_id":9007199254740993,"path":"/__gopeed_batch/f","size":5,"isdir":0,"dlink":"https://d.baidupcs.com/f"}]}`), nil
 		case "/api/create":
 			if e := r.ParseForm(); e != nil {
 				t.Fatal(e)
@@ -99,7 +93,7 @@ func TestAdaptersBaiduCookiePersonalResolveAndTransferCleanup(t *testing.T) {
 		t.Fatal(r, e)
 	}
 	d, e := p.Resolve(context.Background(), c, s, src, r.Files[0])
-	if e != nil || d.URL != "https://d.baidupcs.com/f" || d.File.ID != "9007199254740993" {
+	if e != nil || d.URL != "https://pcs.baidu.com/rest/2.0/pcs/file?app_id=250528&method=download&path=%2F__gopeed_batch%2Ff" || d.File.ID != "9007199254740993" {
 		t.Fatal(d, e)
 	}
 	if e = p.Cleanup(context.Background(), c, s, r); e != nil {

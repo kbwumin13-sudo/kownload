@@ -20,7 +20,7 @@ func baiduSignatureSession() *Session {
 	return s
 }
 
-func TestBaiduSignatureCurrentAPIResolveIdentityAndSecrets(t *testing.T) {
+func TestBaiduSignatureIDOnlyResolveIdentityAndSecrets(t *testing.T) {
 	for _, timestamp := range []string{`1700000000`, `"1700000000"`} {
 		t.Run(timestamp, func(t *testing.T) {
 			p := adapterProvider(t, "baidu")
@@ -28,7 +28,7 @@ func TestBaiduSignatureCurrentAPIResolveIdentityAndSecrets(t *testing.T) {
 			before, _ := json.Marshal(s)
 			// A retained share URL must not change personal-file identity.
 			src := model.Source{Provider: "baidu", URL: "https://pan.baidu.com/s/1history?pwd=mock-private-password"}
-			f := model.File{ID: "9007199254740993", Name: "f", Path: "nested", Size: 15360, Meta: map[string]string{"sign": "mock-private-sign", "remote_path": "/nested/f"}}
+			f := model.File{ID: "9007199254740993", Name: "f", Path: "nested", Size: 15360, Meta: map[string]string{"sign": "mock-private-sign"}}
 			paths := []string{}
 			c := adapterClient(p, s, func(r *http.Request) (*http.Response, error) {
 				paths = append(paths, r.URL.Path)

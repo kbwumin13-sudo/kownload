@@ -53,6 +53,9 @@ func (p *baiduProvider) ownedOriginal(ctx context.Context, c *APIClient, ss *Ses
 	if !path.IsAbs(remote) || path.Clean(remote) != remote || path.Base(remote) != f.Name {
 		return nil, mismatch
 	}
+	if sessionValue(ss, "access_token", "accessToken", "baidu_access_token") == "" && baiduCookieAuth(c) {
+		return p.webFileMetadata(ctx, c, ss, f, remote)
+	}
 	personal := model.Source{Provider: "baidu", URL: "https://pan.baidu.com/disk/home", ParentID: path.Dir(remote)}
 	cursor := ""
 	for page := 0; page < 100; page++ {
