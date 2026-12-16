@@ -158,3 +158,48 @@ func TestAPICooldownWaitEndsWithContext(t *testing.T) {
 		t.Fatalf("cancelled wait must end promptly without a request: calls=%d", calls.Load())
 	}
 }
+
+func TestTruncatedDriveResponsesRetryReadsButNeverWrites(t *testing.T) {
+	for _, kind := range []string{"json", "form", "mutation", "malformed", "cancelled"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			p := adapterProvider(t, "baidu")
+			c := adapterClient(p, adapterSession("baidu"), func(r *http.Request) (*http.Response, error) {
+				calls++
+				if kind == "malformed" {
+					return adapterJSON("not-json"), nil
+				}
+				if kind == "cancelled" {
+					cancel()
+				}
+				if calls == 1 {
+					return adapterJSON(`{"errno":0,"list":[`), nil
+				}
+				return adapterJSON(`{"errno":0,"list":[]}`), nil
+			})
+			read := func() (object, error) {
+				if kind == "json" || kind == "malformed" {
+					return apiJSON(ctx, c, "GET", "https://pan.baidu.com/api/list", nil, nil)
+				}
+				return apiForm(ctx, c, "https://pan.baidu.com/share/wxlist", nil, nil)
+			}
+			if kind == "mutation" {
+				_, err := apiForm(ctx, c, "https://pan.baidu.com/share/transfer", nil, nil)
+				if err == nil || calls != 1 {
+					t.Fatal("write was replayed")
+				}
+				return
+			}
+			_, err := retryProviderRead(ctx, read)
+			if kind == "malformed" || kind == "cancelled" {
+				if err == nil || calls != 1 {
+					t.Fatal("invalid response or cancellation was retried")
+				}
+			} else if err != nil || calls != 2 {
+				t.Fatal("truncated read did not recover", calls, err)
+			}
+		})
+	}
+}

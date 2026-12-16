@@ -104,6 +104,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('drive failures override a stale child response and identify the next action', () {
+    for (final entry in {
+      '网盘需要转存许可': TaskFailure.driveConsent,
+      '网盘空间或流量不足': TaskFailure.driveQuota,
+      '网盘转存待核对': TaskFailure.driveReceipt,
+      '网盘来源已变化': TaskFailure.driveChanged,
+      '网盘自动重试已用完': TaskFailure.driveRetry,
+      '网盘连接中断': TaskFailure.network,
+      '网盘需要浏览器验证': TaskFailure.driveVerification,
+      '等待网盘接口冷却': TaskFailure.cooldown,
+    }.entries) {
+      final stats = TaskStats.fromJson({
+        'phase': entry.key,
+        'http': {'lastError': 'HTTP 403'}
+      });
+      expect(taskFailure(stats), entry.value);
+    }
+  });
+
   test('only an eligible task can replace its URL or resync drive login', () {
     expect(canReplaceTaskLink(sample(), null), isTrue);
     expect(canReplaceTaskLink(sample()..sourceFrozen = true, null), isFalse);

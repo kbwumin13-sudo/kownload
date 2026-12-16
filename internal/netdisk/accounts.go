@@ -130,10 +130,17 @@ func (s *Service) SetAccountTransferPolicy(id string, allow bool) (*model.Accoun
 	if target == nil {
 		return nil, Fail("not_found", "网盘账号连接不存在")
 	}
+	if allow && (!target.IdentityVerified || target.AccountID == "" || target.Status != AccountStatusActive || target.AuthMode != AuthModePersistent) {
+		return nil, Fail("transfer_identity_required", "请先连接并验证这个账号，再保存转存偏好")
+	}
+	// Do not upgrade legacy capture flags into a preselected download choice.
+	prevDefault := target.TransferDefault
+	target.TransferDefault = allow
 	prevAllow, prevUpdated := target.AllowAutoTransfer, target.UpdatedAt
 	target.AllowAutoTransfer = allow
 	target.UpdatedAt = time.Now()
 	if err := s.persistLocked(); err != nil {
+		target.TransferDefault = prevDefault
 		target.AllowAutoTransfer, target.UpdatedAt = prevAllow, prevUpdated
 		return nil, err
 	}
@@ -457,7 +464,7 @@ func (s *Service) loadAccountCredentials(ctx context.Context, connID string) (*s
 			current.LastError = "keychain_locked"
 			current.UpdatedAt = time.Now()
 			_ = s.persistLocked()
-			return nil, clone(current), Fail("keychain_locked", "macOS 钥匙串已锁定，请解锁后继续下载")
+			return nil, clone(current), Fail("keychain_locked", "无法读取已保存的登录，请解锁钥匙串或重新连接网盘账号")
 		}
 		if errors.Is(err, ErrSecretNotFound) {
 			current.Status = AccountStatusRevoked

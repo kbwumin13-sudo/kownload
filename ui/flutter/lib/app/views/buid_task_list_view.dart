@@ -562,7 +562,8 @@ class BuildTaskListView extends GetView {
         MenuItem(
           icon: const Icon(Icons.login),
           label: Text('taskRecoverySyncDrive'.tr),
-          enabled: macList?.recovery.blocksWrite(task) != true,
+          enabled: macList?.recovery.blocksWrite(task) != true &&
+              !hasUnconfirmedHttpRetry(task),
           onSelected: (_) => openTaskLogin(task),
         ),
       const MenuDivider(),
@@ -822,6 +823,17 @@ class BuildTaskListView extends GetView {
                               color: colors.danger,
                               onPressed: openRecovery,
                             ),
+                          if (task.status == Status.error && canSyncTaskLogin(task))
+                            rowAction(
+                              tooltip: 'taskRecoverySyncDrive'.tr,
+                              symbol: 'person.crop.circle',
+                              fallback: CupertinoIcons.person_crop_circle,
+                              color: colors.secondary,
+                              onPressed: list.recovery.blocksWrite(task) ||
+                                      hasUnconfirmedHttpRetry(task)
+                                  ? null
+                                  : () => openTaskLogin(task),
+                            ),
                           if (isDone())
                             rowAction(
                               tooltip: 'downloadPath'.tr,
@@ -830,7 +842,8 @@ class BuildTaskListView extends GetView {
                               color: colors.secondary,
                               onPressed: task.explorer,
                             )
-                          else if (task.protocol == Protocol.http &&
+                          else if ((task.protocol == Protocol.http ||
+                                  task.protocol == Protocol.netdisk) &&
                               task.status == Status.error &&
                               task.handoff?.blocked != true)
                             HttpTaskRetryButton(
@@ -847,30 +860,18 @@ class BuildTaskListView extends GetView {
                                     showMessage('httpRetry'.tr, message))
                           else if (task.status == Status.error &&
                               task.handoff?.blocked != true &&
-                              (task.protocol == Protocol.media ||
-                                  task.protocol == Protocol.netdisk))
+                              task.protocol == Protocol.media)
                             rowAction(
-                              tooltip: (canSyncTaskLogin(task)
-                                      ? 'taskRecoverySyncDrive'
-                                      : 'httpRetry')
-                                  .tr,
-                              symbol: canSyncTaskLogin(task)
-                                  ? 'person.crop.circle'
-                                  : 'arrow.clockwise',
-                              fallback: canSyncTaskLogin(task)
-                                  ? CupertinoIcons.person_crop_circle
-                                  : CupertinoIcons.arrow_clockwise,
+                              tooltip: 'httpRetry'.tr,
+                              symbol: 'arrow.clockwise',
+                              fallback: CupertinoIcons.arrow_clockwise,
                               color: colors.secondary,
                               onPressed: list.recovery.blocksWrite(task)
                                   ? null
                                   : () {
                                       MacPanel.haptic('alignment');
-                                      if (canSyncTaskLogin(task)) {
-                                        openTaskLogin(task);
-                                      } else {
-                                        continueFailedTask(task, list.recovery,
-                                            taskListController.getTasksState);
-                                      }
+                                      continueFailedTask(task, list.recovery,
+                                          taskListController.getTasksState);
                                     },
                             )
                           else
@@ -1145,7 +1146,8 @@ class BuildTaskListView extends GetView {
                                   }
                                 },
                               )
-                            else if (task.protocol == Protocol.http &&
+                            else if ((task.protocol == Protocol.http ||
+                                    task.protocol == Protocol.netdisk) &&
                                 task.status == Status.error &&
                                 task.handoff?.blocked != true)
                               HttpTaskRetryButton(

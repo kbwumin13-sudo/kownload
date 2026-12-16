@@ -325,7 +325,8 @@ func (c *APIClient) Do(ctx context.Context, method, raw string, body []byte, hea
 		if res.StatusCode == http.StatusUnauthorized {
 			return nil, Fail("expired", "网盘登录已失效，请重新同步浏览器")
 		}
-		if res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout {
+		if res.StatusCode == http.StatusRequestTimeout || res.StatusCode == http.StatusInternalServerError ||
+			res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout {
 			return nil, &Error{Code: "network_error", Message: fmt.Sprintf("网盘网关暂时无法响应（HTTP %d），请稍后重试", res.StatusCode), cause: errTransientAPI}
 		}
 		return nil, Fail("api_error", fmt.Sprintf("网盘接口返回 HTTP %d", res.StatusCode))
@@ -347,6 +348,19 @@ func checkRecoveryContext(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Headers can arrive successfully before the body is interrupted. Mark
+// transport truncation for the read-only retry wrapper, never replay at
+// the HTTP layer where a POST may already have caused a remote mutation.
+func providerBodyError(err error) error {
+	var network net.Error
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		(errors.As(err, &network) && network.Timeout()) {
+		return &Error{Code: "network_error", Message: "网盘响应中断，请稍后重试", cause: errTransientAPI}
+	}
+	return Fail("invalid_response", "网盘接口返回了无法识别的数据")
+}
+
 func (c *APIClient) JSON(ctx context.Context, method, raw string, body any, headers map[string]string, out any) error {
 	var data []byte
 	var err error
@@ -366,7 +380,7 @@ func (c *APIClient) JSON(ctx context.Context, method, raw string, body any, head
 	}
 	defer r.Body.Close()
 	if err = json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(out); err != nil {
-		return Fail("invalid_response", "网盘接口返回了无法识别的数据")
+		return providerBodyError(err)
 	}
 	return nil
 }
@@ -380,7 +394,10 @@ func (c *APIClient) Form(ctx context.Context, raw string, body url.Values, heade
 		return err
 	}
 	defer r.Body.Close()
-	return json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(out)
+	if err = json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(out); err != nil {
+		return providerBodyError(err)
+	}
+	return nil
 }
 func (c *APIClient) Text(ctx context.Context, method, raw string, body []byte, headers map[string]string) (string, error) {
 	r, err := c.Do(ctx, method, raw, body, headers)
@@ -389,5 +406,8 @@ func (c *APIClient) Text(ctx context.Context, method, raw string, body []byte, h
 	}
 	defer r.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	return string(b), err
+	if err != nil {
+		return "", providerBodyError(err)
+	}
+	return string(b), nil
 }

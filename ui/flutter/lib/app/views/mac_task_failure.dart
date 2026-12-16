@@ -21,6 +21,11 @@ enum TaskFailure {
   expired('taskFailureExpired'),
   access('taskFailureAccess'),
   driveVerification('taskFailureDriveVerification'),
+  driveConsent('taskFailureDriveConsent'),
+  driveQuota('taskFailureDriveQuota'),
+  driveReceipt('taskFailureDriveReceipt'),
+  driveChanged('taskFailureDriveChanged'),
+  driveRetry('taskFailureDriveRetry'),
   invalidLink('taskFailureInvalidLink'),
   cooldown('taskFailureCooldown'),
   unsafeResume('taskFailureUnsafeResume'),
@@ -35,6 +40,19 @@ enum TaskFailure {
 /// Diagnostics can contain request URLs, headers and provider messages. Only
 /// fixed categories cross into the task row or recovery dialog.
 TaskFailure taskFailure(TaskStats? stats, {bool afterRecovery = false}) {
+  final phase = stats?.netdiskPhase ?? stats?.phase;
+  // A fresh provider failure takes precedence over an old HTTP child's error.
+  switch (phase) {
+    case '网盘需要浏览器验证': return TaskFailure.driveVerification;
+    case '网盘需要转存许可': return TaskFailure.driveConsent;
+    case '网盘空间或流量不足': return TaskFailure.driveQuota;
+    case '网盘转存待核对': return TaskFailure.driveReceipt;
+    case '网盘来源已变化': return TaskFailure.driveChanged;
+    case '网盘需要重新连接': return TaskFailure.access;
+    case '网盘连接中断': return TaskFailure.network;
+    case '网盘自动重试已用完': return TaskFailure.driveRetry;
+    case '等待网盘接口冷却': return TaskFailure.cooldown;
+  }
   final reason = stats?.lastError?.toLowerCase() ?? '';
   if (stats?.cooldownUntil?.isAfter(DateTime.now()) == true ||
       stats?.coolingDown == true ||
@@ -58,9 +76,6 @@ TaskFailure taskFailure(TaskStats? stats, {bool afterRecovery = false}) {
       reason.contains('过期') ||
       _statusIn(reason, '410')) {
     return afterRecovery ? TaskFailure.invalidLink : TaskFailure.expired;
-  }
-  if (stats?.phase == '网盘需要浏览器验证' || stats?.netdiskPhase == '网盘需要浏览器验证') {
-    return TaskFailure.driveVerification;
   }
   if (_statusIn(reason, '401|403') ||
       reason.contains('login_required') ||
@@ -166,6 +181,16 @@ String _nextStep(Task task, TaskFailure failure, TaskStats? stats) {
   if (failure == TaskFailure.driveVerification) {
     return 'taskRecoveryVerifyDriveHint'.tr;
   }
+  if (failure == TaskFailure.driveConsent) {
+    final extra = task.meta.req.extra;
+    return extra is Map && extra['provider'] == 'baidu'
+        ? 'taskRecoveryDriveConsent'.tr
+        : 'taskRecoveryDriveNewConsent'.tr;
+  }
+  if (failure == TaskFailure.driveQuota) return 'taskRecoveryDriveQuota'.tr;
+  if (failure == TaskFailure.driveReceipt) return 'taskRecoveryDriveReceipt'.tr;
+  if (failure == TaskFailure.driveChanged) return 'taskRecoveryDriveChanged'.tr;
+  if (failure == TaskFailure.driveRetry) return 'taskRecoveryDriveRetry'.tr;
   if (failure != TaskFailure.network && canSyncTaskLogin(task)) {
     return 'taskRecoverySyncDriveHint'.tr;
   }
@@ -466,16 +491,23 @@ class _TaskRecoveryDialogState extends State<_TaskRecoveryDialog> {
                               ? 'taskRecoveryOpenDriveShare'
                               : 'taskRecoveryOpenSite')
                           .tr)),
-                if (current != null &&
-                    task.protocol == Protocol.netdisk &&
-                    failure == TaskFailure.network)
-                  TextButton(
-                      onPressed: locked
-                          ? null
-                          : () => continueFailedTask(
-                              current, widget.feedback, widget.refresh),
-                      child: Text('httpRetry'.tr)),
-                if (current != null && canSyncTaskLogin(current))
+                if (current != null && task.protocol == Protocol.netdisk &&
+                    current.status == Status.error &&
+                    (failure == TaskFailure.network ||
+                     failure == TaskFailure.driveRetry))
+                  HttpTaskRetryButton(
+                    task: current,
+                    feedback: widget.feedback,
+                    legacyContinue: () => continueTask(current.id,
+                        distinguishRejection: true),
+                    refresh: widget.refresh,
+                    notice: (message) => MacPanel.notice.value = message,
+                  ),
+                if (current != null && canSyncTaskLogin(current) &&
+                    !hasUnconfirmedHttpRetry(current) &&
+                    !const {TaskFailure.driveQuota, TaskFailure.driveReceipt,
+                        TaskFailure.driveChanged, TaskFailure.driveRetry,
+                        TaskFailure.network}.contains(failure))
                   FilledButton(
                       onPressed: locked
                           ? null

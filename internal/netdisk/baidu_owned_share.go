@@ -20,7 +20,7 @@ func (p *baiduProvider) ownedOriginal(ctx context.Context, c *APIClient, ss *Ses
 	remote := f.Meta["remote_path"]
 	// Browser handoffs can supply a selected file without its server path.
 	// Recover that path only from the same share and exact file ID.
-	if owner == "" || remote == "" {
+	if owner == "" || (remote == "" && !baiduCookieAuth(c)) {
 		fresh := &Session{}
 		root := src
 		root.ParentID = ""
@@ -49,12 +49,12 @@ func (p *baiduProvider) ownedOriginal(ctx context.Context, c *APIClient, ss *Ses
 	if owner != account {
 		return nil, nil
 	}
+	if sessionValue(ss, "access_token", "accessToken", "baidu_access_token") == "" && baiduCookieAuth(c) {
+		return p.webFileMetadata(ctx, c, ss, f, remote)
+	}
 	mismatch := Fail("file_mismatch", "这是当前账号的百度分享，但未能核对个人盘原文件，请刷新文件列表后重试")
 	if !path.IsAbs(remote) || path.Clean(remote) != remote || path.Base(remote) != f.Name {
 		return nil, mismatch
-	}
-	if sessionValue(ss, "access_token", "accessToken", "baidu_access_token") == "" && baiduCookieAuth(c) {
-		return p.webFileMetadata(ctx, c, ss, f, remote)
 	}
 	personal := model.Source{Provider: "baidu", URL: "https://pan.baidu.com/disk/home", ParentID: path.Dir(remote)}
 	cursor := ""

@@ -3031,7 +3031,7 @@ class CreateViewState extends State<CreateView> {
               ])),
           const SizedBox(width: 10),
           SizedBox(
-              width: failed ? 58 : 32,
+              width: failed && canSyncTaskLogin(task) ? 86 : failed ? 58 : 32,
               child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 if (failed)
                   _panelIcon(
@@ -3044,6 +3044,15 @@ class CreateViewState extends State<CreateView> {
                             (current) => current.id == task.id));
                     if (mounted) setState(() {});
                   }),
+                if (failed && canSyncTaskLogin(task))
+                  _panelIcon(
+                    c,
+                    CupertinoIcons.person_crop_circle,
+                    'taskRecoverySyncDrive'.tr,
+                    list.recovery.blocksWrite(task) || hasUnconfirmedHttpRetry(task)
+                        ? null
+                        : () => openTaskLogin(task),
+                  ),
                 if (task.handoff?.blocked == true)
                   _panelIcon(c, CupertinoIcons.arrow_clockwise, '检查交接',
                       () async {
@@ -3070,7 +3079,8 @@ class CreateViewState extends State<CreateView> {
                             ? c.success
                             : c.secondary),
                   )
-                else if (failed && task.protocol == Protocol.http)
+                else if (failed && (task.protocol == Protocol.http ||
+                    task.protocol == Protocol.netdisk))
                   HttpTaskRetryButton(
                       key: ValueKey('retry-${task.id}'),
                       task: task,
@@ -3083,18 +3093,7 @@ class CreateViewState extends State<CreateView> {
                         await list.getTasksState();
                       },
                       notice: (message) => MacPanel.notice.value = message)
-                else if (failed && canSyncTaskLogin(task))
-                  _panelIcon(
-                    c,
-                    CupertinoIcons.person_crop_circle,
-                    'taskRecoverySyncDrive'.tr,
-                    list.recovery.blocksWrite(task)
-                        ? null
-                        : () => openTaskLogin(task),
-                  )
-                else if (failed &&
-                    (task.protocol == Protocol.media ||
-                        task.protocol == Protocol.netdisk))
+                else if (failed && task.protocol == Protocol.media)
                   _panelIcon(
                     c,
                     CupertinoIcons.arrow_clockwise,

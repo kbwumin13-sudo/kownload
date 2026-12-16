@@ -859,6 +859,11 @@ func (s *Service) ListWithAccount(ctx context.Context, ctl *controller.Controlle
 		l.AccountStatus = conn.Status
 		l.AccountRemembered = conn.AuthMode == AuthModePersistent
 		l.AllowAutoTransfer = conn.AllowAutoTransfer
+		if src.ShareID != "" && conn.ID == ss.AccountConnectionID && conn.AuthRevision == ss.AuthRevision && conn.IdentityVerified && ss.IdentityVerified &&
+			conn.Status == AccountStatusActive && conn.AuthMode == AuthModePersistent && conn.AccountID != "" && conn.AccountID == ss.Capture.AccountID && !l.OwnedShare {
+			choice := conn.TransferDefault
+			l.TransferDefault = &choice
+		}
 	}
 	s.rememberSessionCache(ss, src)
 	return l, nil
@@ -936,6 +941,21 @@ func (s *Service) PrepareWithOptions(ctx context.Context, ctl *controller.Contro
 	var ss *Session
 	if sessionID != "" {
 		ss, err = s.session(src.Provider, sessionID, "")
+		// A preview can outlive its in-memory session. Restore only the
+		// explicitly bound account, never the current provider default.
+		if err != nil && prepOpts.AccountConnectionID != "" {
+			s.mu.Lock()
+			prior := s.sessions[sessionID]
+			compatible := prior == nil || (prior.Capture.Provider == src.Provider && prior.AccountConnectionID == prepOpts.AccountConnectionID)
+			s.mu.Unlock()
+			if !compatible {
+				return nil, Fail("account_mismatch", "原会话与所选账号不一致，请重新选择")
+			}
+			ss, _, err = s.openAccountSession(ctx, src.Provider, prepOpts.AccountConnectionID, src.URL)
+			if err == nil && (ss == nil || !ss.IdentityVerified) {
+				return nil, LoginRequired(src.Provider)
+			}
+		}
 	} else if prepOpts.AccountConnectionID != "" {
 		ss, _, err = s.openAccountSession(ctx, src.Provider, prepOpts.AccountConnectionID, src.URL)
 	} else {

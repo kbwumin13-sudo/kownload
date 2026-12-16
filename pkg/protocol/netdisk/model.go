@@ -61,6 +61,8 @@ type ReqExtra struct {
 }
 
 type Listing struct {
+	TransferDefault     *bool  `json:"transferDefault,omitempty"`
+	OwnedShare          bool   `json:"ownedShare,omitempty"`
 	Source              Source `json:"source"`
 	SessionID           string `json:"sessionId,omitempty"`
 	Files               []File `json:"files"`
@@ -98,6 +100,7 @@ type ProviderInfo struct {
 // drive account. Reusable credentials are stored separately in the platform
 // secret store under SecretRef and never written to ordinary database state.
 type AccountConnection struct {
+	TransferDefault   bool      `json:"transferDefault,omitempty"`
 	Version           int       `json:"version"`
 	ID                string    `json:"id"`
 	Provider          string    `json:"provider"`

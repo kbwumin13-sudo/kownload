@@ -76,7 +76,9 @@ class _NetdiskViewState extends State<NetdiskView> {
       if (!_active ||
           _locked ||
           generation != _generation ||
-          revision != _pathRevision) return;
+          revision != _pathRevision) {
+        return;
+      }
       setState(() {
         _path.text = path;
         _pathIntent = PathIntent(path: path, origin: PathOrigin.userSelected);
@@ -132,7 +134,23 @@ class _NetdiskViewState extends State<NetdiskView> {
   late bool _supportsTemporaryTransfer =
       const {'baidu', 'quark'}.contains(widget.input.source.provider);
   bool _allowTemporaryTransfer = false;
-  String _accountConnectionId = '';
+  bool? _transferDefault;
+  bool _ownedShare = false;
+  bool _savingChoice = false;
+  bool _choiceEdited = false;
+  NetdiskAccountConnection? _repairAccount;
+
+  bool get _showTransferChoice =>
+      !_resumeOnly && !_reconnectOnly && !_ownedShare &&
+      _source.shareId.isNotEmpty && _sessionId.isNotEmpty &&
+      _selected.isNotEmpty && _supportsTemporaryTransfer;
+
+  late String _accountConnectionId = widget.input.accountConnectionId;
+  String? get _reconnectId =>
+      (widget.reconnectAccount ?? _repairAccount)?.id ??
+      (_resumeOnly && _source.provider == 'baidu' &&
+          widget.input.accountConnectionId.isNotEmpty
+          ? widget.input.accountConnectionId : null);
   String _accountDisplayName = '';
   String _accountStatus = '';
   bool _accountRemembered = false;
@@ -146,6 +164,7 @@ class _NetdiskViewState extends State<NetdiskView> {
   bool get _reconnectOnly => widget.reconnectAccount != null;
   bool get _locked =>
       _loading ||
+      _savingChoice ||
       _waiting ||
       _submitting ||
       _preparedBatch != null ||
@@ -179,6 +198,8 @@ class _NetdiskViewState extends State<NetdiskView> {
         'login_required',
         'expired',
         'password_required',
+        'keychain_locked',
+        'account_changed',
         'verification_required'
       }.contains(error.reasonCode);
 
@@ -230,6 +251,12 @@ class _NetdiskViewState extends State<NetdiskView> {
         if (includeProfiles) {
           _browser ??= browsers.where((b) => b.profiles.isNotEmpty).firstOrNull;
         }
+        final preferred = (_repairAccount ?? widget.reconnectAccount)
+            ?.preferredBrowser.toLowerCase();
+        if (_browser == null && preferred != null && preferred.isNotEmpty) {
+          _browser = browsers.where((b) =>
+              b.name.toLowerCase().contains(preferred)).firstOrNull;
+        }
         _browser ??= browsers.firstOrNull;
         if (includeProfiles) {
           for (final profile
@@ -271,7 +298,7 @@ class _NetdiskViewState extends State<NetdiskView> {
   Future<void> _showTransfers() async {
     try {
       final records = await _api.transfers();
-      if (!_active) return;
+      if (!mounted || _closed) return;
       await showDialog<void>(
           context: context,
           builder: (dialogContext) => StatefulBuilder(
@@ -377,6 +404,81 @@ class _NetdiskViewState extends State<NetdiskView> {
     }
   }
 
+  Future<void> _saveTransferChoice(bool allow) async {
+    if (_locked || _transferDefault == null || _accountConnectionId.isEmpty) return;
+    final id = _accountConnectionId;
+    setState(() {
+      _savingChoice = true;
+      _error = null;
+    });
+    try {
+      final saved = await _api.setAccountTransferPolicy(id, allow);
+      if (!_active || id != _accountConnectionId) return;
+      if (saved.id != id || saved.provider != _source.provider ||
+          saved.transferDefault != allow) {
+        throw const NetdiskException('未确认账号偏好，请刷新列表。', 'account_changed');
+      }
+      setState(() => _transferDefault = allow);
+    } catch (e) {
+      if (_active) setState(() => _error = '未能确认默认设置，请刷新列表后重试。');
+    } finally {
+      if (_active) setState(() => _savingChoice = false);
+    }
+  }
+
+  // Only retry a read and only on the exact saved connection. A prepared
+  // operation is never replayed here.
+  Future<NetdiskListing> _readListing(NetdiskSource source, String cursor) async {
+    final id = _accountConnectionId;
+    final session = _sessionId;
+    Future<NetdiskListing> read(String sessionId) => _api.list(
+        source, sessionId, cursor: cursor,
+        accountConnectionId: id.isEmpty ? null : id, proxy: widget.proxy);
+    try {
+      return await read(session);
+    } on NetdiskException catch (e) {
+      if (!_active || session.isEmpty || id.isEmpty || !_accountRemembered ||
+          !const {'expired', 'login_required'}.contains(e.reasonCode)) {
+        rethrow;
+      }
+      final fresh = await read('');
+      if (fresh.accountConnectionId != id || fresh.sessionId.isEmpty) {
+        throw const NetdiskException('未能恢复原账号，请重新连接。', 'account_changed');
+      }
+      return fresh;
+    }
+  }
+
+  Future<void> _offerLoginRepair(Object error, int generation) async {
+    if (!_active || generation != _generation) return;
+    NetdiskAccountConnection? account;
+    if (_supportsPersistentAccount && error is NetdiskException &&
+        const {'keychain_locked', 'expired', 'login_required', 'account_changed'}
+            .contains(error.reasonCode)) {
+      try {
+        final accounts = (await _api.accounts())
+            .where((a) => a.provider == _source.provider).toList();
+        final matches = accounts.where((a) => _accountConnectionId.isNotEmpty
+            ? a.id == _accountConnectionId
+            : a.isDefault || accounts.length == 1).toList();
+        if (matches.length == 1 && matches.single.identityVerified) {
+          account = matches.single;
+        }
+      } catch (_) {
+        // Browser sign-in remains available on older services.
+      }
+    }
+    if (!_active || generation != _generation) return;
+    setState(() {
+      _repairAccount = account;
+      if (account != null) {
+        final name = account.displayName.isEmpty ? '原账号' : account.displayName;
+        _error = '请重新连接「$name」。已选文件和保存位置会保留。';
+      }
+    });
+    _openBrowserSetup();
+  }
+
   Future<void> _load(
       {String cursor = '',
       NetdiskSource? directory,
@@ -391,8 +493,7 @@ class _NetdiskViewState extends State<NetdiskView> {
       _error = null;
     });
     try {
-      final listing = await _api.list(source, _sessionId,
-          cursor: cursor, proxy: widget.proxy);
+      final listing = await _readListing(source, cursor);
       if (!_active || generation != _generation) return;
       if (listing.source.provider != source.provider ||
           (source.shareId.isNotEmpty &&
@@ -407,6 +508,19 @@ class _NetdiskViewState extends State<NetdiskView> {
           } else {
             _directories.add((_source, _title));
           }
+        }
+        final sameLogin = _accountConnectionId.isNotEmpty
+            ? _accountConnectionId == listing.accountConnectionId
+            : _sessionId.isNotEmpty && _sessionId == listing.sessionId;
+        if (!sameLogin) _choiceEdited = false;
+        _ownedShare = listing.ownedShare;
+        _transferDefault = listing.accountRemembered &&
+                listing.accountStatus == 'active' &&
+                listing.accountConnectionId.isNotEmpty
+            ? listing.transferDefault
+            : null;
+        if (!_choiceEdited || _ownedShare) {
+          _allowTemporaryTransfer = !_ownedShare && _transferDefault == true;
         }
         _source = listing.source;
         if (listing.sessionId.isNotEmpty) _sessionId = listing.sessionId;
@@ -466,7 +580,7 @@ class _NetdiskViewState extends State<NetdiskView> {
               ? null
               : _message(e);
         });
-        if (needsSync) _openBrowserSetup();
+        if (needsSync) await _offerLoginRepair(e, generation);
       }
     } finally {
       if (_active && generation == _generation) {
@@ -535,11 +649,12 @@ class _NetdiskViewState extends State<NetdiskView> {
       // this source on its original page and binds its own instance/context.
       final remember = !_resumeOnly &&
           !_reconnectOnly &&
+          _repairAccount == null &&
           _supportsPersistentAccount &&
           _rememberAccount;
       final request = await _api.requestBrowser(_source,
           rememberAccount: remember,
-          reconnectAccountId: widget.reconnectAccount?.id);
+          reconnectAccountId: _reconnectId);
       if (!_active || generation != _generation) {
         await _api.cancelBrowser(request.id);
         return;
@@ -584,6 +699,12 @@ class _NetdiskViewState extends State<NetdiskView> {
       if (!_active || generation != _generation) return;
       _pollFailures = 0;
       if (request.state == 'ready' && request.sessionId.isNotEmpty) {
+        if (!_reconnectOnly && _reconnectId != null &&
+            request.accountConnectionId != _reconnectId) {
+          _stopWaiting();
+          setState(() => _error = '浏览器未连接原账号，请切换账号后重试。');
+          return;
+        }
         if (widget.reconnectAccount case final account?) {
           if (request.accountConnectionId == account.id) {
             _close(true);
@@ -594,6 +715,10 @@ class _NetdiskViewState extends State<NetdiskView> {
           return;
         }
         setState(() {
+          _repairAccount = null;
+          _choiceEdited = false;
+          _transferDefault = null;
+          _ownedShare = false;
           // Consent belongs to the current selection and login only.
           _allowTemporaryTransfer = false;
           _accountConnectionId = '';
@@ -693,10 +818,11 @@ class _NetdiskViewState extends State<NetdiskView> {
             ? renderPathPlaceholders(_path.text.trim())
             : _pathIntent.path;
       final selectedFiles = _selected.values.toList();
+      final allowTransfer = _showTransferChoice && _allowTemporaryTransfer;
       final signature = jsonEncode([
         _source.toJson(), _sessionId, _accountConnectionId,
         opts.toJson(), selectedFiles.map((f) => f.toJson()).toList(),
-        _allowTemporaryTransfer,
+        allowTransfer,
       ]);
       if (_prepareOperationId == null || _prepareSignature != signature) {
         final random = math.Random.secure();
@@ -710,7 +836,7 @@ class _NetdiskViewState extends State<NetdiskView> {
           _source, _sessionId, selectedFiles, opts,
           operationId: _prepareOperationId,
           accountConnectionId: _accountConnectionId,
-          allowTemporaryTransfer: _allowTemporaryTransfer,
+          allowTemporaryTransfer: allowTransfer,
           proxy: widget.proxy);
       if (prepared.operationId != _prepareOperationId) {
         throw const NetdiskException(
@@ -744,8 +870,12 @@ class _NetdiskViewState extends State<NetdiskView> {
             : _message(e);
       });
       if (_preparedBatch == null && _needsBrowserSync(e)) {
-        setState(() => _sessionId = '');
-        _openBrowserSetup();
+        setState(() {
+          _sessionId = '';
+          _allowTemporaryTransfer = false;
+          _choiceEdited = false;
+        });
+        await _offerLoginRepair(e, _generation);
       }
     }
   }
@@ -771,11 +901,12 @@ class _NetdiskViewState extends State<NetdiskView> {
       setState(() => _submitting = false);
       _close(true);
     } catch (error) {
-      if (_active)
+      if (_active) {
         setState(() {
           _submitting = false;
           _error = '${_message(error)}\n${'queryOriginalBatch'.tr}';
         });
+      }
     }
   }
 
@@ -939,6 +1070,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                       if (_showBrowserSetup &&
                           !_resumeOnly &&
                           !_reconnectOnly &&
+                          _repairAccount == null &&
                           _supportsPersistentAccount)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 6),
@@ -1031,7 +1163,9 @@ class _NetdiskViewState extends State<NetdiskView> {
                                       ? null
                                       : _syncBrowser,
                                   child: Text(
-                                      _profile == null && _browser != null
+                                      _repairAccount != null
+                                          ? '重新连接并加载'
+                                          : _profile == null && _browser != null
                                           ? '用当前浏览器同步'
                                           : _resumeOnly ||
                                                   _sessionId.isNotEmpty ||
@@ -1308,19 +1442,42 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 showPlaceholderButton: false,
                                 showRenderedPlaceholders: false)),
                       const SizedBox(height: 8),
-                      if (!_resumeOnly && _source.shareId.isNotEmpty &&
-                          _sessionId.isNotEmpty && _selected.isNotEmpty &&
-                          _supportsTemporaryTransfer)
-                        Row(children: [
-                          CupertinoCheckbox(
-                              key: const ValueKey('netdisk-download-allow-transfer'),
-                              value: _allowTemporaryTransfer,
-                              activeColor: c.accent,
-                              onChanged: _locked ? null : (value) => setState(
-                                  () => _allowTemporaryTransfer = value == true)),
-                          const Flexible(child: Text('仅本次下载允许临时转存。下载完成并校验后清理副本。',
-                              style: TextStyle(fontSize: 12))),
-                        ]),
+                      if (_showTransferChoice)
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          children: [
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              CupertinoCheckbox(
+                                key: const ValueKey('netdisk-download-allow-transfer'),
+                                value: _allowTemporaryTransfer,
+                                activeColor: c.accent,
+                                onChanged: _locked ? null : (value) => setState(() {
+                                  _choiceEdited = true;
+                                  _allowTemporaryTransfer = value == true;
+                                }),
+                              ),
+                              const Text('需要时临时转存，校验后清理副本',
+                                  style: TextStyle(fontSize: 12)),
+                            ]),
+                            if (_transferDefault != null &&
+                                (_allowTemporaryTransfer || _transferDefault!))
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                                CupertinoCheckbox(
+                                  key: const ValueKey('netdisk-remember-transfer'),
+                                  value: _transferDefault,
+                                  activeColor: c.accent,
+                                  onChanged: _locked ? null :
+                                      (value) => _saveTransferChoice(value == true),
+                                ),
+                                const Text('此账号以后默认勾选',
+                                    style: TextStyle(fontSize: 12)),
+                              ]),
+                          ],
+                        ),
+                      if (_ownedShare && !_resumeOnly)
+                        Text('来自你的百度网盘，将直接下载原文件。',
+                            style: TextStyle(fontSize: 12, color: c.secondary)),
                       Text(
                           _resumeOnly
                               ? '继续原任务的下载进度，保留原保存位置和临时转存副本。'

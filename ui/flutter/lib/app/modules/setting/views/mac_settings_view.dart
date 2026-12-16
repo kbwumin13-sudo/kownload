@@ -149,6 +149,16 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     }
   }
 
+  Future<void> _clearTransferDefault(NetdiskAccountConnection account) async {
+    try {
+      await _netdiskApi.setAccountTransferPolicy(account.id, false);
+      await _loadNetdiskAccounts();
+      if (mounted) setState(() => _netdiskAccountsNotice = '新下载将不再默认勾选临时转存。');
+    } catch (_) {
+      if (mounted) setState(() => _netdiskAccountsNotice = '未能确认设置，请刷新账号列表。');
+    }
+  }
+
   Future<void> _removeNetdiskAccount(NetdiskAccountConnection account) async {
     final providerName = netdiskProviders[account.provider] ?? account.provider;
     final label =
@@ -186,7 +196,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     final status = switch (account.status) {
       'active' => '已连接',
       'pending_save' => '凭据待保存',
-      'keychain_locked' => '钥匙串已锁定',
+      'keychain_locked' => '登录信息不可用，请重新连接',
       'needs_verification' => '待验证（网络异常）',
       'revoked' => '已失效，请重新连接',
       _ => account.status,
@@ -194,6 +204,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     final tags = <String>[
       if (account.isDefault) '默认',
       if (status.isNotEmpty) status,
+      if (account.transferDefault) '默认勾选临时转存',
     ];
     return tags.join(' · ');
   }
@@ -921,12 +932,13 @@ class _MacSettingsViewState extends State<MacSettingsView> {
             ],
           ),
         ));
-    if (host != null && mounted)
+    if (host != null && mounted) {
       await _changeBrowser(client.id, {
         'sniffing': {
           'disabledSites': {host: false}
         }
       });
+    }
   }
 
   Future<void> _editSection(String section, String title) async {
@@ -1273,6 +1285,12 @@ class _MacSettingsViewState extends State<MacSettingsView> {
                           height: 34,
                           child: const Text('重新连接…'),
                         ),
+                      if (account.transferDefault)
+                        const PopupMenuItem(
+                          value: 'clear-transfer',
+                          height: 34,
+                          child: Text('取消默认临时转存'),
+                        ),
                       PopupMenuItem(
                         value: 'remove',
                         height: 34,
@@ -1288,6 +1306,8 @@ class _MacSettingsViewState extends State<MacSettingsView> {
                           _setDefaultNetdiskAccount(account);
                         case 'reconnect':
                           _reconnectNetdiskAccount(account);
+                        case 'clear-transfer':
+                          _clearTransferDefault(account);
                         case 'remove':
                           _removeNetdiskAccount(account);
                       }
@@ -1302,7 +1322,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
               child: _row(context, '账号状态提示', detail: _netdiskAccountsNotice),
             ),
         ],
-        footnote: _netdiskAccounts.isEmpty ? null : '需要临时转存时，可在确认下载时授权。',
+        footnote: _netdiskAccounts.isEmpty ? null : '下载时可记住此账号的转存偏好，随时可在这里取消。',
       ),
       _group(context, '下载完成后', CupertinoIcons.check_mark_circled, [
         _toggle(context, '自动解压压缩包', cfg.archive.autoExtract,

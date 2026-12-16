@@ -98,6 +98,17 @@ const enUS = {
         'Check destination permissions and free space, then retry',
     'taskRecoveryVerifyDriveHint':
         'On the original share page, use the drive’s Download button and complete any verification it requests. Then sync your sign-in again and resume the original task.',
+    'taskFailureDriveConsent': 'Temporary copy permission required',
+    'taskFailureDriveQuota': 'Drive storage or quota exhausted',
+    'taskFailureDriveReceipt': 'Copy awaiting confirmation',
+    'taskFailureDriveChanged': 'Drive source changed',
+    'taskFailureDriveRetry': 'Automatic retries exhausted',
+    'taskRecoveryDriveConsent': 'Sync your sign-in, then choose to copy and resume the original task.',
+    'taskRecoveryDriveNewConsent': 'Reopen the share and allow a temporary copy when confirming.',
+    'taskRecoveryDriveQuota': 'Check your drive storage and download quota before retrying.',
+    'taskRecoveryDriveReceipt': 'Check temporary copy records in the drive dialog before trying again.',
+    'taskRecoveryDriveChanged': 'Open the share and verify the file still exists and has not changed.',
+    'taskRecoveryDriveRetry': 'Retry to resume from the last checkpoint.',
     'taskFailureDriveVerification': 'Drive requires browser verification',
     'taskRecoveryOpenDriveShare': 'Open original share',
     'taskRecoverySyncDriveHint':

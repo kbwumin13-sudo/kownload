@@ -138,7 +138,9 @@ class NetdiskInput {
   final NetdiskSource source;
   final String sessionId;
   final List<NetdiskFile> files;
-  const NetdiskInput(this.source, {this.sessionId = '', this.files = const []});
+  final String accountConnectionId;
+  const NetdiskInput(this.source,
+      {this.sessionId = '', this.files = const [], this.accountConnectionId = ''});
 
   /// Native create requests use the same confirmation flow as pasted links.
   factory NetdiskInput.fromRequest(Request request) {
@@ -157,6 +159,7 @@ class NetdiskInput {
     return NetdiskInput(
       NetdiskSource.fromJson(raw),
       sessionId: extra['sessionId'] as String? ?? '',
+      accountConnectionId: extra['accountConnectionId'] as String? ?? '',
       files: files
           .map((f) => NetdiskFile.fromJson(Map<String, dynamic>.from(f as Map)))
           .toList(),
@@ -309,6 +312,7 @@ class NetdiskProviderInfo {
 }
 
 class NetdiskAccountConnection {
+  final bool transferDefault;
   final int version;
   final String id;
   final String provider;
@@ -324,7 +328,8 @@ class NetdiskAccountConnection {
   final String lastError;
 
   NetdiskAccountConnection.fromJson(Map<String, dynamic> json)
-      : version = (json['version'] as num?)?.toInt() ?? 1,
+      : transferDefault = json['transferDefault'] == true,
+        version = (json['version'] as num?)?.toInt() ?? 1,
         id = json['id'] as String? ?? '',
         provider = json['provider'] as String? ?? '',
         accountId = json['accountId'] as String? ?? '',
@@ -340,6 +345,8 @@ class NetdiskAccountConnection {
 }
 
 class NetdiskListing {
+  final bool? transferDefault;
+  final bool ownedShare;
   final NetdiskSource source;
   final String sessionId;
   final List<NetdiskFile> files;
@@ -351,7 +358,9 @@ class NetdiskListing {
   final bool accountRemembered;
   final bool allowAutoTransfer;
   NetdiskListing.fromJson(Map<String, dynamic> json)
-      : source =
+      : transferDefault = json['transferDefault'] as bool?,
+        ownedShare = json['ownedShare'] == true,
+        source =
             NetdiskSource.fromJson(Map<String, dynamic>.from(json['source'])),
         sessionId = json['sessionId'] as String? ?? '',
         files = (json['files'] as List? ?? [])
@@ -617,9 +626,9 @@ class NetdiskApi {
           {String? operationId,
           String? accountConnectionId,
           bool allowTemporaryTransfer = false,
-          RequestProxy? proxy}) async =>
-      NetdiskPrepared.fromJson(Map<String, dynamic>.from(
-          await _call('/netdisk/prepare', method: 'POST', data: {
+          RequestProxy? proxy}) async {
+    try {
+      final result = await _call('/netdisk/prepare', method: 'POST', data: {
         'source': source.toJson(),
         'sessionId': sessionId,
         'files': files.map((f) => f.toJson()).toList(),
@@ -629,7 +638,39 @@ class NetdiskApi {
         if (accountConnectionId?.isNotEmpty ?? false)
           'accountConnectionId': accountConnectionId,
         if (proxy != null) 'proxy': proxy.toJson()
-      })));
+      });
+      return NetdiskPrepared.fromJson(Map<String, dynamic>.from(result));
+    } on NetdiskException catch (e) {
+      if (operationId == null || operationId.isEmpty ||
+          !const {'connection_error', 'receive_timeout', 'send_timeout'}
+              .contains(e.reasonCode)) {
+        rethrow;
+      }
+      // The service may already have accepted this exact selection. Only
+      // query the original operation. A failed read never resends the POST.
+      try {
+        final row = await _call('/netdisk/operations/${Uri.encodeComponent(operationId)}');
+        final op = row['operation'];
+        final batch = NetdiskPrepared.fromJson(
+            Map<String, dynamic>.from(row['prepared']));
+        if (op['state'] == 'accepted' && op['version'] == 1 &&
+            op['operationId'] == operationId && batch.operationId == operationId &&
+            op['batchId'] == batch.batchId && batch.batchId.isNotEmpty &&
+            op['provider'] == source.provider &&
+            op['source']['provider'] == source.provider &&
+            (op['source']['password'] ?? '') == source.password &&
+            (op['source']['shareId'] ?? '') == source.shareId &&
+            (op['source']['parentId'] ?? '') == source.parentId &&
+            (accountConnectionId == null || accountConnectionId.isEmpty ||
+             op['accountConnectionId'] == accountConnectionId)) {
+          return batch;
+        }
+      } catch (_) {
+        // Preserve the original transport failure for a manual retry.
+      }
+      rethrow;
+    }
+  }
 
   Future<List<Map<String, dynamic>>> transfers() async =>
       (await _call('/netdisk/transfers') as List)

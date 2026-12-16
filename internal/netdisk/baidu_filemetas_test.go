@@ -40,3 +40,22 @@ func TestBaiduWebFileMetasChecksIdentityBeforeUsingLink(t *testing.T) {
 		})
 	}
 }
+
+func TestBaiduBrowserSelectionRestoresRemotePathByExactID(t *testing.T) {
+	p := adapterProvider(t, "baidu")
+	s := baiduSignatureSession()
+	c := adapterClient(p, s, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/api/filemetas" || r.URL.Query().Get("fsids") != `["9007199254740993"]` || r.URL.Query().Has("target") {
+			t.Fatal("missing exact fsid")
+		}
+		return adapterJSON(`{"errno":0,"info":[{"fs_id":9007199254740993,"path":"/folder/a.txt","size":5,"md5":"abc","isdir":0}]}`), nil
+	})
+	f := model.File{ID: "9007199254740993", Name: "a.txt", Hash: "abc", Size: 5}
+	d, err := p.Resolve(context.Background(), c, s, model.Source{Provider: "baidu"}, f)
+	if err != nil || d.URL != "https://pcs.baidu.com/rest/2.0/pcs/file?app_id=250528&method=download&path=%2Ffolder%2Fa.txt" {
+		t.Fatal(err)
+	}
+	f.Name = "other.txt"
+	_, err = p.Resolve(context.Background(), c, s, model.Source{Provider: "baidu"}, f)
+	adapterError(t, err, "file_mismatch")
+}

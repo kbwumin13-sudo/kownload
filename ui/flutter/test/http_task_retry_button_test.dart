@@ -712,7 +712,18 @@ void main() {
     expect(legacy, 0);
     expect(messages, isEmpty);
   });
-  widgetTest('non-HTTP and non-error tasks cannot consume reset', (t) async {
+  widgetTest('drive retry starts one new episode on the original task',
+      (t) async {
+    await mount(t, task: sample()..protocol = Protocol.netdisk);
+    await click(t, '重试');
+    await spin(t, () => refresh == 1);
+    expect(f.posts, 1);
+    expect(legacy, 0);
+    await click(t, '再次重试');
+    await spin(t, () => refresh == 2);
+    expect(f.posts, 1);
+  });
+  widgetTest('unsupported and non-error tasks cannot consume reset', (t) async {
     for (final task in [
       sample()..protocol = Protocol.bt,
       sample()..status = Status.pause

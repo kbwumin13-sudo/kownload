@@ -166,6 +166,7 @@ class _HttpTaskRetryButtonState extends State<HttpTaskRetryButton> {
       _session.addListener(_sessionChanged);
     }
     if (oldWidget.task.id != widget.task.id ||
+        oldWidget.task.protocol != widget.task.protocol ||
         oldWidget.session != widget.session ||
         oldWidget.feedback != widget.feedback) {
       _stop(previous: oldWidget);
@@ -191,12 +192,15 @@ class _HttpTaskRetryButtonState extends State<HttpTaskRetryButton> {
     _busy = false;
   }
 
+  bool get _supportsRetry => widget.task.protocol == Protocol.http ||
+      widget.task.protocol == Protocol.netdisk;
+
   bool _current(int epoch, api.ActiveApiSnapshot snapshot, String taskId) =>
       mounted &&
       epoch == _epoch &&
       snapshot.isCurrent &&
       widget.task.id == taskId &&
-      widget.task.protocol == Protocol.http &&
+      _supportsRetry &&
       widget.task.handoff?.blocked != true;
   void _message(HttpRecoveryReply reply) {
     final r = reply.recovery;
@@ -253,7 +257,7 @@ class _HttpTaskRetryButtonState extends State<HttpTaskRetryButton> {
       return;
     }
     final taskId = widget.task.id;
-    if (widget.task.protocol != Protocol.http ||
+    if (!_supportsRetry ||
         widget.task.handoff?.blocked == true) {
       return;
     }

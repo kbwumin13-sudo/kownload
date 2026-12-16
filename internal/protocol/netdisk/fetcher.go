@@ -579,14 +579,7 @@ func (f *Fetcher) Start() error {
 				f.completedOperation = operation
 			}
 		} else {
-			f.phase = "下载失败"
-			if _, deferred := transfer.AsDeferred(err); deferred {
-				f.phase = "等待网盘接口冷却"
-			}
-			var providerError *cloud.Error
-			if errors.As(err, &providerError) && providerError.Code == "verification_required" {
-				f.phase = browserVerificationPhase
-			}
+			f.phase = failurePhase(err)
 			f.refresh = true
 		}
 		f.publishViewLocked()
@@ -646,6 +639,41 @@ func (f *Fetcher) startChild(ctx context.Context, operation uint64, e *model.Req
 		return nil, ctx, err
 	}
 	return child, ctx, child.Start()
+}
+
+// Expose only fixed categories, never a provider body or a signed URL.
+func failurePhase(err error) string {
+	if _, deferred := transfer.AsDeferred(err); deferred {
+		return "等待网盘接口冷却"
+	}
+	if errors.Is(err, transfer.ErrRecoveryExhausted) {
+		return "网盘自动重试已用完"
+	}
+	var provider *cloud.Error
+	if errors.As(err, &provider) {
+		switch provider.Code {
+		case "verification_required":
+			return browserVerificationPhase
+		case "transfer_consent_required", "transfer_required":
+			return "网盘需要转存许可"
+		case "transfer_identity_required", "login_required", "expired", "keychain_locked", "account_mismatch":
+			return "网盘需要重新连接"
+		case "quota_exceeded":
+			return "网盘空间或流量不足"
+		case "rate_limited":
+			return "等待网盘接口冷却"
+		case "transfer_failed", "invalid_transfer", "transfer_timeout", "ownership_error", "transfer_rejected":
+			return "网盘转存待核对"
+		case "file_mismatch", "share_expired", "not_found":
+			return "网盘来源已变化"
+		case "network_error":
+			return "网盘连接中断"
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "网盘连接中断"
+	}
+	return "下载失败"
 }
 
 func refreshable(err error) bool {

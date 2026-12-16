@@ -247,6 +247,9 @@ func (p *baiduProvider) List(ctx context.Context, c *APIClient, s *Session, src 
 		return nil, Fail("invalid_response", "百度网盘响应缺少文件列表")
 	}
 	l := &model.Listing{Source: src, Files: []model.File{}}
+	if src.ShareID != "" && s != nil && s.IdentityVerified && s.Capture.AccountID != "" && str(d["uk"]) == s.Capture.AccountID {
+		l.OwnedShare = true
+	}
 	for _, v := range items(d["list"]) {
 		m := obj(v)
 		f := model.File{ID: str(m["fs_id"]), Name: str(m["server_filename"]), Size: num(m["size"]), Hash: str(m["md5"]), IsDir: yes(m["isdir"]), Meta: map[string]string{"remote_path": str(m["path"])}}
@@ -278,7 +281,7 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 			if !baiduCookieAuth(c) {
 				return nil, LoginRequired(p.Info().Name)
 			}
-			if remote := f.Meta["remote_path"]; remote != "" {
+			if remote := f.Meta["remote_path"]; remote != "" || f.Hash != "" {
 				return p.webFileMetadata(ctx, c, s, f, remote)
 			}
 			// Legacy ID-only recipes do not have a path to validate.
