@@ -98,3 +98,49 @@ func TestFreshProviderTargetContextPreservesNineAdapters(t *testing.T) {
 		})
 	}
 }
+
+func TestBaiduCDNRedirectPreservesDownloadAgentOnly(t *testing.T) {
+	const agent = "pan.baidu.com"
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.Header.Get("X-Device") != "" || strings.Contains(r.Referer(), "private") {
+			t.Error("cross-origin redirect carried private context")
+		}
+		if r.UserAgent() != agent {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Length", "3")
+		_, _ = w.Write([]byte("abc"))
+	}))
+	defer target.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != agent || r.Header.Get("Cookie") == "" {
+			t.Error("missing initial provider context")
+		}
+		http.Redirect(w, r, target.URL+"/file", http.StatusFound)
+	}))
+	defer origin.Close()
+	p := &targetContextProvider{fixtureProvider: fixtureProvider{url: origin.URL + "/download?secret=private", size: 3}, info: model.ProviderInfo{ID: "baidu", Hosts: []string{"pan.baidu.com"}}, headers: map[string]string{"User-Agent": agent, "Cookie": "session=private", "Authorization": "Bearer private", "X-Device": "private"}}
+	svc := cloud.NewService(p)
+	defer svc.Close()
+	cap, err := svc.Capture("", "", model.Capture{Provider: "baidu", SourcePage: "https://pan.baidu.com/s/1fixture", InstanceID: "test-browser", ContextID: "test-tab", AccountID: "account"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := (&FetcherManager{Service: svc}).Build().(*Fetcher)
+	f.Setup(controller.NewController())
+	defer f.Close()
+	req := &base.Request{URL: cap.Source.URL, Protocol: "netdisk", Extra: &model.ReqExtra{Provider: "baidu", Source: cap.Source, SessionID: cap.SessionID, AccountID: "account", File: model.File{ID: "42", Name: "file.bin", Size: 3}}}
+	if err = f.Resolve(req, &base.Options{Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(f.Meta().SingleFilepath()); err != nil || string(data) != "abc" {
+		t.Fatal("wrong output", err)
+	}
+}

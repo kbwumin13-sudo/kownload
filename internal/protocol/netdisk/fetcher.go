@@ -318,7 +318,14 @@ func (f *Fetcher) resolveForRun(ctx context.Context, operation uint64, plan *net
 		return ctx, errors.New("网盘下载认证上下文无效")
 	}
 
-	hreq := &base.Request{URL: d.URL, Extra: &httpmodel.ReqExtra{}, Proxy: req.Proxy, SkipVerifyCert: req.SkipVerifyCert}
+	// The origin guard applies credentials to a transport clone. Redirects
+	// and cached range requests are built from the original HTTP request,
+	// so put only Baidu's public download agent on that request as well.
+	httpExtra := &httpmodel.ReqExtra{}
+	if e.Provider == "baidu" && d.Header["User-Agent"] == "pan.baidu.com" {
+		httpExtra.Header = map[string]string{"User-Agent": "pan.baidu.com"}
+	}
+	hreq := &base.Request{URL: d.URL, Extra: httpExtra, Proxy: req.Proxy, SkipVerifyCert: req.SkipVerifyCert}
 	hm := &httpfetch.FetcherManager{}
 	httpCtl := *ctl
 	// Streams of one provider account share its download limit, whatever CDN
@@ -354,7 +361,7 @@ func (f *Fetcher) resolveForRun(ctx context.Context, operation uint64, plan *net
 		}
 		if err = probe.ResolveMetadataOnly(probeCtx, hreq, opts.Clone()); err != nil {
 			_ = probe.Close()
-			return ctx, err
+			return ctx, integrity.resolveError(err)
 		}
 		newRes := clone(probe.Meta().Res)
 		_ = probe.Close()
@@ -390,7 +397,7 @@ func (f *Fetcher) resolveForRun(ctx context.Context, operation uint64, plan *net
 		}
 		if err = child.ResolveContext(childCtx, hreq, opts.Clone()); err != nil {
 			_ = child.Close()
-			return ctx, err
+			return ctx, integrity.resolveError(err)
 		}
 	}
 	res := child.Meta().Res

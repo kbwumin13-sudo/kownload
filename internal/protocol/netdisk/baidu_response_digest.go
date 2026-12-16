@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	cloud "github.com/GopeedLab/gopeed/internal/netdisk"
+	httpfetch "github.com/GopeedLab/gopeed/internal/protocol/http"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,10 +17,11 @@ import (
 // GetFileRawInfo instead reads Content-MD5 from the file download response.
 // Accept it only for a verified, complete representation from Baidu itself.
 type baiduResponseDigest struct {
-	enabled bool
-	total   int64
-	mu      sync.Mutex
-	digest  string
+	enabled    bool
+	total      int64
+	mu         sync.Mutex
+	digest     string
+	redirected bool
 }
 
 func trustedBaiduDownload(u *url.URL) bool {
@@ -27,6 +30,11 @@ func trustedBaiduDownload(u *url.URL) bool {
 }
 
 func (d *baiduResponseDigest) policy(req *http.Request, res *http.Response) error {
+	if d.enabled && res.StatusCode >= 300 && res.StatusCode < 400 && res.Header.Get("Location") != "" {
+		d.mu.Lock()
+		d.redirected = true
+		d.mu.Unlock()
+	}
 	if err := rangeResponse(d.total)(req, res); err != nil {
 		return err
 	}
@@ -88,4 +96,19 @@ func storedResponseMD5(raw string) (string, bool) {
 		return "", false
 	}
 	return parseResponseMD5(raw[4:])
+}
+
+// Preserve the typed status for the bounded refresh path. Never include
+// signed URLs, redirect locations or the remote error body in task logs.
+func (d *baiduResponseDigest) resolveError(err error) error {
+	var re *httpfetch.RequestError
+	if !d.enabled || !errors.As(err, &re) || re.Code != http.StatusForbidden {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.redirected {
+		return fmt.Errorf("百度网盘跳转后的下载服务器拒绝请求（HTTP 403）：%w", re)
+	}
+	return fmt.Errorf("百度网盘下载地址拒绝请求（HTTP 403）：%w", re)
 }
