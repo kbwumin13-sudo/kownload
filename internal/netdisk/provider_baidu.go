@@ -271,6 +271,7 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 	}
 	h := p.headers(s, src)
 	var r object
+	var listedOwner string
 	if src.ShareID == "" {
 		tok := sessionValue(s, "access_token", "accessToken", "baidu_access_token")
 		if tok == "" {
@@ -287,11 +288,17 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 		}
 	} else {
 		if sessionValue(s, "uk") == "" || sessionValue(s, "shareid", "share_id") == "" {
+			if s == nil {
+				return nil, LoginRequired(p.Info().Name)
+			}
+			delete(s.Capture.Share, "uk")
 			if _, e = p.List(ctx, c, s, model.Source{Provider: src.Provider, URL: src.URL, ShareID: src.ShareID, Password: src.Password}, ""); e != nil {
 				return nil, e
 			}
+			listedOwner = s.Capture.Share["uk"]
 		}
-		sig, e := apiJSON(ctx, c, "GET", query("https://pan.baidu.com/share/tplconfig", values(map[string]string{"surl": src.ShareID, "fields": "sign,timestamp", "channel": "chunlei", "web": "1", "app_id": "250528", "clienttype": "0", "bdstoken": sessionValue(s, "bdstoken")})), nil, h)
+		var sig object
+		sig, e = apiJSON(ctx, c, "GET", query("https://pan.baidu.com/share/tplconfig", values(map[string]string{"surl": src.ShareID, "fields": "sign,timestamp", "channel": "chunlei", "web": "1", "app_id": "250528", "clienttype": "0", "bdstoken": sessionValue(s, "bdstoken")})), nil, h)
 		if e != nil {
 			return nil, e
 		}
@@ -317,14 +324,19 @@ func (p *baiduProvider) Resolve(ctx context.Context, c *APIClient, s *Session, s
 	} else {
 		e = baiduShareDownloadStatus(r)
 	}
-	if e != nil {
-		return nil, e
-	}
-	if _, ok := r["list"].(string); ok {
-		if src.ShareID != "" {
-			return nil, TransferRequired()
+	if _, textList := r["list"].(string); textList && e == nil {
+		if src.ShareID == "" {
+			return nil, Fail("invalid_response", "百度个人盘未返回文件下载信息")
 		}
-		return nil, Fail("invalid_response", "百度个人盘未返回文件下载信息")
+		e = TransferRequired()
+	}
+	if e != nil {
+		if typed, ok := e.(*Error); src.ShareID != "" && ok && typed.Code == "transfer_required" {
+			if d, err := p.ownedOriginal(ctx, c, s, src, f, listedOwner); err != nil || d != nil {
+				return d, err
+			}
+		}
+		return nil, e
 	}
 	links := items(r["list"])
 	if src.ShareID == "" && len(links) == 0 {

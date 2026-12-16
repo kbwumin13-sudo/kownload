@@ -194,7 +194,6 @@ class _MacSettingsViewState extends State<MacSettingsView> {
     final tags = <String>[
       if (account.isDefault) '默认',
       if (status.isNotEmpty) status,
-      if (account.allowAutoTransfer) '已保存转存许可',
     ];
     return tags.join(' · ');
   }

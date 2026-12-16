@@ -683,7 +683,7 @@ void main() {
   });
 
   testWidgets(
-      'browser sync forwards explicit transfer permission independently of remembering',
+      'browser sync never grants permission to write files',
       (tester) async {
     const share = NetdiskSource(
         provider: 'quark',
@@ -701,7 +701,7 @@ void main() {
     expect(
         find.byKey(const ValueKey('netdisk-remember-account')), findsOneWidget);
     expect(
-        find.byKey(const ValueKey('netdisk-allow-transfer')), findsOneWidget);
+        find.byKey(const ValueKey('netdisk-allow-transfer')), findsNothing);
     await tester.tap(find.text('用当前浏览器同步'));
     await tester.pump();
     final reqData = transport.at('/browser/request').single.$3 as Map;
@@ -710,14 +710,32 @@ void main() {
     await tester.tap(find.text('取消同步'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('netdisk-remember-account')));
-    await tester.tap(find.byKey(const ValueKey('netdisk-allow-transfer')));
     await tester.tap(find.text('用当前浏览器同步'));
     await tester.pump();
     final temporary = transport.at('/browser/request').last.$3 as Map;
     expect(temporary['rememberAccount'], isNull);
-    expect(temporary['allowAutoTransfer'], isTrue);
+    expect(temporary['allowAutoTransfer'], isFalse);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('opening browser settings keeps per-download consent visible',
+      (tester) async {
+    final transport = MockNetdiskTransport();
+    const share = NetdiskSource(
+        provider: 'quark', url: 'https://pan.quark.cn/s/share', shareId: 'share');
+    await mountNetdisk(tester, transport,
+        input: const NetdiskInput(share, sessionId: 'active', files: [mockFile]));
+    await tester.tap(find.text('浏览器登录设置'));
+    await tester.pumpAndSettle();
+    final consent = find.byKey(const ValueKey('netdisk-download-allow-transfer'));
+    expect(tester.widget<CupertinoCheckbox>(consent).value, isFalse);
+    await tester.tap(consent);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认下载'));
+    await tester.pumpAndSettle();
+    expect(transport.at('/prepare').single.$3['allowTemporaryTransfer'], isTrue);
+    expect(transport.at('/browser/request'), isEmpty);
   });
 
   testWidgets('targeted reconnect only completes for the requested connection',

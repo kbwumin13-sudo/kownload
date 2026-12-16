@@ -707,9 +707,15 @@ func (s *Service) Resolve(ctx context.Context, ctl *controller.Controller, req *
 	if p == nil {
 		return nil, Fail("unsupported", "不支持的网盘类型")
 	}
+	original := e
 	e, err = s.copyRecoveryExtra(e)
 	if err != nil {
 		return nil, err
+	}
+	if bp, ok := p.(baiduOriginalResolver); ok && e != original && e.Provider == "baidu" {
+		if d, err := s.recoverBaiduOriginal(ctx, ctl, req, original, e, bp); err != nil || d != nil {
+			return d, err
+		}
 	}
 	s.mu.Lock()
 	deferred := e.Deferred || s.batches[e.BatchID] != nil

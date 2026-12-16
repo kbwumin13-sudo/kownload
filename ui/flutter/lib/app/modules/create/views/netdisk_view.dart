@@ -131,7 +131,6 @@ class _NetdiskViewState extends State<NetdiskView> {
       const {'baidu', 'quark'}.contains(widget.input.source.provider);
   late bool _supportsTemporaryTransfer =
       const {'baidu', 'quark'}.contains(widget.input.source.provider);
-  bool _allowAutoTransfer = false;
   bool _allowTemporaryTransfer = false;
   String _accountConnectionId = '';
   String _accountDisplayName = '';
@@ -304,11 +303,13 @@ class _NetdiskViewState extends State<NetdiskView> {
                                         : state == 'transfer_failed' &&
                                                 pendingTasks.isNotEmpty
                                             ? '转存结果待核对（${pendingTasks.length} 项进行中）'
-                                            : remaining > 0
-                                                ? '还有 $remaining 项未完成，副本继续保留'
-                                                : message.isNotEmpty
-                                                    ? message
-                                                    : '下载完成，可清理副本'),
+                                            : state == 'transfer_failed' && files == 0
+                                                ? '尚未确认生成副本，已保留转存记录'
+                                                : remaining > 0
+                                                    ? '还有 $remaining 项未完成，副本继续保留'
+                                                    : message.isNotEmpty
+                                                        ? message
+                                                        : '下载完成，可清理副本'),
                                     trailing: state == 'cleaned'
                                         ? const Icon(CupertinoIcons.check_mark,
                                             color: Colors.green)
@@ -336,7 +337,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                                   }
                                                 },
                                                 child: const Text('核对转存'))
-                                            : remaining > 0
+                                            : remaining > 0 || state == 'transfer_failed'
                                                 ? null
                                                 : TextButton(
                                                     onPressed: () async {
@@ -451,7 +452,10 @@ class _NetdiskViewState extends State<NetdiskView> {
             e is NetdiskException && e.reasonCode == 'password_required';
         final needsSync = !isPasscode && _needsBrowserSync(e);
         setState(() {
-          if (needsSync) _sessionId = '';
+          if (needsSync) {
+            _sessionId = '';
+            _allowTemporaryTransfer = false;
+          }
           _needsPasscodeInput = isPasscode;
           if (isPasscode && _passcodeController.text.isEmpty) {
             _passcodeController.text = _source.password;
@@ -535,7 +539,6 @@ class _NetdiskViewState extends State<NetdiskView> {
           _rememberAccount;
       final request = await _api.requestBrowser(_source,
           rememberAccount: remember,
-          allowAutoTransfer: _allowAutoTransfer,
           reconnectAccountId: widget.reconnectAccount?.id);
       if (!_active || generation != _generation) {
         await _api.cancelBrowser(request.id);
@@ -591,6 +594,12 @@ class _NetdiskViewState extends State<NetdiskView> {
           return;
         }
         setState(() {
+          // Consent belongs to the current selection and login only.
+          _allowTemporaryTransfer = false;
+          _accountConnectionId = '';
+          _accountDisplayName = '';
+          _accountRemembered = false;
+          _accountStatus = '';
           _sessionId = request.sessionId;
           if (request.accountConnectionId.isNotEmpty) {
             _accountConnectionId = request.accountConnectionId;
@@ -930,51 +939,22 @@ class _NetdiskViewState extends State<NetdiskView> {
                       if (_showBrowserSetup &&
                           !_resumeOnly &&
                           !_reconnectOnly &&
-                          (_supportsPersistentAccount || _supportsTemporaryTransfer))
+                          _supportsPersistentAccount)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 6),
-                          child: Wrap(
-                              spacing: 14,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (_supportsPersistentAccount)
-                                  Row(mainAxisSize: MainAxisSize.min, children: [
-                                  CupertinoCheckbox(
-                                      key: const ValueKey(
-                                          'netdisk-remember-account'),
-                                      value: _rememberAccount,
-                                      activeColor: c.accent,
-                                      onChanged: _locked
-                                          ? null
-                                          : (v) => setState(() {
-                                                _rememberAccount = v == true;
-                                              })),
-                                  const Text('在这台 Mac 记住此账号',
-                                      style: TextStyle(fontSize: 12)),
-                                ]),
-                                if (_supportsTemporaryTransfer)
-                                  Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        CupertinoCheckbox(
-                                            key: const ValueKey(
-                                                'netdisk-allow-transfer'),
-                                            value: _allowAutoTransfer,
-                                            activeColor: c.accent,
-                                            onChanged: _locked
-                                                ? null
-                                                : (v) => setState(() {
-                                                      _allowAutoTransfer =
-                                                          v == true;
-                                                    })),
-                                        Text(
-                                            _rememberAccount && _supportsPersistentAccount
-                                                ? '保存此账号的转存许可'
-                                                : '允许此登录会话临时转存',
-                                            style: const TextStyle(fontSize: 12)),
-                                      ]),
-                              ]),
+                          child: Row(children: [
+                            CupertinoCheckbox(
+                                key: const ValueKey('netdisk-remember-account'),
+                                value: _rememberAccount,
+                                activeColor: c.accent,
+                                onChanged: _locked
+                                    ? null
+                                    : (v) => setState(() {
+                                          _rememberAccount = v == true;
+                                        })),
+                            const Text('在这台 Mac 记住此账号',
+                                style: TextStyle(fontSize: 12)),
+                          ]),
                         ),
                       if (_needsPasscodeInput && !_resumeOnly)
                         Padding(
@@ -1328,7 +1308,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 showPlaceholderButton: false,
                                 showRenderedPlaceholders: false)),
                       const SizedBox(height: 8),
-                      if (!_resumeOnly && !_showBrowserSetup &&
+                      if (!_resumeOnly && _source.shareId.isNotEmpty &&
                           _sessionId.isNotEmpty && _selected.isNotEmpty &&
                           _supportsTemporaryTransfer)
                         Row(children: [
@@ -1338,7 +1318,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                               activeColor: c.accent,
                               onChanged: _locked ? null : (value) => setState(
                                   () => _allowTemporaryTransfer = value == true)),
-                          const Flexible(child: Text('允许此批下载在必要时临时转存至我的网盘',
+                          const Flexible(child: Text('仅本次下载允许临时转存。下载完成并校验后清理副本。',
                               style: TextStyle(fontSize: 12))),
                         ]),
                       Text(

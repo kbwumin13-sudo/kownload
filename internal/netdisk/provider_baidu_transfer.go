@@ -298,6 +298,9 @@ func (p *baiduProvider) ReconcileTransfer(ctx context.Context, c *APIClient, s *
 }
 
 func baiduTransferStatus(r object) error {
+	if str(r["errno"]) == "2" {
+		return Fail("transfer_rejected", "百度拒绝了临时转存（状态码 2）。请核对分享来源和目标目录，若为自己的分享可直接从个人盘下载")
+	}
 	if str(r["errno"]) == "12" {
 		for _, item := range items(r["info"]) {
 			code, err := strconv.Atoi(str(at(item, "errno")))

@@ -203,7 +203,7 @@ func (s *Service) transferDeferred(ctx context.Context, client *APIClient, ss *S
 	if b.CopyAccount == "" {
 		if !b.AllowTemporaryTransfer {
 			s.mu.Unlock()
-			return model.File{}, Fail("transfer_consent_required", "此分享需要先临时转存到您的网盘，请明确允许本次下载临时转存")
+			return model.File{}, Fail("transfer_consent_required", "此分享需要临时转存。请在确认下载时勾选本次转存许可，重新同步登录不会授予许可")
 		}
 		if !s.canAutoTransferLocked(ss, b.AccountConnectionID, b.AccountID) {
 			s.mu.Unlock()
