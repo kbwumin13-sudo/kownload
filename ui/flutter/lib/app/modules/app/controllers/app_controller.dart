@@ -755,8 +755,9 @@ class AppController extends GetxController with WindowListener, TrayListener {
         uri.scheme == "https") {
       path = uri.toString();
     } else if (uri.scheme == "file") {
-      path =
-          Util.isWindows() ? Uri.decodeFull(uri.path.substring(1)) : uri.path;
+      path = Util.isMacos() && uri.path.toLowerCase().endsWith('.torrent')
+          ? uri.toString()
+          : Util.isWindows() ? Uri.decodeFull(uri.path.substring(1)) : uri.path;
     } else {
       path = (await toFile(uri.toString())).path;
     }

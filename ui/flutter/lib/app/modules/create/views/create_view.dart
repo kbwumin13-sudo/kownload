@@ -92,6 +92,12 @@ class CreateView extends StatefulWidget {
   State<CreateView> createState() => CreateViewState();
 }
 
+String torrentInput(Iterable<String> paths) {
+  return paths.map((file) => file.toLowerCase().endsWith('.torrent')
+      ? Uri.file(file).toString()
+      : file).join('\n');
+}
+
 Protocol? _parseProtocol(String url) {
   if (netdiskProviderForUrl(url.trim()) != null) return Protocol.netdisk;
   final value = url.toUpperCase();
@@ -1301,9 +1307,9 @@ class CreateViewState extends State<CreateView> {
       onPressed: () async {
         if (Util.isMacos()) {
           final paths =
-              await MacPanel.chooseFiles(extensions: const ['torrent']);
+              await MacPanel.chooseFiles(extensions: const ['torrent'], multiple: true);
           if (paths != null && paths.isNotEmpty) {
-            _urlController.text = paths.first;
+            _urlController.text = torrentInput(paths);
           }
           return;
         }
@@ -1494,7 +1500,10 @@ class CreateViewState extends State<CreateView> {
       body: DropTarget(
         onDragDone: (details) async {
           if (!Util.isWeb()) {
-            _urlController.text = details.files[0].path;
+            if (details.files.isEmpty) return;
+            _urlController.text = Util.isMacos()
+                ? torrentInput(details.files.map((file) => file.path))
+                : details.files.first.path;
             return;
           }
           _urlController.text = details.files[0].name;
@@ -2491,9 +2500,8 @@ class CreateViewState extends State<CreateView> {
                                                   if (details
                                                       .files.isNotEmpty) {
                                                     MacPanel.haptic('generic');
-                                                    _urlController.text =
-                                                        details
-                                                            .files.first.path;
+                                                    _urlController.text = torrentInput(
+                                                        details.files.map((file) => file.path));
                                                     _originalRequest = null;
                                                     MacPanel.cancelAutoHide();
                                                   }
@@ -2874,9 +2882,9 @@ class CreateViewState extends State<CreateView> {
             _inputFocus.requestFocus();
           } else if (value == 'torrent') {
             final paths =
-                await MacPanel.chooseFiles(extensions: const ['torrent']);
+                await MacPanel.chooseFiles(extensions: const ['torrent'], multiple: true);
             if (mounted && paths != null && paths.isNotEmpty) {
-              _urlController.text = paths.first;
+              _urlController.text = torrentInput(paths);
               _originalRequest = null;
               MacPanel.cancelAutoHide();
               _inputFocus.requestFocus();

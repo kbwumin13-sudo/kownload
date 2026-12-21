@@ -23,6 +23,10 @@ type PeerAttempts struct {
 
 // Stats for torrent
 type Stats struct {
+	// Counters cover the current native session. Absent before acquisition.
+	UsefulBytes    *int64 `json:"usefulBytes,omitempty"`
+	WastedChunks   *int64 `json:"wastedChunks,omitempty"`
+	WaitingForSlot bool   `json:"waitingForSlot,omitempty"`
 	// health indicators of torrents, from large to small, ConnectedSeeders are also the key to the health of seed resources
 	TotalPeers       int               `json:"totalPeers"`
 	ActivePeers      int               `json:"activePeers"`

@@ -2,9 +2,9 @@ package download
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
-	"math"
 	gohttp "net/http"
 	"net/url"
 	"os"
@@ -25,6 +25,7 @@ import (
 	"github.com/GopeedLab/gopeed/internal/protocol/media"
 	"github.com/GopeedLab/gopeed/internal/transfer"
 	"github.com/GopeedLab/gopeed/pkg/base"
+	btmodel "github.com/GopeedLab/gopeed/pkg/protocol/bt"
 	"github.com/GopeedLab/gopeed/pkg/protocol/http"
 	"github.com/GopeedLab/gopeed/pkg/util"
 	gonanoid "github.com/matoous/go-nanoid/v2"
@@ -119,6 +120,7 @@ type Downloader struct {
 	// Guarded by lock; changed only while also holding queueMu, under which
 	// fetchers read it.
 	waitTasks    []*Task
+	readyMagnets []*readyMagnet // FIFO of resolved magnets, guarded by lock
 	watchedTasks sync.Map
 	// Serializes failed-run persistence with deletion, without holding task
 	// lifecycle locks while looking up membership in the downloader's task list.
@@ -825,6 +827,7 @@ func (d *Downloader) notifyRunning() {
 		d.lock.Lock()
 		defer d.lock.Unlock()
 
+		d.admitReadyMagnetsLocked()
 		remainRunningCount := d.remainRunningCount()
 		if remainRunningCount == 0 {
 			return
@@ -866,11 +869,12 @@ func (d *Downloader) notifyRunning() {
 func (d *Downloader) remainRunningCount() int {
 	runningCount := 0
 	for _, t := range d.tasks {
-		if t.getStatus() == base.DownloadStatusRunning && !t.verificationOnly.Load() {
+		if t.getStatus() == base.DownloadStatusRunning && !t.verificationOnly.Load() && !t.btLookup.Load() {
 			runningCount++
 		}
 	}
-	return d.cfg.MaxRunning - runningCount
+	cfg, _ := d.GetConfig()
+	return max(0, cfg.MaxRunning-runningCount)
 }
 
 func (d *Downloader) CreateDirect(req *base.Request, opts *base.Options) (taskId string, err error) {
@@ -1087,14 +1091,15 @@ func (d *Downloader) Continue(filter *TaskFilter) (err error) {
 		defer d.lock.Unlock()
 
 		remainRunningCount := d.remainRunningCount()
-		needRunningCount := int(math.Min(float64(d.cfg.MaxRunning), float64(networkCount)))
+		cfg, _ := d.GetConfig()
+		needRunningCount := min(cfg.MaxRunning, networkCount)
 		needPauseCount := 0
 		if networkCount > 0 {
 			needPauseCount = needRunningCount - remainRunningCount
 		}
 		if needPauseCount > 0 {
 			for _, task := range d.tasks {
-				if task.getStatus() == base.DownloadStatusRunning && !task.verificationOnly.Load() {
+				if task.getStatus() == base.DownloadStatusRunning && !task.verificationOnly.Load() && !task.btLookup.Load() {
 					pauseTasks = append(pauseTasks, task)
 				}
 				if len(pauseTasks) == needPauseCount {
@@ -1313,6 +1318,8 @@ func (d *Downloader) Stats(id string) (sr any, err error) {
 	}
 	sr = task.fetcher.Stats()
 	switch stats := sr.(type) {
+	case *btmodel.Stats:
+		stats.WaitingForSlot = task.btLookup.Load() && stats.MetadataReady && task.getStatus() == base.DownloadStatusRunning
 	case *http.Stats:
 		if stats.Timings == nil {
 			stats.Timings = &http.StatsTimings{}
@@ -1875,7 +1882,7 @@ func (d *Downloader) watchRunContext(ctx context.Context, task *Task, f fetcher.
 			autoTorrentEnabled = cfg.AutoTorrent.Enable
 		}
 
-		if autoTorrentEnabled && d.MCPTaskEffectAllowed(task, "post_process") && strings.HasSuffix(downloadFilePath, ".torrent") {
+		if autoTorrentEnabled && d.MCPTaskEffectAllowed(task, "post_process") && strings.EqualFold(filepath.Ext(downloadFilePath), ".torrent") {
 			// Determine if should delete torrent file after creating BT task
 			shouldDelete := false
 			if e.DeleteTorrentAfterDownload != nil {
@@ -1888,14 +1895,27 @@ func (d *Downloader) watchRunContext(ctx context.Context, task *Task, f fetcher.
 				if !d.MCPTaskEffectAllowed(task, "post_process") {
 					return
 				}
-				_, err2 := d.CreateDirect(
-					&base.Request{
-						URL: downloadFilePath,
-					},
-					&base.Options{
-						Path:        task.Meta.Opts.Path,
-						SelectFiles: make([]int, 0),
-					})
+				// Resolve before deleting the source. Direct creation only
+				// acknowledges a queued task, which may not have read it yet.
+				source := downloadFilePath
+				if shouldDelete {
+					// Preserve the metainfo needed by a queued/restarted task.
+					// Keep oversized source files rather than bloating the task DB.
+					const maxEmbeddedTorrent = 4 << 20
+					if info, statErr := os.Stat(source); statErr == nil && info.Size() <= maxEmbeddedTorrent {
+						data, readErr := os.ReadFile(source)
+						if readErr != nil {
+							return
+						}
+						source = "data:application/x-bittorrent;base64," + base64.StdEncoding.EncodeToString(data)
+					} else {
+						shouldDelete = false
+					}
+				}
+				resolved, err2 := d.Resolve(&base.Request{URL: source, Protocol: "bt"}, &base.Options{Path: task.Meta.Opts.Path})
+				if err2 == nil {
+					_, err2 = d.Create(resolved.ID)
+				}
 				if err2 != nil {
 					d.Logger.Error().Err(err2).Msgf("auto create torrent task failed, task id: %s", task.ID)
 					return
@@ -2452,6 +2472,7 @@ func (d *Downloader) startTask(task *Task, onlyWaiting bool) (err error) {
 			cancelSnapshot := runCancel
 			task.recoveryRunCancel.Store(&cancelSnapshot)
 		}
+		task.btLookup.Store(false)
 		task.updateStatus(base.DownloadStatusRunning)
 
 		return
@@ -2741,6 +2762,15 @@ func (d *Downloader) startTask(task *Task, onlyWaiting bool) (err error) {
 		if cloneErr != nil {
 			return cloneErr
 		}
+		lookup := false
+		if task.Protocol == "bt" && resolveMeta.Req != nil && util.ParseSchema(resolveMeta.Req.URL) == "MAGNET" {
+			task.lock.Unlock()
+			lookup = d.beginMagnetLookup(task, generation)
+			task.lock.Lock()
+			if runCtx.Err() != nil {
+				return nil
+			}
+		}
 		if resolveMeta.Res == nil {
 			var resolveErr error
 			if resolver, ok := task.fetcher.(fetcher.TaskResolver); ok {
@@ -2777,6 +2807,14 @@ func (d *Downloader) startTask(task *Task, onlyWaiting bool) (err error) {
 		} else if preparer, ok := task.fetcher.(fetcher.StartPreparer); ok {
 			if err := preparer.PrepareContext(runCtx, resolveMeta.Req, resolveMeta.Opts); err != nil {
 				return err
+			}
+		}
+		if lookup {
+			task.lock.Unlock()
+			err := d.awaitMagnetAdmission(runCtx, task, generation)
+			task.lock.Lock()
+			if err != nil {
+				return nil
 			}
 		}
 		task.statusLock.Lock()

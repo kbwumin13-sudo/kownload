@@ -55,10 +55,24 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func application(_ application: NSApplication, open urls: [URL]) {
-    // Only handle the first file
-    if(urls.isEmpty) {
-      return
+    guard let first = urls.first else { return }
+    // Send Finder's selection as a single draft, including on cold launch.
+    // Absolute file URLs keep embedded line breaks and Unicode percent-encoded.
+    if urls.count > 1, urls.allSatisfy({ $0.isFileURL && $0.pathExtension.lowercased() == "torrent" }) {
+      let lines = urls.map { $0.absoluteString }.joined(separator: "\n")
+      let task = ["req": ["url": lines, "protocol": "bt"]]
+      if let data = try? JSONSerialization.data(withJSONObject: task) {
+        var link = URLComponents()
+        link.scheme = AppIdentity.scheme
+        link.host = ""
+        link.path = "/create"
+        link.queryItems = [URLQueryItem(name: "params", value: data.base64EncodedString())]
+        if let encoded = link.string {
+          AppLinks.shared.handleLink(link: encoded)
+          return
+        }
+      }
     }
-    AppLinks.shared.handleLink(link: urls.first!.absoluteString)
+    AppLinks.shared.handleLink(link: first.absoluteString)
   }
 }

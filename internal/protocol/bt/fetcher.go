@@ -427,6 +427,8 @@ func (f *Fetcher) Stats() any {
 	default:
 	}
 	stats := native.Stats()
+	useful, wasted := stats.BytesReadUsefulData.Int64(), stats.ChunksReadWasted.Int64()
+	result.UsefulBytes, result.WastedChunks = &useful, &wasted
 	result.TotalPeers = stats.TotalPeers
 	result.ActivePeers = stats.ActivePeers
 	result.ConnectedSeeders = stats.ConnectedSeeders

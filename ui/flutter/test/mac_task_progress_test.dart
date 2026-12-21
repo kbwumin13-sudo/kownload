@@ -12,6 +12,7 @@ import 'package:gopeed/app/modules/task/views/mac_task_details.dart';
 import 'package:gopeed/app/modules/task/views/mac_task_progress.dart';
 import 'package:gopeed/app/modules/task/views/mac_task_segment_bar.dart';
 import 'package:gopeed/theme/apple_motion.dart';
+import 'package:gopeed/app/modules/task/views/task_view.dart';
 
 Task _task(Protocol protocol, {int? size}) => Task(
       id: 'task',
@@ -32,6 +33,16 @@ Task _task(Protocol protocol, {int? size}) => Task(
     )..protocol = protocol;
 
 void main() {
+  test('drive result uses the member directory and the final output name', () {
+    final task = _task(Protocol.netdisk, size: 100)..name = 'renamed.pdf';
+    task.meta.opts.path = '/tmp/downloads';
+    for (final folder in ['课程/讲义', '课程/习题', '../escape', '/external']) {
+      task.meta.res!.files = [FileInfo(name: 'file.pdf', path: folder)];
+      expect(task.explorerUrl, folder.startsWith('课程')
+          ? '/tmp/downloads/$folder/renamed.pdf' : '');
+    }
+  });
+
   test('unknown totals do not yield a percent or remaining time', () {
     final view = MacTaskTransfer(_task(Protocol.http, size: 0));
     expect(view.percent, isNull);

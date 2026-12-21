@@ -105,6 +105,14 @@ void main() {
       'connectedSeeders': 0,
     });
     expect(torrent.bt!.metadataReady, isFalse);
+    expect(torrent.bt!.usefulBytes, isNull);
+    final ready = TaskStats.fromJson({
+      'totalPeers': 7, 'waitingForSlot': true,
+      'usefulBytes': 2048, 'wastedChunks': 3,
+    }).bt!;
+    expect(ready.waitingForSlot, isTrue);
+    expect(ready.usefulBytes, 2048);
+    expect(ready.wastedChunks, 3);
     expect(torrent.bt!.connectedSeeders, 0);
     expect(torrent.bt!.totalPieces, isNull);
     expect(torrent.bt!.peerAttempts, isNull);

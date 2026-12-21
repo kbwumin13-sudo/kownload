@@ -182,6 +182,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('multi-file torrent selection preserves order and escaped paths', () {
+    final paths = ['/tmp/讲义 #1.torrent', '/tmp/100%.TORRENT', '/tmp/a\nb.torrent'];
+    final entries = torrentInput(paths).split('\n');
+    expect(entries.map((item) => Uri.parse(item).toFilePath()), paths);
+    expect(entries.map(const CreateView().parseProtocol), everyElement(Protocol.bt));
+  });
+
   test('create recognizes HTTPS, magnet, torrent and ed2k inputs', () {
     const view = CreateView();
     expect(view.parseProtocol('https://example.com/file.bin'), Protocol.http);

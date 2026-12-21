@@ -2679,7 +2679,7 @@ func TestDownloader_AutoTorrent(t *testing.T) {
 	downloadDir := tempDir + "/downloads"
 	originalTaskId, err = downloader.CreateDirect(req, &base.Options{
 		Path: downloadDir,
-		Name: "ubuntu.torrent",
+		Name: "ubuntu.TORRENT",
 		Extra: http.OptsExtra{
 			Connections: 1,
 			AutoTorrent: util.BoolPtr(true),

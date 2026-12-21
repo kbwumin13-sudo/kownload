@@ -12,6 +12,7 @@ import '../../../../api/api.dart';
 import '../../../../api/model/task.dart';
 import '../../../../api/model/task_stats.dart';
 import '../../../../util/file_explorer.dart';
+import '../../../../util/message.dart';
 import '../../../../util/util.dart';
 import 'package:gopeed/macos/mac_widgets.dart';
 import 'package:gopeed/macos/mac_glass.dart';
@@ -990,6 +991,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
       final phase = widget.task.status == Status.running
           ? switch (bt.metadataReady) {
               false => '等待种子元数据',
+              true when bt.waitingForSlot => '种子信息已就绪，等待下载名额',
               true when bt.activePeers == 0 => '等待可用节点',
               _ => null,
             }
@@ -1010,6 +1012,10 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                   '已连接 ${bt.activePeers}',
                 ].join('，')),
             row('做种节点', bt.connectedSeeders?.toString()),
+            if (bt.usefulBytes case final bytes?)
+              row('本次有效数据', Util.fmtByte(bytes)),
+            if (bt.wastedChunks case final chunks? when chunks > 0)
+              row('未采用数据块', chunks.toString()),
             row('出站拨号失败', bt.peerAttempts?.dialLabel),
             row('出站握手失败', bt.peerAttempts?.handshakeLabel),
             if (bt.peerAttempts?.limited == true)
@@ -1123,12 +1129,28 @@ extension TaskEnhance on Task {
   }
 
   String get explorerUrl {
-    return path.join(Util.safeDir(meta.opts.path), Util.safeDir(name));
+    final root = Util.safeDir(meta.opts.path);
+    final files = meta.res?.files;
+    if (protocol == Protocol.netdisk && !isFolder && files?.length == 1) {
+      final relative = Util.safeDir(files!.single.path);
+      if (path.isAbsolute(relative) || path.split(relative).contains('..') ||
+          path.basename(name) != name || name == '.' || name == '..') {
+        return '';
+      }
+      return path.join(root, relative, name);
+    }
+    return path.join(root, Util.safeDir(name));
   }
 
   Future<void> explorer() async {
     if (Util.isDesktop()) {
-      await FileExplorer.openAndSelectFile(explorerUrl);
+      if (explorerUrl.isEmpty) {
+        showErrorMessage('无法确认文件位置，请检查下载记录。');
+        return;
+      }
+      final found = await FileExplorer.openAndSelectFile(explorerUrl,
+          fallbackToParent: status != Status.done);
+      if (!found) showErrorMessage('原位置未找到文件或暂时无法访问，请检查磁盘和目录权限。');
     } else {
       Get.rootDelegate.toNamed(Routes.TASK_FILES, parameters: {'id': id});
     }
@@ -1142,7 +1164,16 @@ extension TaskEnhance on Task {
     if (isFolder) {
       await explorer();
     } else {
-      await OpenFilex.open(explorerUrl);
+      if (explorerUrl.isEmpty) {
+        showErrorMessage('无法确认文件位置，请检查下载记录。');
+        return;
+      }
+      final result = await OpenFilex.open(explorerUrl);
+      if (result.type != ResultType.done) {
+        showErrorMessage(result.type == ResultType.fileNotFound
+            ? '原位置未找到文件，请检查文件是否已移动。'
+            : '无法打开文件，请检查访问权限和默认应用。');
+      }
     }
   }
 }

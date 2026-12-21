@@ -4,18 +4,22 @@ import 'package:path/path.dart' as path;
 import 'package:url_launcher/url_launcher_string.dart';
 
 class FileExplorer {
-  static Future<void> openAndSelectFile(String filePath) async {
+  static Future<bool> openAndSelectFile(String filePath,
+      {bool fallbackToParent = true}) async {
     if (await FileSystemEntity.isFile(filePath)) {
-      _openFile(filePath);
+      await _openFile(filePath);
     } else if (await FileSystemEntity.isDirectory(filePath)) {
       await _openDirectory(filePath);
     } else {
-      // If file does not exist, open its parent directory
+      if (!fallbackToParent) return false;
       final parentPath = path.dirname(filePath);
       if (await FileSystemEntity.isDirectory(parentPath)) {
         await _openDirectory(parentPath);
+      } else {
+        return false;
       }
     }
+    return true;
   }
 
   static Future<void> _openDirectory(String directoryPath) async {
