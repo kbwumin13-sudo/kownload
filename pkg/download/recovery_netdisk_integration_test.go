@@ -56,19 +56,23 @@ func (provider *parentBudgetProvider) Resolve(ctx context.Context, client *cloud
 }
 
 func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
-	checkNetdiskRefresh(t, 1)
+	checkNetdiskRefresh(t, 1, false)
 }
 
 func TestNetdiskSecondExpiryResumesOriginalCheckpoint(t *testing.T) {
-	checkNetdiskRefresh(t, 2)
+	checkNetdiskRefresh(t, 2, false)
 }
 
 func TestNetdiskRepeatedRejectionStopsWithoutNewBytes(t *testing.T) {
-	checkNetdiskRefresh(t, 0)
+	checkNetdiskRefresh(t, 0, false)
+}
+
+func TestNetdiskPartialOptionsSurviveLinkReplacement(t *testing.T) {
+	checkNetdiskRefresh(t, 2, true)
 }
 
 // A zero expiry count makes the replacement refuse every range.
-func checkNetdiskRefresh(t *testing.T, expiries int) {
+func checkNetdiskRefresh(t *testing.T, expiries int, partialOptions bool) {
 	twice := expiries == 2
 	var extra int64
 	if twice {
@@ -193,6 +197,18 @@ func checkNetdiskRefresh(t *testing.T, expiries int) {
 	}
 	req := &base.Request{URL: captured.Source.URL, Protocol: "netdisk", Extra: &netdiskModel.ReqExtra{Provider: "quark", Source: captured.Source, SessionID: captured.SessionID, AccountID: "synthetic-account", File: netdiskModel.File{ID: "controlled-file", Name: "artifact.bin", Path: "folder", Size: int64(len(body)), Hash: "sha256:" + hex.EncodeToString(digest[:])}}}
 	opts := &base.Options{Path: outputRoot, Name: "chosen.bin", Extra: &httpModel.OptsExtra{Connections: 1}}
+	if partialOptions {
+		cfg, err := d.GetConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated := *cfg
+		updated.ProtocolConfig = map[string]any{"netdisk": map[string]any{"connections": 1}}
+		if err := d.PutConfig(&updated); err != nil {
+			t.Fatal(err)
+		}
+		opts.Extra = map[string]any{"autoExtract": false, "autoTorrent": false}
+	}
 	id, err := d.CreateDirect(req, opts)
 	if err != nil {
 		t.Fatal(err)

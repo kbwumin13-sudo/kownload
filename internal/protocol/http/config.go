@@ -57,3 +57,15 @@ func (c *config) tuning() tuning {
 	}
 	return t
 }
+
+// EffectiveConnections uses the same snapshot for normal resolution and
+// wrappers restoring a child from a checkpoint (which bypass resolution).
+func (f *Fetcher) EffectiveConnections(requested int) int {
+	if requested > 0 {
+		return requested
+	}
+	if f.config != nil && f.config.Connections > 0 {
+		return f.config.Connections
+	}
+	return 1
+}

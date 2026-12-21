@@ -700,9 +700,14 @@ func (f *Fetcher) syncOptions(child *httpfetch.Fetcher, singleConn bool) error {
 	if err := base.ParseOptExtra[httpmodel.OptsExtra](opts); err != nil {
 		return err
 	}
-	if opts.Extra == nil {
-		opts.Extra = &httpmodel.OptsExtra{Connections: 16}
+	// A caller may supply only post-processing flags. Replacing the
+	// resolved child options with that zero-valued connection count would
+	// give the recovery controller an empty initial work set.
+	var effective httpmodel.OptsExtra
+	if extra, ok := opts.Extra.(*httpmodel.OptsExtra); ok && extra != nil {
+		effective = *extra
 	}
+	effective.Connections = child.EffectiveConnections(effective.Connections)
 	// A heavily throttled PCS response can leave most of sixteen streams
 	// idle through the read deadline. Limit live permits, not saved ranges.
 	limit := 0
@@ -714,11 +719,10 @@ func (f *Fetcher) syncOptions(child *httpfetch.Fetcher, singleConn bool) error {
 			limit = 2
 		}
 	}
-	if extra, ok := opts.Extra.(*httpmodel.OptsExtra); ok && extra != nil && limit > 0 && (extra.Connections > limit || extra.Connections <= 0) {
-		copied := *extra
-		copied.Connections = limit
-		opts.Extra = &copied
+	if limit > 0 {
+		effective.Connections = min(effective.Connections, limit)
 	}
+	opts.Extra = &effective
 	child.Meta().Opts = opts
 	return nil
 }

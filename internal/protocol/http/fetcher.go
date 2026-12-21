@@ -498,12 +498,7 @@ func (f *Fetcher) ResolveContext(ctx context.Context, req *base.Request, opts *b
 		opts.Extra = &fhttp.OptsExtra{}
 	}
 	extra := opts.Extra.(*fhttp.OptsExtra)
-	if extra.Connections <= 0 {
-		extra.Connections = f.config.Connections
-		if extra.Connections <= 0 {
-			extra.Connections = 1
-		}
-	}
+	extra.Connections = f.EffectiveConnections(extra.Connections)
 	f.configuredStreams.Store(int32(extra.Connections))
 
 	f.setState(stateResolving)
