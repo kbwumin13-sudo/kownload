@@ -40,6 +40,12 @@ func (f *discoveryFetcher) ResolveTask(ctx context.Context, req *base.Request, o
 	}
 }
 func TestBTWaitingMagnetsYieldToHTTPAndResumeWithinLimit(t *testing.T) {
+	for _, n := range []int{6, 15} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) { checkMagnetQueue(t, n) })
+	}
+}
+
+func checkMagnetQueue(t *testing.T, count int) {
 	m := &discoveryManager{pending: make(chan *discoveryFetcher, 8)}
 	d := NewDownloader(&DownloaderConfig{Storage: NewMemStorage(), StorageDir: t.TempDir(), FetchManagers: []fetcher.FetcherManager{m, &httpProtocol.FetcherManager{}}})
 	if err := d.Setup(); err != nil {
@@ -49,7 +55,7 @@ func TestBTWaitingMagnetsYieldToHTTPAndResumeWithinLimit(t *testing.T) {
 	d.cfg.MaxRunning = 5
 	var fs []*discoveryFetcher
 	var ids []string
-	for i := 0; i < 6; i++ {
+	for i := 0; i < count; i++ {
 		id, err := d.CreateDirect(&base.Request{Protocol: "bt", URL: fmt.Sprintf("magnet:?xt=urn:btih:%040x", i+1)}, &base.Options{Path: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)

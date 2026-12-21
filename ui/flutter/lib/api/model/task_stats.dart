@@ -132,6 +132,7 @@ class TaskStats {
               usefulBytes: _int(json['usefulBytes']),
               wastedChunks: _int(json['wastedChunks']),
               waitingForSlot: json['waitingForSlot'] == true,
+              discoveryQueued: json['discoveryQueued'] == true,
               totalPeers: _int(json['totalPeers']) ?? 0,
               activePeers: _int(json['activePeers']) ?? 0,
               connectedSeeders: _int(json['connectedSeeders']),
@@ -340,6 +341,7 @@ class BtTaskStats {
   final int? usefulBytes;
   final int? wastedChunks;
   final bool waitingForSlot;
+  final bool discoveryQueued;
   final int totalPeers;
   final int activePeers;
   final int? connectedSeeders;
@@ -357,6 +359,7 @@ class BtTaskStats {
     this.usefulBytes,
     this.wastedChunks,
     this.waitingForSlot = false,
+    this.discoveryQueued = false,
     required this.totalPeers,
     required this.activePeers,
     this.connectedSeeders,

@@ -137,8 +137,9 @@ type Torrent struct {
 	webSeeds map[webseedUrlKey]*webseedPeer
 	// Active peer connections, running message stream loops. TODO: Make this open (not-closed)
 	// connections only.
-	conns               map[*PeerConn]struct{}
-	maxEstablishedConns int
+	conns                 map[*PeerConn]struct{}
+	maxEstablishedConns   int
+	metadataDialingPaused bool
 	// Set of addrs to which we're attempting to connect. Connections are
 	// half-open until all handshakes are completed.
 	halfOpen map[string]map[outgoingConnAttemptKey]*PeerInfo
@@ -2754,15 +2755,30 @@ func (t *Torrent) newConnsAllowed() bool {
 	return t.seeding() && t.haveAnyPieces()
 }
 
+// SetMetadataDialingPaused lets a background magnet yield outbound discovery
+// without tearing down its current peers. It has no effect on payload transfers.
+func (t *Torrent) SetMetadataDialingPaused(paused bool) {
+	t.cl.lock()
+	defer t.cl.unlock()
+	if t.closed.IsSet() || t.metadataDialingPaused == paused {
+		return
+	}
+	t.metadataDialingPaused = paused
+	if !paused && !t.haveInfo() {
+		t.openNewConns()
+		t.cl.event.Broadcast()
+	}
+}
+
 func (t *Torrent) wantAnyConns() bool {
-	if !t.newConnsAllowed() {
+	if (t.metadataDialingPaused && !t.haveInfo()) || !t.newConnsAllowed() {
 		return false
 	}
 	return len(t.conns) < t.maxEstablishedConns
 }
 
 func (t *Torrent) wantOutgoingConns() bool {
-	if !t.newConnsAllowed() {
+	if (t.metadataDialingPaused && !t.haveInfo()) || !t.newConnsAllowed() {
 		return false
 	}
 	if len(t.conns) < t.maxEstablishedConns {

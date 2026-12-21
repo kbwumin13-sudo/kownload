@@ -990,6 +990,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
     if (s.bt case final bt?) {
       final phase = widget.task.status == Status.running
           ? switch (bt.metadataReady) {
+              _ when bt.discoveryQueued => '正在排队搜源，已有连接仍可接收种子信息',
               false => '等待种子元数据',
               true when bt.waitingForSlot => '种子信息已就绪，等待下载名额',
               true when bt.activePeers == 0 => '等待可用节点',

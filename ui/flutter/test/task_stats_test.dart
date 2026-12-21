@@ -106,6 +106,10 @@ void main() {
     });
     expect(torrent.bt!.metadataReady, isFalse);
     expect(torrent.bt!.usefulBytes, isNull);
+    expect(torrent.bt!.discoveryQueued, isFalse);
+    expect(TaskStats.fromJson({
+      'totalPeers': 0, 'discoveryQueued': true,
+    }).bt!.discoveryQueued, isTrue);
     final ready = TaskStats.fromJson({
       'totalPeers': 7, 'waitingForSlot': true,
       'usefulBytes': 2048, 'wastedChunks': 3,

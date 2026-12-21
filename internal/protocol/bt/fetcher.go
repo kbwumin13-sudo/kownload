@@ -88,6 +88,7 @@ type Fetcher struct {
 	meta    *fetcher.FetcherMeta
 	data    *fetcherData
 
+	discoveryQueued atomic.Bool
 	torrentReady    atomic.Bool
 	torrentUpload   atomic.Bool
 	torrentDropCtx  context.Context
@@ -211,7 +212,7 @@ func (f *Fetcher) Resolve(req *base.Request, opts *base.Options) error {
 func (f *Fetcher) ResolveContext(parent context.Context, req *base.Request, opts *base.Options) error {
 	ctx, cancel := context.WithTimeout(parent, resolveTimeout)
 	defer cancel()
-	return f.resolve(ctx, cancel, req, opts)
+	return f.resolve(ctx, cancel, req, opts, false)
 }
 
 // ResolveTask resolves a created task, such as a magnet added for direct
@@ -220,12 +221,20 @@ func (f *Fetcher) ResolveContext(parent context.Context, req *base.Request, opts
 func (f *Fetcher) ResolveTask(parent context.Context, req *base.Request, opts *base.Options) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	return f.resolve(ctx, cancel, req, opts)
+	return f.resolve(ctx, cancel, req, opts, true)
 }
 
-func (f *Fetcher) resolve(ctx context.Context, cancel context.CancelFunc, req *base.Request, opts *base.Options) error {
+func (f *Fetcher) resolve(ctx context.Context, cancel context.CancelFunc, req *base.Request, opts *base.Options, background bool) error {
 	f.setResolveCancel(cancel)
 	defer f.setResolveCancel(nil)
+	var turn *metadataGate
+	if background {
+		var err error
+		turn, err = f.discoveryTurn(ctx, req)
+		if err != nil {
+			return err
+		}
+	}
 	f.opMu.Lock()
 	f.meta.Req = req
 	f.meta.Opts = opts
@@ -235,9 +244,12 @@ func (f *Fetcher) resolve(ctx context.Context, cancel context.CancelFunc, req *b
 	t, err := f.acquireLocked(ctx, req)
 	f.opMu.Unlock()
 	if err != nil {
+		if turn != nil {
+			turn.leave()
+		}
 		return err
 	}
-	return f.awaitInfo(ctx, t, f.updateRes)
+	return f.awaitInfo(ctx, t, turn, f.updateRes)
 }
 
 // PrepareContext restores a task whose metadata is already persisted. A magnet
@@ -247,23 +259,32 @@ func (f *Fetcher) PrepareContext(parent context.Context, req *base.Request, opts
 	defer cancel()
 	f.setResolveCancel(cancel)
 	defer f.setResolveCancel(nil)
-	f.opMu.Lock()
 	if f.torrentReady.Load() {
-		f.opMu.Unlock()
 		return nil
 	}
-	if f.torrentDropCtx.Err() != nil {
+	turn, err := f.discoveryTurn(ctx, req)
+	if err != nil {
+		return err
+	}
+	f.opMu.Lock()
+	if f.torrentReady.Load() || f.torrentDropCtx.Err() != nil {
 		f.opMu.Unlock()
-		return context.Canceled
+		if turn != nil {
+			turn.leave()
+		}
+		return f.torrentDropCtx.Err()
 	}
 	f.meta.Req = req
 	f.meta.Opts = opts
 	t, err := f.acquireLocked(ctx, req)
 	f.opMu.Unlock()
 	if err != nil {
+		if turn != nil {
+			turn.leave()
+		}
 		return err
 	}
-	return f.awaitInfo(ctx, t, nil)
+	return f.awaitInfo(ctx, t, turn, nil)
 }
 
 func (f *Fetcher) Start() (err error) {
@@ -403,10 +424,11 @@ func (f *Fetcher) Stats() any {
 	seedBytes, seedTime := f.data.SeedBytes, f.data.SeedTime
 	f.seedMu.Unlock()
 	result := &bt.Stats{
-		MetadataReady: f.meta.Res != nil,
-		SeedBytes:     seedBytes,
-		SeedRatio:     f.seedRadio(),
-		SeedTime:      seedTime,
+		MetadataReady:   f.meta.Res != nil,
+		DiscoveryQueued: f.discoveryQueued.Load(),
+		SeedBytes:       seedBytes,
+		SeedRatio:       f.seedRadio(),
+		SeedTime:        seedTime,
 	}
 	native := f.heldTorrent
 	if native == nil {
@@ -671,7 +693,7 @@ func (f *Fetcher) Upload() error {
 		return err
 	}
 	go func() {
-		if f.awaitInfo(f.torrentDropCtx, t, nil) == nil {
+		if f.awaitInfo(f.torrentDropCtx, t, nil, nil) == nil {
 			f.doUpload(true)
 		}
 	}()
@@ -932,6 +954,9 @@ func (f *Fetcher) addTorrentLocked(spec *torrent.TorrentSpec, requestProxy *base
 		}
 	}
 	ref.count++
+	if !added {
+		t.SetMetadataDialingPaused(false)
+	}
 	// Acquire first: a repeated resolve/upload of the same hash must retain
 	// its metadata even if this fetcher was previously the only owner.
 	_ = releaseTorrentRefLocked(f.heldTorrent)
@@ -992,18 +1017,13 @@ func validTrackerTiers(tiers [][]string, seen map[string]struct{}) [][]string {
 // On success ready runs under opMu before the fetcher is marked ready, so
 // Wait and Progress never see half-written metadata. On failure this
 // fetcher's reference is released.
-func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, ready func()) (err error) {
+func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, turn *metadataGate, ready func()) (err error) {
 	defer func() {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			err = &metadataResolveError{cause: err}
 		}
 	}()
-	select {
-	case <-ctx.Done():
-	case <-f.torrentDropCtx.Done():
-	case <-t.Closed():
-	case <-t.GotInfo():
-	}
+	turn.wait(ctx, f.torrentDropCtx.Done(), t, &f.discoveryQueued)
 	f.opMu.Lock()
 	defer f.opMu.Unlock()
 	// Several cases can be ready at once: Close also drops the torrent, and a

@@ -7,10 +7,6 @@ import (
 	"github.com/GopeedLab/gopeed/pkg/base"
 )
 
-// Limit additional live metadata lookups independently of payload slots.
-// Beyond this allowance a magnet keeps its ordinary slot.
-const maxBackgroundMagnets = 8
-
 type readyMagnet struct {
 	task       *Task
 	generation uint64
@@ -25,15 +21,6 @@ func (d *Downloader) beginMagnetLookup(task *Task, generation uint64) bool {
 	task.statusLock.Lock()
 	defer task.statusLock.Unlock()
 	if d.closed.Load() || d.getTaskLocked(task.ID) != task || task.runGeneration != generation || task.getStatus() != base.DownloadStatusRunning {
-		return false
-	}
-	count := 0
-	for _, other := range d.tasks {
-		if other.btLookup.Load() && other.getStatus() == base.DownloadStatusRunning {
-			count++
-		}
-	}
-	if count >= maxBackgroundMagnets {
 		return false
 	}
 	task.btLookup.Store(true)

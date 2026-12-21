@@ -11,4 +11,6 @@ The local module incorporates four upstream changes.
 
 Kownload also limits concurrent regular tracker announces to 32 per client, reserves four slots for first announces and preserves registration order for those requests, cancels in-flight work and retires dormant announcement rows on drop, and preserves a bounded context for the stopped event. The resulting source changes are in `client-tracker-announcer.go` and `torrent.go`, with tests in `client-tracker-announcer_test.go`, `client-tracker-concurrency_test.go` and `client-tracker_test.go`.
 
+Kownload adds a metadata-only outbound dial pause in `torrent.go` for fair rotation of background magnets. Existing peer sessions and file transfers are retained.
+
 The module ships under the upstream [Mozilla Public License 2.0](LICENSE). The [webtorrent subdirectory license](webtorrent/LICENSE) preserves its separate MIT notice. This directory in the Kownload Corresponding Source archive contains the exact local module used by the native build. Upstream CI, Git and workspace configuration were omitted.
