@@ -503,7 +503,11 @@ func (f *Fetcher) Start() error {
 	go func() {
 		defer close(runDone)
 		child, ctx, err := f.startChild(ctx, operation, e, nil, false)
-		for attempt := 0; attempt < 2; attempt++ {
+		// A large file may outlive more than one signed URL. The parent
+		// charges each replacement against the same durable episode. Require
+		// forward progress between renewals and keep legacy runs single-shot.
+		var lastRefresh int64
+		for attempt := 0; ; attempt++ {
 			if err == nil {
 				err = child.WaitContext(ctx)
 				if err == nil && e.File.Size > 0 && child.Progress().TotalDownloaded() < e.File.Size {
@@ -513,7 +517,15 @@ func (f *Fetcher) Start() error {
 			if ctx.Err() != nil {
 				return
 			}
-			if attempt == 0 && refreshable(err) {
+			if refreshable(err) {
+				var downloaded int64
+				if child != nil {
+					downloaded = child.Progress().TotalDownloaded()
+				}
+				if attempt > 0 && (transfer.RecoveryLeaseFromContext(ctx) == nil || downloaded <= lastRefresh) {
+					break
+				}
+				lastRefresh = downloaded
 				// Baidu CDN endpoints occasionally refuse concurrent range reads
 				// with 403 near the tail; fall back to a single connection on the
 				// bounded refresh attempt while keeping the saved checkpoint.
@@ -781,22 +793,20 @@ func (f *Fetcher) Pause() error {
 	operation := f.operation
 	child, run, resolve := f.child, f.runDone, f.resolveDone
 	f.mu.Unlock()
-	// Neither a child join nor the parent run wait may hold f.mu.
-	var pauseErr error
-	if child != nil {
-		pauseErr = child.Pause()
-	}
+	// Cancellation releases WaitContext. Join the parent first: it may still
+	// be publishing the HTTP child's cancellation and writer channels in
+	// Start, or pausing that child itself to commit a new source.
 	if run != nil {
 		<-run
 	}
 	if resolve != nil {
 		<-resolve
 	}
-	if pauseErr != nil {
-		return pauseErr
-	}
 	var checkpoint *saved
 	if child != nil {
+		if err := child.Pause(); err != nil {
+			return err
+		}
 		var err error
 		checkpoint, err = snapshotChild(child)
 		if err != nil {

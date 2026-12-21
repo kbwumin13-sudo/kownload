@@ -139,6 +139,36 @@ class _NetdiskViewState extends State<NetdiskView> {
   bool _savingChoice = false;
   bool _choiceEdited = false;
   NetdiskAccountConnection? _repairAccount;
+  String? _unavailableDefault;
+  String? _replacementId;
+
+  Future<void> _useForNewDownloads() async {
+    final id = _replacementId;
+    if (_locked || id == null || id != _accountConnectionId) return;
+    final generation = _generation;
+    setState(() {
+      _savingChoice = true;
+      _error = null;
+    });
+    try {
+      final saved = await _api.setDefaultAccount(id);
+      if (!_active || generation != _generation || id != _accountConnectionId) return;
+      if (saved.provider != _source.provider || saved.id != id || !saved.isDefault) {
+        throw const NetdiskException('默认账号未确认', 'account_changed');
+      }
+      setState(() {
+        _unavailableDefault = null;
+        _replacementId = null;
+        _notice = '已设为新下载的默认账号，原任务仍使用原账号。';
+      });
+    } catch (_) {
+      if (_active && generation == _generation) {
+        setState(() => _error = '无法确认默认账号，请在设置中核对。本次仍可继续下载。');
+      }
+    } finally {
+      if (_active) setState(() => _savingChoice = false);
+    }
+  }
 
   bool get _showTransferChoice =>
       !_resumeOnly && !_reconnectOnly && !_ownedShare &&
@@ -452,6 +482,7 @@ class _NetdiskViewState extends State<NetdiskView> {
   Future<void> _offerLoginRepair(Object error, int generation) async {
     if (!_active || generation != _generation) return;
     NetdiskAccountConnection? account;
+    String? unavailable;
     if (_supportsPersistentAccount && error is NetdiskException &&
         const {'keychain_locked', 'expired', 'login_required', 'account_changed'}
             .contains(error.reasonCode)) {
@@ -463,6 +494,9 @@ class _NetdiskViewState extends State<NetdiskView> {
             : a.isDefault || accounts.length == 1).toList();
         if (matches.length == 1 && matches.single.identityVerified) {
           account = matches.single;
+        } else if (!_resumeOnly && !_reconnectOnly && matches.length == 1 &&
+            matches.single.isDefault && !matches.single.identityVerified) {
+          unavailable = matches.single.id;
         }
       } catch (_) {
         // Browser sign-in remains available on older services.
@@ -471,6 +505,11 @@ class _NetdiskViewState extends State<NetdiskView> {
     if (!_active || generation != _generation) return;
     setState(() {
       _repairAccount = account;
+      _unavailableDefault = unavailable;
+      _replacementId = null;
+      if (unavailable != null) {
+        _error = '无法核实旧默认账号。请同步浏览器登录，新连接不会接管旧任务。';
+      }
       if (account != null) {
         final name = account.displayName.isEmpty ? '原账号' : account.displayName;
         _error = '请重新连接「$name」。已选文件和保存位置会保留。';
@@ -726,7 +765,12 @@ class _NetdiskViewState extends State<NetdiskView> {
           _accountRemembered = false;
           _accountStatus = '';
           _sessionId = request.sessionId;
+          _replacementId = null;
           if (request.accountConnectionId.isNotEmpty) {
+            if (_unavailableDefault != null &&
+                request.accountConnectionId != _unavailableDefault) {
+              _replacementId = request.accountConnectionId;
+            }
             _accountConnectionId = request.accountConnectionId;
             _accountRemembered = true;
             _accountStatus = 'active';
@@ -1063,6 +1107,12 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     key: const ValueKey('netdisk-account-badge'),
                                     style: TextStyle(
                                         fontSize: 12, color: c.secondary)),
+                              if (_replacementId == _accountConnectionId &&
+                                  _accountRemembered && _sessionId.isNotEmpty &&
+                                  _accountStatus == 'active')
+                                TextButton(
+                                    onPressed: _locked ? null : _useForNewDownloads,
+                                    child: const Text('新下载默认用此账号')),
                               TextButton(
                                   onPressed: _locked ? null : _openBrowserSetup,
                                   child: const Text('浏览器登录设置')),

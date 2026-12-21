@@ -56,6 +56,25 @@ func (provider *parentBudgetProvider) Resolve(ctx context.Context, client *cloud
 }
 
 func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
+	checkNetdiskRefresh(t, 1)
+}
+
+func TestNetdiskSecondExpiryResumesOriginalCheckpoint(t *testing.T) {
+	checkNetdiskRefresh(t, 2)
+}
+
+func TestNetdiskRepeatedRejectionStopsWithoutNewBytes(t *testing.T) {
+	checkNetdiskRefresh(t, 0)
+}
+
+// A zero expiry count makes the replacement refuse every range.
+func checkNetdiskRefresh(t *testing.T, expiries int) {
+	twice := expiries == 2
+	var extra int64
+	if twice {
+		extra = 1
+	}
+	var secondRanges atomic.Int32
 	// Above the HTTP child's prefetch-only threshold; an actual Range stream
 	// must write a prefix and consume one paid retry before link 1 expires.
 	body := make([]byte, (1<<20)+4096)
@@ -99,6 +118,10 @@ func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
+			if link == "2" && (expiries == 0 || (twice && secondRanges.Add(1) > 1)) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			if link != "1" {
 				refreshedRanges.Add(1)
 			}
@@ -111,14 +134,19 @@ func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
 		if rawRange != "" {
 			w.WriteHeader(http.StatusPartialContent)
 		}
-		if link == "1" && rawRange == "" {
+		expired := link == "1" || (twice && link == "2")
+		if expired && rawRange == "" {
 			// Metadata is real; prefetch is interrupted by the real Start path.
 			w.(http.Flusher).Flush()
 			<-request.Context().Done()
 			return
 		}
-		if link == "1" {
-			_, _ = w.Write(body[start:min(start+8192, end+1)])
+		if expired {
+			boundary := len(body) / 4
+			if link == "2" {
+				boundary = 7 * len(body) / 10
+			}
+			_, _ = w.Write(body[start:min(max(start, boundary), end+1)])
 			return // A real truncated body, followed by a paid retry -> 403.
 		}
 		_, _ = w.Write(body[start : end+1])
@@ -207,14 +235,21 @@ func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
 	}
 	beforeFreeze := freezeView(beforeTask)
 	releaseRefresh()
+	if expiries == 0 {
+		waitStatus(t, d, id, base.DownloadStatusError, 8*time.Second)
+		if apiCalls.Load() != 2 {
+			t.Fatalf("unproductive renewal loop: %d links", apiCalls.Load())
+		}
+		return
+	}
 	waitStatus(t, d, id, base.DownloadStatusDone, 8*time.Second)
 	afterTask, after, err := d.sharedRecoveryExpected(identity.DatasetID, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if afterTask.ID != id || len(d.GetTasks()) != 1 || after.Record.Episode != before.Record.Episode || after.Record.Generation != before.Record.Generation ||
-		after.Record.TransportUsed != before.Record.TransportUsed || after.Record.RefreshUsed != before.Record.RefreshUsed || after.Record.DeferralUsed != before.Record.DeferralUsed ||
-		after.Record.TotalUsed != before.Record.TotalUsed || after.Record.NextAction != before.Record.NextAction || after.Record.SourceRevision != before.Record.SourceRevision+1 {
+		int64(after.Record.TransportUsed-before.Record.TransportUsed) != extra || int64(after.Record.RefreshUsed-before.Record.RefreshUsed) != extra || after.Record.DeferralUsed != before.Record.DeferralUsed ||
+		int64(after.Record.TotalUsed-before.Record.TotalUsed) != 2*extra || after.Record.NextAction != before.Record.NextAction+uint64(2*extra) || after.Record.SourceRevision != before.Record.SourceRevision+1+uint64(extra) {
 		t.Fatalf("source replacement reset/forked the parent budget: before=%+v after=%+v", before.Record, after.Record)
 	}
 	if after.Record.Coverage == nil {
@@ -225,7 +260,7 @@ func TestNetdiskActualCoreRefreshPreservesEpisodeAndBytes(t *testing.T) {
 		t.Fatal("unknown provider UID fabricated or reset coverage rewards")
 	}
 	afterRaw, _ := json.Marshal(afterTask.Meta.Req)
-	if !bytes.Equal(rawParent, afterRaw) || afterTask.Meta.SingleFilepath() != wantedPath || apiCalls.Load() != 2 || provider.selected.Load() != 2 || refreshedRanges.Load() == 0 {
+	if !bytes.Equal(rawParent, afterRaw) || afterTask.Meta.SingleFilepath() != wantedPath || apiCalls.Load() != 2+int32(extra) || provider.selected.Load() != 2+int32(extra) || refreshedRanges.Load() == 0 {
 		t.Fatalf("raw request, path or finite plan changed: API=%d newRanges=%d path=%q", apiCalls.Load(), refreshedRanges.Load(), afterTask.Meta.SingleFilepath())
 	}
 	if beforeFreeze != nil {

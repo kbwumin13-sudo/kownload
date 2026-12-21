@@ -99,6 +99,98 @@ void main() {
     expect(api.at('/prepare'), isEmpty);
   });
 
+  testWidgets(
+    'unverified broken default can be replaced explicitly for new shares',
+    (tester) async {
+      final api = MockNetdiskTransport();
+      var chosen = false;
+      Map<String, dynamic> fresh() => {
+            ...account,
+            'id': 'fresh',
+            'isDefault': chosen,
+            'identityVerified': false,
+            'status': 'active',
+            'authMode': 'persistent',
+          };
+      api.handler = (path, method, data) async {
+        if (path.endsWith('/list')) {
+          if (data['sessionId'] == 'current' || chosen) {
+            return api.envelope({
+              ...listing(),
+              'source': data['source'],
+              'accountConnectionId': 'fresh',
+            });
+          }
+          return api.envelope(
+            {'reasonCode': 'keychain_locked'},
+            code: 1,
+            msg: '不可读',
+          );
+        }
+        if (path.endsWith('/accounts')) {
+          return api.envelope([
+            {
+              ...account,
+              'identityVerified': false,
+              'isDefault': !chosen,
+              'status': 'keychain_locked',
+            },
+            fresh(),
+          ]);
+        }
+        if (method == 'GET' && path.endsWith('/browser/requests/request')) {
+          return api.envelope({
+            'id': 'request',
+            'source': share.toJson(),
+            'state': 'ready',
+            'sessionId': 'current',
+            'accountConnectionId': 'fresh',
+          });
+        }
+        if (path.endsWith('/fresh/default')) {
+          expect(method, 'PUT');
+          chosen = true;
+          return api.envelope(fresh());
+        }
+        return null;
+      };
+      await mountNetdisk(tester, api, input: const NetdiskInput(share));
+      await tester.tap(find.text('用当前浏览器同步'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(chosen, isFalse);
+      expect(
+        api.at('/browser/request').single.$3['reconnectAccountId'],
+        isNull,
+      );
+      await tester.tap(find.text('新下载默认用此账号'));
+      await tester.pumpAndSettle();
+      expect(chosen, isTrue);
+      expect(api.at('/prepare'), isEmpty);
+      expect(api.at('/fresh/transfer-policy'), isEmpty);
+      await tester.tap(find.text('确认下载'));
+      await tester.pumpAndSettle();
+      expect(
+        api.at('/prepare').single.$3['allowTemporaryTransfer'],
+        isNot(true),
+      );
+      await mountNetdisk(
+        tester,
+        api,
+        input: const NetdiskInput(
+          NetdiskSource(
+            provider: 'quark',
+            url: 'https://pan.quark.cn/s/next',
+            shareId: 'next',
+          ),
+        ),
+      );
+      expect(find.textContaining('已选 1 项'), findsOneWidget);
+      expect(api.at('/browser/request'), hasLength(1));
+    },
+  );
+
   testWidgets('stale directory session silently reopens only the bound account',
       (tester) async {
     final api = MockNetdiskTransport();
