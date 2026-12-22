@@ -37,7 +37,7 @@ func coverageRetryFixture(t *testing.T, store AtomicStorage) (string, *Task, *ta
 			t.Fatal("invalid v3 test record")
 		}
 		record = r
-		if e = tx.Put(bucketTask, task.ID, &current); e != nil {
+		if e = tx.Put(bucketTask, task.ID, current); e != nil {
 			return e
 		}
 		if e = tx.Put(bucketTaskRecovery, task.ID, &r); e != nil {

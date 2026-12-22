@@ -24,7 +24,7 @@ func TestExplicitRecoveryRetryReadOnlyAndPresenceBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before, _ := json.Marshal(&beforeTask)
+			before, _ := json.Marshal(beforeTask)
 			recordBefore, _ := json.Marshal(beforeRecord)
 			for i := 0; i < 3; i++ {
 				state, err := d.QueryRecoveryForDataset(dataset, task.ID)
@@ -40,7 +40,7 @@ func TestExplicitRecoveryRetryReadOnlyAndPresenceBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			after, _ := json.Marshal(&afterTask)
+			after, _ := json.Marshal(afterTask)
 			recordAfter, _ := json.Marshal(afterRecord)
 			if string(before) != string(after) || string(recordBefore) != string(recordAfter) {
 				t.Fatal("GET modified persistent state")
