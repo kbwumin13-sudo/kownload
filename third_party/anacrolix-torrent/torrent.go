@@ -140,6 +140,9 @@ type Torrent struct {
 	conns                 map[*PeerConn]struct{}
 	maxEstablishedConns   int
 	metadataDialingPaused bool
+	trackerGeneration     uint64
+	lastSourceRetry       *time.Timer
+	lastSourceRetryAt     time.Time
 	// Set of addrs to which we're attempting to connect. Connections are
 	// half-open until all handshakes are completed.
 	halfOpen map[string]map[outgoingConnAttemptKey]*PeerInfo
@@ -1220,6 +1223,7 @@ func (t *Torrent) numPiecesCompleted() (num pieceIndex) {
 }
 
 func (t *Torrent) close(wg *sync.WaitGroup) {
+	t.cancelLastSourceRetry()
 	// Should only be called from the Client.
 	panicif.False(t.closed.Set())
 	t.eachShortInfohash(func(short [20]byte) {
@@ -2070,6 +2074,8 @@ func (t *Torrent) addTrackers(announceList [][]string) {
 // as they were; removed ones are stopped (regular trackers are sent a stopped event, then
 // forgotten); new ones are started.
 func (t *Torrent) modifyTrackers(announceList [][]string) {
+	t.trackerGeneration++
+	t.cancelLastSourceRetry()
 	wanted := make(map[torrentTrackerAnnouncerKey]bool)
 	for _, tier := range announceList {
 		for _, trackerURL := range tier {
@@ -3306,6 +3312,7 @@ func (t *Torrent) DisallowDataDownload() {
 }
 
 func (t *Torrent) disallowDataDownloadLocked() {
+	t.cancelLastSourceRetry()
 	t.dataDownloadDisallowed.Set()
 	t.iterPeers(func(p *Peer) {
 		// Could check if peer request state is empty/not interested?

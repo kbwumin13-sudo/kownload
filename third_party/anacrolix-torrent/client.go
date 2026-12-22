@@ -1056,7 +1056,12 @@ func (cl *Client) outgoingConnection(
 	defer c.close()
 	c.Discovery = opts.peerInfo.Source
 	c.trusted = opts.peerInfo.Trusted
+	generation := opts.t.trackerGeneration
 	opts.t.runHandshookConnLoggingErr(c)
+	if generation == opts.t.trackerGeneration && !opts.requireRendezvous && !opts.receivedHolepunchConnect &&
+		c._stats.BytesReadUsefulData.Int64() > 0 && c._stats.PiecesDirtiedBad.Int64() == 0 {
+		opts.t.retryLastSource(opts.peerInfo)
+	}
 }
 
 // The port number for incoming peer connections. 0 if the client isn't listening.

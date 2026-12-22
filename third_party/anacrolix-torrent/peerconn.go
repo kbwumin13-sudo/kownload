@@ -1806,7 +1806,14 @@ func (me *PeerConn) peerPtr() *Peer {
 
 // The actual value to use as the maximum outbound requests.
 func (cn *PeerConn) nominalMaxRequests() maxRequests {
-	return max(1, min(cn.PeerMaxRequests, cn.peakRequests*2, maxLocalToRemoteRequests))
+	// Starting at one block makes a high-latency sole seed spend
+	// several round trips waiting for the request window to grow. Keep
+	// this floor small and only use it when there is little competition.
+	window := cn.peakRequests * 2
+	if cn.t != nil && len(cn.t.conns) <= 2 {
+		window = max(window, 16)
+	}
+	return max(1, min(cn.PeerMaxRequests, window, maxLocalToRemoteRequests))
 }
 
 // Set the Peer loggers. This is given Client loggers, and later Torrent loggers when the Torrent is

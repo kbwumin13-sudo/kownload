@@ -13,4 +13,6 @@ Kownload also limits concurrent regular tracker announces to 32 per client, rese
 
 Kownload adds a metadata-only outbound dial pause in `torrent.go` for fair rotation of background magnets. Existing peer sessions and file transfers are retained.
 
+Kownload also adjusts the initial request window for sparse swarms in `peerconn.go` and schedules one bounded retry after a productive last source disconnects in `client.go`, `last-source.go` and `torrent.go`.
+
 The module ships under the upstream [Mozilla Public License 2.0](LICENSE). The [webtorrent subdirectory license](webtorrent/LICENSE) preserves its separate MIT notice. This directory in the Kownload Corresponding Source archive contains the exact local module used by the native build. Upstream CI, Git and workspace configuration were omitted.
