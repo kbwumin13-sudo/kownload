@@ -4,12 +4,13 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'mac_appearance.dart';
+import '../theme/liquid_glass.dart';
 
 class MacMetrics {
   static const titlebarHeight = 0.0;
   static const toolbarHeight = 44.0;
   static const controlHeight = 28.0;
-  static const controlRadius = 6.0;
+  static const controlRadius = 9.0;
   static const sidebarWidth = 208.0;
 }
 
@@ -126,9 +127,10 @@ class _MacGlassSurfaceState extends State<MacGlassSurface> {
         !MacAppearance.state.value.reduceTransparency;
     return Container(
       key: _key,
+      foregroundDecoration: glassRim(widget.radius, dark),
       decoration: BoxDecoration(
           color: opaque
-              ? (dark ? const Color(0xff2a2a2d) : const Color(0xfff5f5f7))
+              ? (dark ? const Color(0xff1b1c20) : const Color(0xfff5f5f7))
               : null,
           borderRadius: BorderRadius.circular(widget.radius),
           gradient: native || opaque
@@ -142,7 +144,7 @@ class _MacGlassSurfaceState extends State<MacGlassSurface> {
                     ]),
           border: Border.all(
               color: Colors.white.withValues(alpha: dark ? .12 : .38),
-              width: .7),
+              width: .5),
           boxShadow: widget.shadow
               ? [
                   BoxShadow(

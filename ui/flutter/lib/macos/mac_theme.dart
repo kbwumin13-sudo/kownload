@@ -19,7 +19,7 @@ ThemeData macTheme(Brightness brightness) {
                   onSurface: c.text));
   final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(9),
-      borderSide: BorderSide(color: c.border, width: .6));
+      borderSide: BorderSide(color: c.border, width: .5));
   return base.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
     primaryColor: c.accent,
@@ -28,24 +28,34 @@ ThemeData macTheme(Brightness brightness) {
     textTheme: base.textTheme
         .copyWith(
             bodyMedium: TextStyle(
-                fontSize: 13, height: 1.3, letterSpacing: -0.05, color: c.text),
+                fontFeatures: const [FontFeature.tabularFigures()],
+                fontSize: 13,
+                height: 1.3,
+                letterSpacing: -0.05,
+                color: c.text),
             bodyLarge: TextStyle(
+                fontFeatures: const [FontFeature.tabularFigures()],
                 fontSize: 13.5,
                 height: 1.3,
                 letterSpacing: -0.08,
                 color: c.text),
             titleMedium: TextStyle(
+                fontFeatures: const [FontFeature.tabularFigures()],
                 fontSize: 14.5,
                 letterSpacing: -0.18,
                 fontWeight: FontWeight.w600,
                 color: c.text),
             titleLarge: TextStyle(
+                fontFeatures: const [FontFeature.tabularFigures()],
                 fontSize: 18,
                 letterSpacing: -0.35,
                 fontWeight: FontWeight.w600,
                 color: c.text),
             labelLarge: const TextStyle(
-                fontSize: 12, letterSpacing: -0.05, fontWeight: FontWeight.w500))
+                fontFeatures: [FontFeature.tabularFigures()],
+                fontSize: 12,
+                letterSpacing: -0.05,
+                fontWeight: FontWeight.w500))
         .apply(
             fontFamily: '.AppleSystemUIFont',
             bodyColor: c.text,
@@ -58,6 +68,7 @@ ThemeData macTheme(Brightness brightness) {
         foregroundColor: c.text,
         centerTitle: false,
         titleTextStyle: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
             fontSize: 14,
             letterSpacing: -0.15,
             fontWeight: FontWeight.w600,
@@ -76,29 +87,39 @@ ThemeData macTheme(Brightness brightness) {
         enabledBorder: border,
         focusedBorder: border.copyWith(
             borderSide: BorderSide(color: c.accent, width: 1.5)),
-        labelStyle: TextStyle(fontSize: 12, color: c.secondary),
-        hintStyle: TextStyle(fontSize: 12, color: c.secondary)),
+        labelStyle: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontSize: 12,
+            color: c.secondary),
+        hintStyle: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontSize: 12,
+            color: c.secondary)),
     dialogTheme: DialogThemeData(
         backgroundColor: c.surface,
         elevation: 16,
         shadowColor: Colors.black.withValues(alpha: c.dark ? .45 : .14),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: c.border, width: .6)),
+            side: BorderSide(color: c.border, width: .5)),
         titleTextStyle: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
             fontSize: 16,
             letterSpacing: -0.25,
             fontWeight: FontWeight.w600,
             color: c.text),
-        contentTextStyle:
-            TextStyle(fontSize: 13, height: 1.4, color: c.text)),
+        contentTextStyle: TextStyle(
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontSize: 13,
+            height: 1.4,
+            color: c.text)),
     cardTheme: CardThemeData(
         elevation: 0,
         color: c.surface,
         margin: const EdgeInsets.symmetric(vertical: 4),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: c.border, width: .6))),
+            side: BorderSide(color: c.border, width: .5))),
     listTileTheme: ListTileThemeData(
         dense: true,
         minVerticalPadding: 8,
@@ -109,16 +130,17 @@ ThemeData macTheme(Brightness brightness) {
     textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
             foregroundColor: c.accent,
-            textStyle: const TextStyle(fontSize: 13),
+            textStyle: const TextStyle(
+                fontFeatures: [FontFeature.tabularFigures()], fontSize: 13),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8)))),
+                borderRadius: BorderRadius.circular(9)))),
     outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
             foregroundColor: c.text,
             minimumSize: const Size(28, 28),
-            side: BorderSide(color: c.border, width: .6),
+            side: BorderSide(color: c.border, width: .5),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8)))),
+                borderRadius: BorderRadius.circular(9)))),
     elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
             backgroundColor: c.accent,
@@ -126,22 +148,26 @@ ThemeData macTheme(Brightness brightness) {
             elevation: 0,
             minimumSize: const Size(28, 28),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8)))),
+                borderRadius: BorderRadius.circular(9)))),
     tabBarTheme: TabBarThemeData(
         labelColor: c.accent,
         unselectedLabelColor: c.secondary,
         indicatorSize: TabBarIndicatorSize.label,
-        labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+        labelStyle: const TextStyle(
+            fontFeatures: [FontFeature.tabularFigures()],
+            fontSize: 12,
+            fontWeight: FontWeight.w500)),
     tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 500),
         decoration: BoxDecoration(
           color: (c.dark ? const Color(0xff2c2d32) : const Color(0xff1d1d1f))
               .withValues(alpha: .94),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(9),
           border: Border.all(
               color: Colors.white.withValues(alpha: .12), width: 0.5),
         ),
         textStyle: const TextStyle(
+            fontFeatures: [FontFeature.tabularFigures()],
             fontFamily: '.AppleSystemUIFont',
             fontSize: 11.5,
             color: Colors.white)),

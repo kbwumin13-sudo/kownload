@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../theme/apple_motion.dart';
+import '../theme/liquid_glass.dart';
 import 'mac_appearance.dart';
 import 'mac_glass.dart';
 
@@ -14,24 +15,12 @@ class MacColors {
 
   bool get reduceTransparency => MacAppearance.state.value.reduceTransparency;
 
-  Color get background =>
-      dark ? const Color(0xff161618) : const Color(0xfff3f4f7);
-  Color get surface =>
-      dark ? const Color(0xff232428) : Colors.white;
-  /// Translucent elevated card/group surface over native desktop glass.
-  Color get cardGlass => reduceTransparency
-      ? surface
-      : (dark
-          ? Colors.white.withValues(alpha: highContrast ? .14 : .065)
-          : Colors.white.withValues(alpha: highContrast ? .92 : .56));
-  Color get inspectorSurface => reduceTransparency
-      ? surface
-      : (dark
-          ? Colors.white.withValues(alpha: highContrast ? .10 : .035)
-          : Colors.white.withValues(alpha: highContrast ? .88 : .36));
-  Color get surfaceGlass => dark
-      ? Colors.white.withValues(alpha: highContrast ? .14 : .075)
-      : Colors.white.withValues(alpha: highContrast ? .94 : .64);
+  LiquidPalette get palette => LiquidPalette(dark: dark, highContrast: highContrast, reduceTransparency: reduceTransparency);
+  Color get background => palette.solid;
+  Color get surface => dark ? const Color(0xff1e2026) : Colors.white;
+  Color get cardGlass => palette.cardGlass;
+  Color get inspectorSurface => palette.cardGlass;
+  Color get surfaceGlass => palette.surface;
   Color get sidebar =>
       dark ? const Color(0xff1a1b1e) : const Color(0xffeceef2);
   Color get text =>
@@ -47,22 +36,16 @@ class MacColors {
       : Colors.white.withValues(alpha: highContrast ? .92 : .54);
   Color get hoverFill => (dark ? Colors.white : Colors.black)
       .withValues(alpha: dark ? .07 : .05);
-  Color get accent =>
-      dark ? const Color(0xff0a84ff) : const Color(0xff007aff);
-  Color get success =>
-      dark ? const Color(0xff30d158) : const Color(0xff28cd41);
-  Color get warning =>
-      dark ? const Color(0xffff9f0a) : const Color(0xffff9500);
-  Color get danger =>
-      dark ? const Color(0xffff453a) : const Color(0xffff3b30);
+  Color get accent => palette.accent;
+  Color get success => palette.success;
+  Color get warning => palette.warning;
+  Color get danger => palette.danger;
   Color get primaryFill => accent;
   Color get primaryText => Colors.white;
   Color get selection => accent.withValues(alpha: dark ? .20 : .10);
   /// Sheer tint layered over AppKit's native `NSGlassEffectView` so the
   /// underlying desktop refracts cleanly like Spotlight / Miji.
-  Color get panelTint => dark
-      ? Colors.white.withValues(alpha: highContrast ? .14 : .02)
-      : Colors.white.withValues(alpha: highContrast ? .82 : .64);
+  Color get panelTint => palette.glassFill;
   Color get separator => hairline;
   Color get field => (dark ? Colors.white : Colors.black)
       .withValues(alpha: highContrast ? .11 : (dark ? .06 : .045));

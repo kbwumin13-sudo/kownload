@@ -56,6 +56,9 @@ class AppleMotion {
   static final SpringDescription bouncySpring =
       spring(dampingRatio: 0.82, response: 0.34);
 
+  static final lensPosition = spring(dampingRatio: .90, response: .28);
+  static final lensWidth = spring(dampingRatio: .95, response: .28);
+
   static bool reduced(BuildContext context) {
     return MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   }
@@ -390,6 +393,12 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (AppleMotion.reduced(context)) _scheduleMeasure(animate: false);
+  }
+
   void _scheduleMeasure({required bool animate}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -416,7 +425,11 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
         (_targetRect!.left - next.left).abs() > 0.4 ||
         (_targetRect!.width - next.width).abs() > 0.4 ||
         (_targetRect!.height - next.height).abs() > 0.4;
-    if (!changed && _measured) return;
+    if (!changed &&
+        _measured &&
+        !(reduced &&
+            (_leftController.isAnimating || _widthController.isAnimating)))
+      return;
 
     final prevMeasured = _measured;
     _targetRect = next;
@@ -433,18 +446,18 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
     }
 
     final leftSim = SpringSimulation(
-      AppleMotion.snappySpring,
+      AppleMotion.lensPosition,
       _leftController.value,
       targetLeft,
       _leftController.velocity,
-      tolerance: const Tolerance(distance: 0.1, velocity: 0.5),
+      tolerance: const Tolerance(distance: .04, velocity: .08),
     );
     final widthSim = SpringSimulation(
-      AppleMotion.smoothSpring,
+      AppleMotion.lensWidth,
       _widthController.value,
       targetWidth,
       _widthController.velocity,
-      tolerance: const Tolerance(distance: 0.1, velocity: 0.5),
+      tolerance: const Tolerance(distance: .04, velocity: .08),
     );
     _leftController.animateWith(leftSim);
     _widthController.animateWith(widthSim);
@@ -463,12 +476,12 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
         : Colors.black.withValues(alpha: .055);
     final pillColor = widget.pillColor ??
         (dark
-            ? Colors.white.withValues(alpha: .16)
-            : Colors.white.withValues(alpha: .78));
+            ? Colors.white.withValues(alpha: .165)
+            : Colors.white.withValues(alpha: .90));
     final pillBorder = widget.pillBorderColor ??
         (dark
-            ? Colors.white.withValues(alpha: .18)
-            : Colors.white.withValues(alpha: .90));
+            ? Colors.white.withValues(alpha: .24)
+            : Colors.white.withValues(alpha: .96));
     final selectedFg = widget.selectedForeground ??
         (dark ? const Color(0xFFF5F5F7) : const Color(0xFF1D1D1F));
     final unselectedFg = widget.unselectedForeground ??
@@ -493,12 +506,10 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
             AnimatedBuilder(
               animation: Listenable.merge([_leftController, _widthController]),
               builder: (context, _) {
-                final speed = _leftController.velocity.abs();
-                final stretchX =
-                    (1.0 + (speed / 2400).clamp(0.0, 0.045)).clamp(1.0, 1.045);
-                final squeezeY =
-                    (1.0 - (speed / 4800).clamp(0.0, 0.025)).clamp(0.975, 1.0);
-                final highlightBoost = (speed / 1800).clamp(0.0, 0.10);
+                final velocity =
+                    (_leftController.velocity.abs() / 1400).clamp(0.0, 1.0);
+                final stretchX = 1 + velocity * .048;
+                final squeezeY = 1 - velocity * .028;
                 final width = math.max(0.0, _widthController.value);
                 return Positioned(
                   left: _leftController.value,
@@ -511,12 +522,9 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
                       transform: Matrix4.diagonal3Values(stretchX, squeezeY, 1),
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: Color.alphaBlend(
-                            Colors.white.withValues(alpha: highlightBoost),
-                            pillColor,
-                          ),
+                          color: pillColor,
                           borderRadius: BorderRadius.circular(pillRadius),
-                          border: Border.all(color: pillBorder, width: 0.6),
+                          border: Border.all(color: pillBorder, width: 0.5),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black

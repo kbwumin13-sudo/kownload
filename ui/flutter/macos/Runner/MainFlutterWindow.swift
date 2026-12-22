@@ -327,7 +327,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
       if #available(macOS 26.0, *), supportsGlass != false {
         let glass = PanelGlassEffectView(frame: container.view.bounds)
         glass.style = .regular
-        glass.cornerRadius = 22
+        glass.cornerRadius = 24
         if #available(macOS 27.0, *) { GlassEffectCompatibility.enableInteraction(on: glass) }
         glass.contentView = flutterView
         surface = glass
@@ -350,7 +350,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     surface.autoresizingMask = [.width, .height]
     // Clip Flutter and fallback materials at the same natural window outline.
     surface.wantsLayer = true
-    surface.layer?.cornerRadius = presentation == .panel ? 22 : 0
+    surface.layer?.cornerRadius = presentation == .panel ? 24 : 0
     surface.layer?.masksToBounds = true
     container.view.addSubview(surface)
     flutterView.frame = surface.bounds
@@ -468,7 +468,9 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
       stopPresentationTransition(settle: true)
       return
     }
-    let progress = 1 - pow(1 - time, 2.4)
+    // Critically damped response, normalized to settle on the last frame.
+    let t = 2 * Double.pi * time
+    let progress = (1 - (1 + t) * exp(-t)) / (1 - (1 + 2 * Double.pi) * exp(-2 * Double.pi))
     func blend(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * progress }
     let start = transition.start
     let end = transition.end

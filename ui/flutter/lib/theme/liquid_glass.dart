@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../macos/mac_appearance.dart';
 import 'apple_motion.dart';
 
 /// Shared macOS 26/27 Liquid Glass design tokens used across macOS, Web,
@@ -28,16 +29,17 @@ class LiquidPalette {
     return LiquidPalette(
       dark: theme.brightness == Brightness.dark,
       highContrast: mq?.highContrast ?? false,
-      reduceTransparency: reduceTransparency,
+      reduceTransparency:
+          reduceTransparency || MacAppearance.state.value.reduceTransparency,
     );
   }
 
   /// Primary Apple system blue / semantic accents.
   Color get accent => dark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
   Color get accentSoft => accent.withValues(alpha: dark ? .20 : .10);
-  Color get success => dark ? const Color(0xFF30D158) : const Color(0xFF28CD41);
-  Color get warning => dark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
-  Color get danger => dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+  Color get success => dark ? const Color(0xFF26B67C) : const Color(0xFF14835C);
+  Color get warning => dark ? const Color(0xFFFFB340) : const Color(0xFFD98200);
+  Color get danger => dark ? const Color(0xFFFF453A) : const Color(0xFFD92D20);
   Color get indigo => dark ? const Color(0xFF5E5CE6) : const Color(0xFF5856D6);
   Color get teal => dark ? const Color(0xFF40C8E0) : const Color(0xFF32ADE6);
 
@@ -46,29 +48,18 @@ class LiquidPalette {
   Color get canvasElevated =>
       dark ? const Color(0xFF1B1C20) : const Color(0xFFFFFFFF);
 
-  Color get surface => dark
-      ? (reduceTransparency
-          ? const Color(0xFF1E2025)
-          : Colors.white.withValues(alpha: .055))
-      : (reduceTransparency
-          ? Colors.white
-          : Colors.white.withValues(alpha: .72));
-
-  Color get cardGlass => dark
-      ? (reduceTransparency
-          ? const Color(0xFF1E2025)
-          : Colors.white.withValues(alpha: .05))
-      : (reduceTransparency
-          ? Colors.white
-          : Colors.white.withValues(alpha: .68));
-
-  Color get glassFill => dark
-      ? (reduceTransparency
-          ? const Color(0xFF1E2025)
-          : Colors.white.withValues(alpha: .065))
-      : (reduceTransparency
-          ? const Color(0xFFF8F9FB)
-          : Colors.white.withValues(alpha: .58));
+  Color get solid => dark ? const Color(0xff1b1c20) : const Color(0xfff5f5f7);
+  Color get surface => reduceTransparency
+      ? solid
+      : Colors.white.withValues(alpha: dark ? .052 : .64);
+  Color get cardGlass => reduceTransparency
+      ? solid
+      : (dark ? const Color(0xff1e222c) : Colors.white)
+          .withValues(alpha: dark ? .72 : .78);
+  Color get glassFill => reduceTransparency
+      ? solid
+      : (dark ? const Color(0xff161920) : const Color(0xfffafcff))
+          .withValues(alpha: dark ? .58 : .66);
 
   Color get field => dark
       ? Colors.white.withValues(alpha: .055)
@@ -221,30 +212,16 @@ class LiquidGlassBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = LiquidPalette.of(context, reduceTransparency: reduceTransparency);
-    final useBlur = !reduceTransparency && blurSigma > 0;
-    final topFill = fill ??
-        (p.dark
-            ? Colors.white.withValues(alpha: .085)
-            : Colors.white.withValues(alpha: .72));
-    final bottomFill = fill != null
-        ? fill!.withValues(alpha: (fill!.a * .86).clamp(0.0, 1.0))
-        : (p.dark
-            ? Colors.white.withValues(alpha: .045)
-            : Colors.white.withValues(alpha: .54));
-
+    final useBlur = !p.reduceTransparency && blurSigma > 0;
+    final tint = p.reduceTransparency
+        ? p.solid
+        : fill ?? (elevated ? p.cardGlass : p.glassFill);
     final decoration = BoxDecoration(
       borderRadius: BorderRadius.circular(radius),
-      color: reduceTransparency ? (fill ?? p.canvasElevated) : null,
-      gradient: reduceTransparency
-          ? null
-          : LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [topFill, bottomFill],
-            ),
+      color: tint,
       border: Border.all(
         color: borderColor ?? (p.dark ? p.border : p.glassHighlight),
-        width: 0.65,
+        width: 0.5,
       ),
       boxShadow: elevated
           ? [
@@ -266,6 +243,7 @@ class LiquidGlassBox extends StatelessWidget {
     Widget box = Container(
       padding: padding,
       decoration: decoration,
+      foregroundDecoration: glassRim(radius, p.dark),
       child: child,
     );
 
@@ -326,8 +304,18 @@ class LiquidFileGlyph extends StatelessWidget {
         .contains(ext)) {
       icon = CupertinoIcons.archivebox;
       defaultTint = p.secondary;
-    } else if (const {'dmg', 'iso', 'img', 'pkg', 'exe', 'msi', 'deb', 'rpm', 'apk', 'ipa'}
-        .contains(ext)) {
+    } else if (const {
+      'dmg',
+      'iso',
+      'img',
+      'pkg',
+      'exe',
+      'msi',
+      'deb',
+      'rpm',
+      'apk',
+      'ipa'
+    }.contains(ext)) {
       icon = CupertinoIcons.cube_box;
       defaultTint = p.secondary;
     } else if (const {'mp4', 'mkv', 'mov', 'avi', 'webm', 'flv', 'wmv', 'm4v'}
@@ -338,12 +326,32 @@ class LiquidFileGlyph extends StatelessWidget {
         .contains(ext)) {
       icon = CupertinoIcons.music_note_2;
       defaultTint = p.secondary;
-    } else if (const {'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'heic', 'bmp', 'tiff'}
-        .contains(ext)) {
+    } else if (const {
+      'jpg',
+      'jpeg',
+      'png',
+      'gif',
+      'webp',
+      'svg',
+      'heic',
+      'bmp',
+      'tiff'
+    }.contains(ext)) {
       icon = CupertinoIcons.photo;
       defaultTint = p.secondary;
-    } else if (const {'pdf', 'doc', 'docx', 'txt', 'md', 'rtf', 'csv', 'xls', 'xlsx', 'ppt', 'pptx'}
-        .contains(ext)) {
+    } else if (const {
+      'pdf',
+      'doc',
+      'docx',
+      'txt',
+      'md',
+      'rtf',
+      'csv',
+      'xls',
+      'xlsx',
+      'ppt',
+      'pptx'
+    }.contains(ext)) {
       icon = CupertinoIcons.doc_text;
       defaultTint = p.secondary;
     } else {
@@ -388,25 +396,19 @@ class LiquidPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = LiquidPalette.of(context);
     final enabled = onPressed != null;
-    final fg = primary
-        ? Colors.white
-        : (enabled ? p.text : p.tertiary);
+    final fg = primary ? Colors.white : (enabled ? p.text : p.tertiary);
     final bg = primary
         ? (enabled ? p.accent : p.accent.withValues(alpha: .42))
         : (p.dark
             ? Colors.white.withValues(alpha: .075)
             : Colors.black.withValues(alpha: .048));
-    final border = primary
-        ? Colors.white.withValues(alpha: .16)
-        : p.hairline;
+    final border = primary ? Colors.white.withValues(alpha: .16) : p.hairline;
 
     return ApplePressable(
       radius: 999,
       pressedScale: 0.96,
       onPressed: onPressed,
-      hoverColor: primary
-          ? Colors.white.withValues(alpha: .08)
-          : p.hoverFill,
+      hoverColor: primary ? Colors.white.withValues(alpha: .08) : p.hoverFill,
       child: Container(
         height: height,
         padding: padding ?? const EdgeInsets.symmetric(horizontal: 13),
@@ -577,4 +579,26 @@ class LiquidKeycap extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Inner highlight confined to the upper edge of a glass surface.
+BoxDecoration glassRim(double radius, bool dark) => BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(alpha: dark ? .24 : .92),
+            const Color(0x00ffffff)
+          ],
+          stops: const [0, 1],
+          transform: const _TopEdge()),
+    );
+
+class _TopEdge extends GradientTransform {
+  const _TopEdge();
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) =>
+      Matrix4.diagonal3Values(
+          1, 1 / (bounds.height < 1 ? 1 : bounds.height), 1);
 }
