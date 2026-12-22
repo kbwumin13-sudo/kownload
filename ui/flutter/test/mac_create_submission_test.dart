@@ -101,7 +101,8 @@ void main() {
       if (!Platform.isMacOS) return;
       const url = 'https://fixture.test/watch?token=one-use';
       final root = Directory('/tmp').createTempSync('create-web-media-');
-      await tester.runAsync(() => Util.initStorageDir(previewStorage: root.path));
+      await tester
+          .runAsync(() => Util.initStorageDir(previewStorage: root.path));
       Database.instance.box = _Box()..onboardingCompleted = true;
       final app = Get.put<AppController>(_App());
       app.downloaderConfig.value.downloadDir = root.path;
@@ -201,7 +202,8 @@ void main() {
                           'id': 'v720',
                           'height': 720,
                           'ext': 'mp4',
-                          'vcodec': scenario == 'explicit preview' ? '' : 'h264',
+                          'vcodec':
+                              scenario == 'explicit preview' ? '' : 'h264',
                           'acodec': 'none'
                         },
                         if (scenario == 'explicit preview')
@@ -235,8 +237,9 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
       }
-      await tester.tap(
-          scenario == 'explicit preview' ? explicit : find.text('下载'));
+
+      await tester
+          .tap(scenario == 'explicit preview' ? explicit : find.text('下载'));
       await advanceTransition();
       final preview = find.byKey(const ValueKey('web-media-preview'));
       final download = find.byKey(const ValueKey('web-media-download'));
@@ -275,8 +278,8 @@ void main() {
           expect(discards, isEmpty);
         case 'cancel inspection':
           expect(preview, findsOneWidget);
-          await tester.tap(find.descendant(
-              of: preview, matching: find.text('cancel')));
+          await tester
+              .tap(find.descendant(of: preview, matching: find.text('cancel')));
           await tester.pumpAndSettle();
           expect(inspectionToken?.isCancelled, true);
           expect(discards, ['resolved-page']);
@@ -299,8 +302,8 @@ void main() {
           expect(tester.widget<FilledButton>(download).onPressed, isNull);
           await tester.tap(find.byKey(const ValueKey('web-media-format')));
           await advanceTransition();
-          expect(find.text('360p · webm · webMediaUnknownTracks'),
-              findsOneWidget);
+          expect(
+              find.text('360p · webm · webMediaUnknownTracks'), findsOneWidget);
           await tester.tap(find.text('720p · mp4 · webMediaSilentVideo'));
           await advanceTransition();
           await tester.tap(download);
@@ -869,6 +872,93 @@ void main() {
       expect(find.textContaining('测试提交失败'), findsOneWidget);
       expect(MacPanel.visible.value, isTrue);
     });
+  testWidgets(
+      'magnet background preview never auto-creates or uses a late result',
+      (tester) async {
+    if (!Platform.isMacOS) return;
+    api.init("tcp", "127.0.0.1:1", "fixture");
+    Database.instance.box = _Box()..onboardingCompleted = true;
+    final app = _App();
+    app.downloaderConfig.value.downloadDir = '/tmp/kownload-test';
+    app.downloaderConfig.value.extra.defaultDirectDownload = false;
+    Get.put<AppController>(app);
+    final controller = Get.put(CreateController());
+    MacPanel.presentation.value = 'panel';
+    MacPanel.incoming.value = null;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(MacPanel.channel, (_) async => null);
+    await tester.binding.setSurfaceSize(const Size(640, 400));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      MacPanel.cancelAutoHide();
+      MacPanel.incoming.value = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(MacPanel.channel, null);
+      Get.reset();
+      Get.routerDelegate = null;
+      Get.routeInformationParser = null;
+      await tester.binding.setSurfaceSize(null);
+    });
+    final discarded = <String>[];
+    final waits = <Completer<ResolveResult>>[];
+    final tokens = <CancelToken>[];
+    var submits = 0;
+    await tester.pumpWidget(
+        GetMaterialApp.router(theme: macTheme(Brightness.light), getPages: [
+      GetPage(
+          name: '/',
+          page: () => CreateView(
+              taskResolver: (_) async =>
+                  throw api.TimeoutException('获取种子信息超时，请检查网络或稍后重试'),
+              taskCreator: (_) async {
+                submits++;
+                return 'unexpected';
+              },
+              resolvedTaskDiscarder: (id) async => discarded.add(id),
+              magnetWaiter: (task, owner, token) {
+                expect(owner.isCurrent, isTrue);
+                expect(task.req?.url, startsWith('magnet:'));
+                tokens.add(token);
+                waits.add(Completer<ResolveResult>());
+                return waits.last.future;
+              }))
+    ]));
+    await tester.pumpAndSettle();
+    const magnet =
+        'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567';
+    final input = find.byKey(const ValueKey('panel-download-input'));
+    Future<void> preview() async {
+      await tester.enterText(input, magnet);
+      await tester.pump();
+      await tester.tap(find.byTooltip('开始下载'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续后台搜源'));
+      await tester.pump();
+      expect(controller.isConfirming.value, isFalse);
+      expect(find.textContaining('正在后台搜源'), findsOneWidget);
+    }
+
+    ResolveResult result(String id) => ResolveResult(
+        id: id,
+        res: Resource(name: 'sample', files: [FileInfo(name: 'one.bin')]));
+    await preview();
+    await tester.enterText(input, 'https://example.invalid/changed');
+    await tester.pump();
+    expect(tokens.first.isCancelled, isTrue);
+    waits.first.complete(result('old'));
+    await tester.pumpAndSettle();
+    expect(discarded, ['old']);
+    await preview();
+    waits.last.complete(result('ready'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择文件'), findsOneWidget);
+    expect(submits, 0);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(discarded, ['old', 'ready']);
+    expect(submits, 0);
+  });
+
   testWidgets('magnet timeout preserves the draft and allows another resolve',
       (tester) async {
     if (!Platform.isMacOS) return;

@@ -74,6 +74,7 @@ class CreateView extends StatefulWidget {
   final NetdiskBrowserTool? netdiskBrowserTool;
   final Future<String> Function(CreateTask)? taskCreator;
   final Future<ResolveResult> Function(ResolveTask)? taskResolver;
+  final Future<ResolveResult> Function(ResolveTask, ActiveApiSnapshot, CancelToken)? magnetWaiter;
   final Future<MediaInspection> Function(ResolveTask, CancelToken)?
       webMediaInspector;
   final Future<void> Function(String)? resolvedTaskDiscarder;
@@ -85,6 +86,7 @@ class CreateView extends StatefulWidget {
       this.netdiskBrowserTool,
       this.taskCreator,
       this.taskResolver,
+      this.magnetWaiter,
       this.webMediaInspector,
       this.resolvedTaskDiscarder});
   Protocol? parseProtocol(String url) => _parseProtocol(url);
@@ -153,7 +155,68 @@ class CreateViewState extends State<CreateView> {
   int _pathPreviewEpoch = 0;
   CancelToken? _pathPreviewCancel;
 
+  // A timed-out manual magnet can remain a preview. No task exists until
+  // the user returns to the picker and explicitly approves a selection.
+  final _magnetNotice = RxnString();
+  ResolveTask? _magnetDraft;
+  ActiveApiSnapshot? _magnetOwner;
+  CancelToken? _magnetWait;
+  ResolveResult? _magnetResult;
+  String? _magnetSignature;
+
+  void _clearMagnetPreview() {
+    final old = _magnetResult;
+    final owner = _magnetOwner;
+    _magnetWait?.cancel('preview_closed');
+    _magnetWait = null;
+    _magnetResult = null;
+    _magnetOwner = null;
+    _magnetDraft = null;
+    _magnetSignature = null;
+    _magnetNotice.value = null;
+    if (old != null && old.id.isNotEmpty)
+      unawaited(_discardResolve(old.id, owner));
+  }
+
+  Future<void> _continueMagnetPreview() async {
+    final owner = _magnetOwner, draft = _magnetDraft;
+    if (owner == null || draft == null || _magnetWait != null) return;
+    if (!owner.isCurrent || _magnetSignature != _pathPreviewFingerprint()) {
+      _clearMagnetPreview();
+      _panelError.value = '链接、选项或连接已变化，请重新解析。';
+      return;
+    }
+    final cancel = CancelToken();
+    _magnetWait = cancel;
+    _magnetNotice.value = '正在后台搜源，获取信息后可选择文件';
+    try {
+      final result = await (widget.magnetWaiter ?? waitForMagnetMetadata)(
+          draft, owner, cancel);
+      if (!mounted ||
+          !identical(cancel, _magnetWait) ||
+          !owner.isCurrent ||
+          _magnetSignature != _pathPreviewFingerprint()) {
+        if (result.id.isNotEmpty) await _discardResolve(result.id, owner);
+        if (identical(cancel, _magnetWait)) _clearMagnetPreview();
+        return;
+      }
+      if (result.id.isEmpty || result.res.files.isEmpty) {
+        if (result.id.isNotEmpty) await _discardResolve(result.id, owner);
+        throw StateError('empty metadata');
+      }
+      _magnetResult = result;
+      _magnetWait = null;
+      _magnetNotice.value = '已找到 ${result.res.files.length} 个文件，等待选择';
+    } catch (_) {
+      if (mounted && identical(cancel, _magnetWait)) {
+        _magnetWait = null;
+        _magnetNotice.value = '搜源中断，尚未创建任务';
+      }
+    }
+  }
+
   void _invalidatePathPreview() {
+    _clearMagnetPreview();
     ++_pathPreviewEpoch;
     _pathPreviewCancel?.cancel('path_draft_changed');
     _pathPreviewCancel = null;
@@ -866,6 +929,8 @@ class CreateViewState extends State<CreateView> {
   void initState() {
     super.initState();
     _urlController.addListener(_manualInputChanged);
+    activeApiSnapshotChanges.addListener(_clearMagnetPreview);
+    _btTrackerController.addListener(_clearMagnetPreview);
     _renameController.addListener(_invalidatePathPreview);
     _connectionsController.addListener(_invalidatePathPreview);
     if (Util.isMacos()) {
@@ -966,6 +1031,8 @@ class CreateViewState extends State<CreateView> {
     ++_pathDraftEpoch;
     ++_manualEpoch;
     _urlController.removeListener(_manualInputChanged);
+    activeApiSnapshotChanges.removeListener(_clearMagnetPreview);
+    _btTrackerController.removeListener(_clearMagnetPreview);
     if (Util.isMacos()) MacPanel.cancelAutoHide();
     _pendingWorker?.dispose();
     _captureWorker?.dispose();
@@ -1069,6 +1136,7 @@ class CreateViewState extends State<CreateView> {
   }
 
   Future<void> _cancelCreate() async {
+    _clearMagnetPreview();
     if (_manualBusy) {
       _stopManualWait();
       return;
@@ -2367,6 +2435,7 @@ class CreateViewState extends State<CreateView> {
                         (t.status == Status.done) == showCompleted),
                   ].take(3).toList();
                   final error = _panelError.value;
+                  final magnetMessage = _magnetNotice.value;
                   final manualVisible =
                       _manualBatch != null || _manualNotice.value != null;
                   final hasInput = input.text.trim().isNotEmpty ||
@@ -2400,6 +2469,7 @@ class CreateViewState extends State<CreateView> {
                               68 +
                               (tasks.isEmpty ? 68 : tasks.length * 60) +
                               (error == null ? 0 : 48) +
+                              (magnetMessage == null ? 0 : 46) +
                               (manualVisible ? 72 : 0));
                     }
                   });
@@ -2692,6 +2762,30 @@ class CreateViewState extends State<CreateView> {
                                       ]))),
                             ],
                             _manualBatchStatus(),
+                            if (magnetMessage != null)
+                              Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 20, vertical: 4),
+                                  child: Row(children: [
+                                    Expanded(
+                                        child: Text(magnetMessage,
+                                            style: TextStyle(
+                                                fontSize: 12,
+                                                color: c.secondary),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis)),
+                                    if (_magnetWait == null)
+                                      _panelTextAction(
+                                          c,
+                                          _magnetResult == null
+                                              ? '继续后台搜源'
+                                              : '选择文件',
+                                          onPressed: _magnetResult == null
+                                              ? _continueMagnetPreview
+                                              : () => _doConfirm()),
+                                    _panelTextAction(c, '取消',
+                                        onPressed: _clearMagnetPreview)
+                                  ])),
                             AppleAnimatedCollapse(
                               expanded: error != null,
                               child: error == null
@@ -3538,7 +3632,16 @@ class CreateViewState extends State<CreateView> {
         _netdiskOpen.value) {
       return;
     }
+    if (_magnetWait != null) return;
     final initialInput = _urlController.text.trim();
+    if (_magnetResult != null &&
+        (controller.directDownload.value ||
+            _magnetSignature != _pathPreviewFingerprint() ||
+            _magnetOwner?.isCurrent != true)) {
+      _clearMagnetPreview();
+      _panelError.value = '下载方式或草稿已变化，请再次确认。';
+      return;
+    }
     if (previewWebMedia && !_canPreviewWebMedia(initialInput)) return;
     final textBatch = Util.isMacos() && _isManualTextBatch(_urlController.text);
     final pendingPreview = _manualBatch;
@@ -3786,9 +3889,40 @@ class CreateViewState extends State<CreateView> {
           final snapshot = activeApiSnapshot;
           final epoch = _manualEpoch;
           final draft = eligible ? _webMediaDraft(submitUrl) : null;
-          final rr = await (widget.taskResolver ?? resolve)(
-              ResolveTask(req: request, opts: opt));
+          final task = ResolveTask(req: request, opts: opt);
+          final magnet = Util.isMacos() &&
+              submitUrl.toLowerCase().startsWith('magnet:?') &&
+              _panelRequest?.browserOperationId == null &&
+              !_pathPolicyOptIn;
+          final signature = magnet ? _pathPreviewFingerprint() : null;
+          final pending = _magnetResult;
+          _magnetResult = null;
+          _clearMagnetPreview();
+          final ResolveResult rr;
           try {
+            rr = pending ?? await (widget.taskResolver ?? resolve)(task);
+          } catch (error) {
+            if (magnet &&
+                mounted &&
+                snapshot != null &&
+                snapshot.isCurrent &&
+                epoch == _manualEpoch &&
+                signature == _pathPreviewFingerprint() &&
+                error.toString().contains('获取种子信息超时')) {
+              _magnetOwner = snapshot;
+              _magnetDraft = task;
+              _magnetSignature = signature;
+              _magnetNotice.value = '获取种子信息超时，请检查网络或稍后重试';
+              return;
+            }
+            rethrow;
+          }
+          try {
+            if (magnet &&
+                (!mounted ||
+                    epoch != _manualEpoch ||
+                    snapshot != activeApiSnapshot ||
+                    signature != _pathPreviewFingerprint())) return;
             _checkCaptureCompletion();
             if (draft != null && rr.httpInlineHtml && rr.id.isNotEmpty) {
               await _previewWebMedia(

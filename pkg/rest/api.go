@@ -28,7 +28,11 @@ func Info(w http.ResponseWriter, r *http.Request) {
 func Resolve(w http.ResponseWriter, r *http.Request) {
 	var req model.ResolveTask
 	if ReadJson(r, w, &req) {
-		rr, err := Downloader.ResolveContext(r.Context(), req.Req, req.Opts)
+		resolve := Downloader.ResolveContext
+		if r.URL.Query().Get("waitForMetadata") == "1" {
+			resolve = Downloader.WaitMagnetPreview
+		}
+		rr, err := resolve(r.Context(), req.Req, req.Opts)
 		if err != nil {
 			WriteJson(w, model.NewErrorResult(err.Error()))
 			return

@@ -424,6 +424,22 @@ Future<ResolveResult> resolve(ResolveTask resolveTask) async {
               : '解析下载链接超时，请检查网络或稍后重试');
 }
 
+Future<ResolveResult> waitForMagnetMetadata(
+    ResolveTask task, ActiveApiSnapshot snapshot, CancelToken cancel) async {
+  if (!snapshot.isCurrent ||
+      task.req?.url.toLowerCase().startsWith('magnet:?') != true) {
+    throw StateError('磁力链接或当前连接已变化');
+  }
+  return _parse<ResolveResult>(
+      () => snapshot._transport.dio.post('api/v1/resolve',
+          queryParameters: {'waitForMetadata': '1'},
+          data: task,
+          cancelToken: cancel,
+          options:
+              Options(receiveTimeout: Duration.zero, followRedirects: false)),
+      (data) => ResolveResult.fromJson(data));
+}
+
 Future<MediaInspection> inspectWebMedia(ResolveTask task, CancelToken cancel,
     {ActiveApiSnapshot? snapshot}) async {
   if (snapshot?.isCurrent == false) throw StateError('media_route_changed');
@@ -608,7 +624,8 @@ ActiveApiSnapshot? get activeLocalSnapshot {
       snapshot == null ||
       snapshot.network != 'unix' ||
       snapshot.taskBatchRoute?.supported != true ||
-      snapshot.address != path.join(Util.getStorageDir(), AppIdentity.apiSocket)) {
+      snapshot.address !=
+          path.join(Util.getStorageDir(), AppIdentity.apiSocket)) {
     return null;
   }
   return snapshot;

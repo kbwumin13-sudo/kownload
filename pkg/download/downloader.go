@@ -758,7 +758,22 @@ func (d *Downloader) Resolve(req *base.Request, opts *base.Options) (rr *Resolve
 }
 
 // ResolveContext resolves metadata without tying the resulting task to ctx.
-func (d *Downloader) ResolveContext(ctx context.Context, req *base.Request, opts *base.Options) (rr *ResolveResult, err error) {
+func (d *Downloader) ResolveContext(ctx context.Context, req *base.Request, opts *base.Options) (*ResolveResult, error) {
+	return d.resolvePreview(ctx, req, opts, false)
+}
+
+// WaitMagnetPreview keeps a cancellable metadata-only request in the same
+// discovery rotation as background magnets. It never creates a transfer.
+func (d *Downloader) WaitMagnetPreview(ctx context.Context, req *base.Request, opts *base.Options) (*ResolveResult, error) {
+	if req == nil || !strings.HasPrefix(strings.ToLower(req.URL), "magnet:?") || req.Protocol != "" && req.Protocol != "bt" {
+		return nil, errors.New("后台搜源仅支持磁力链接")
+	}
+	copyReq := *req
+	copyReq.Protocol = "bt"
+	return d.resolvePreview(ctx, &copyReq, opts, true)
+}
+
+func (d *Downloader) resolvePreview(ctx context.Context, req *base.Request, opts *base.Options, waitMagnet bool) (rr *ResolveResult, err error) {
 	if err = ctx.Err(); err != nil {
 		return
 	}
@@ -798,7 +813,13 @@ func (d *Downloader) ResolveContext(ctx context.Context, req *base.Request, opts
 	if err != nil {
 		return
 	}
-	if supportsContext {
+	if waitMagnet {
+		magnet, ok := resolvedFetcher.(*bt.Fetcher)
+		if !ok {
+			return nil, errors.New("当前下载服务不支持后台搜源")
+		}
+		err = magnet.ResolveTask(ctx, req, initOpt)
+	} else if supportsContext {
 		err = resolver.ResolveContext(ctx, req, initOpt)
 	} else {
 		err = resolvedFetcher.Resolve(req, initOpt)
