@@ -136,6 +136,9 @@ func (t *DHTTracker) ApplyNodesDat(nodes *kadproto.NodesDat) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	if restore := t.prioritizeFreshSeeds(nodes); restore != nil {
+		defer restore()
+	}
 	haveVerified := false
 	loaded := make([]*KadRoutingNode, 0, len(nodes.Contacts))
 	for _, entry := range nodes.Contacts {

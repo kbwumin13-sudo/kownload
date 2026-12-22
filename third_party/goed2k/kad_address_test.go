@@ -49,3 +49,28 @@ func TestKadContactReplyDoesNotLockTracker(t *testing.T) {
 		t.Fatal("missing newly discovered contact")
 	}
 }
+
+func TestLegacyKadSeedRefresh(t *testing.T) {
+	tracker := NewDHTTracker(4665, time.Second)
+	defer tracker.Close()
+	initial := &ClientDHTState{SelfID: protocol.LibED2K, Nodes: []ClientDHTNodeState{
+		{ID: protocol.EMule, Addr: "42.2.0.192:4665", Seed: true, Pinged: true},
+		{ID: protocol.Terminal, Addr: "198.51.100.2:4672", Seed: true, Pinged: true},
+	}}
+	if err := tracker.ApplyState(initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.ApplyNodesDat(&kad.NodesDat{}); err != nil || tracker.Status().KnownNodes != 2 {
+		t.Fatal("empty list must not evict cache")
+	}
+	list := &kad.NodesDat{Contacts: []kad.Entry{{ID: kad.NewID(protocol.EMule), Endpoint: kad.Endpoint{IP: 0xc000022a, UDPPort: 4665, TCPPort: 4662}, Verified: true}}}
+	for range 2 {
+		if err := tracker.ApplyNodesDat(list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := tracker.SnapshotState()
+	if got.SelfID != initial.SelfID || len(got.Nodes) != 2 || tracker.nodes["192.0.2.42:4665"] == nil || tracker.nodes["198.51.100.2:4672"] == nil || tracker.nodes["42.2.0.192:4665"] != nil {
+		t.Fatalf("cache repair lost valid data: %+v", got)
+	}
+}
