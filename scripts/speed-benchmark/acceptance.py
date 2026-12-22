@@ -86,9 +86,12 @@ def score(plan, runs):
         result['status'] = 'fail'
     groups = Counter(c['group'] for c in cases.values())
     if not bt:
+        accepted = plan.get('acceptSingleDay') is True
+        result.update(observedDays=len(dates), dayRequirement=(
+            'observed' if len(dates) >= 2 else 'waived' if accepted else 'insufficient'))
         full = (groups == {g: 4 for g in ('small', 'medium', 'large', 'folder', 'authorization')}
                 and sum(c['group'] == 'large' and c['bytes'] >= 1 << 30 for c in cases.values()) >= 2
-                and len(dates) >= 2)
+                and (accepted or len(dates) >= 2))
         if full and not result['missing'] and not violations[variants[0]]:
             result['status'] = 'pass' if counts[variants[0]]['automatic'] >= 19 else 'fail'
         return result

@@ -59,3 +59,5 @@ python3 -I scripts/speed-benchmark/bench.py --scenario app-small \
 BT 按两个时段分别使用 AB、BA 顺序，order 从 0 开始。popular、weak、multi 各四份，包含 magnet 和 torrent 两种输入。没有首字节时 firstMs 为 null。elapsedMs 从提交计至独立校验或终止，未在时限内通过的记录按该样本的截止时间计入全样本耗时。中位降幅只使用两端均完成的样本，按资源整体重采样估算区间。少于 20 对或缺失记录返回 insufficient。重复记录和路由、顺序不符会报错。CPU、内存、网络成本和资源授权须在原始实验记录单独核验，统计通过不能代替上线审查。
 
 网盘用 baidu 或 quark，各自单独一份清单、一个版本、每个用例一个时段。small、medium、large、folder、authorization 各四个意图。实际记录补 date、manualActions、allMembers 和 unexpectedWrites，分别为本地日历日期、首次正常确认以外的干预次数、成员是否逐项通过、意外写操作次数。一批只记一行。样本覆盖、跨日和大文件门槛未满足时不报通过。不要把分享链接、账户、文件名或凭据写入计分文件。
+
+本轮按用户要求在百度、夸克的验收清单中使用 `"acceptSingleDay": true`，跨日条件直接满足。工具仍报告 `observedDays` 实际天数，只有一天数据时标记 `dayRequirement: waived`。此设置不补齐缺失样本，不放宽完成、完整性和意外写入要求。BT 的两个时段可以在同一天进行。

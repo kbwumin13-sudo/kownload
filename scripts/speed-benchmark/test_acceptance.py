@@ -62,3 +62,19 @@ class MatrixTests(unittest.TestCase):
         for r in rows:
             r['date'] = '2026-12-20'
         self.assertEqual(score(p, rows)['status'], 'insufficient')
+
+    def test_day_waiver_preserves_observed_sample_and_safety_gates(self):
+        p, rows = fixture('quark')
+        for row in rows:
+            row['date'] = '2026-12-22'
+        p['acceptSingleDay'] = True
+        report = score(p, rows)
+        self.assertEqual(report['status'], 'pass')
+        self.assertEqual(report['observedDays'], 1)
+        self.assertEqual(report['dayRequirement'], 'waived')
+        self.assertEqual(score(p, rows[:-1])['status'], 'insufficient')
+        rows[0]['unexpectedWrites'] = 1
+        self.assertEqual(score(p, rows)['status'], 'fail')
+        p, rows = fixture()
+        p['acceptSingleDay'] = True
+        self.assertEqual(score(p, rows[::2])['status'], 'insufficient')

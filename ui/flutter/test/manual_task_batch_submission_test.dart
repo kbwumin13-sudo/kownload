@@ -81,10 +81,13 @@ class JournalBox extends Fake implements Box {
 }
 
 Future<void> spin(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; i < 100 && !done(); i++) {
+  // Hive and loopback HTTP run in real time, but journal deadlines use
+  // the widget clock. Keep the same 2s virtual budget while letting disk
+  // acknowledgements catch up on a loaded host.
+  for (var i = 0; i < 400 && !done(); i++) {
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 5));
   }
   expect(done(), isTrue, reason: 'bounded widget/HTTP fixture did not settle');
 }
