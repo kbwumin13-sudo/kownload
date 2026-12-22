@@ -167,6 +167,22 @@ class _WebMediaPreviewState extends State<WebMediaPreview> {
                 if (media != null && media.duration > 0)
                   Text(_duration(media.duration)),
                 const SizedBox(height: 8),
+                SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final choice in _choices.take(5))
+                          Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                  selected: choice == selected,
+                                  shape: const StadiumBorder(),
+                                  label: Text(_formatLabel(choice).split(" · ").take(2).join(" · "),
+                                      style: const TextStyle(fontSize: 11)),
+                                  onSelected: (_) =>
+                                      setState(() => _format = choice)))
+                      ],
+                    )),
                 DropdownButton<MediaFormatChoice>(
                   key: const ValueKey('web-media-format'),
                   isExpanded: true,

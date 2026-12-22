@@ -24,6 +24,11 @@ class MacPanel {
   static const channel = MethodChannel('gopeed/macos_panel');
   static final presentation = ValueNotifier<String>('panel');
   static final visible = ValueNotifier<bool>(false);
+  // Presentation requests can finish before the window actually reaches the
+  // screen. Continuous effects follow AppKit exposure, including miniaturize.
+  static final onScreen = ValueNotifier(false);
+  static final draggingLink = ValueNotifier(false);
+  static final droppedLink = ValueNotifier<String?>(null);
   static final settingsSection = ValueNotifier<String>('general');
   static final focusRequests = ValueNotifier<int>(0);
   static final finderEvents = ValueNotifier<int>(0);
@@ -42,7 +47,13 @@ class MacPanel {
   static final taskResult = ValueNotifier<PanelTaskResult?>(null);
   static double _height = 260;
   static double get height => _height;
-  static Timer? _dismiss;
+  static Timer? _dismiss, _feedback;
+  static final accepted = ValueNotifier(false);
+  static void _flashAccepted() {
+    _feedback?.cancel();
+    accepted.value = true;
+    _feedback = Timer(const Duration(milliseconds: 760), () => accepted.value = false);
+  }
   static Future<void>? _taskShow;
   static bool _initialized = false;
   static bool _settingsInitialized = false;
@@ -101,11 +112,16 @@ class MacPanel {
     if (_initialized) return;
     _initialized = true;
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'torrentFiles') {
+      if (call.method == 'dragLink') {
+        draggingLink.value = call.arguments == true;
+      } else if (call.method == 'dropLink' && call.arguments is String) {
+        draggingLink.value = false;
+        droppedLink.value = call.arguments as String;
+      } else if (call.method == 'torrentFiles') {
         finderEvents.value++;
         if (presentation.value != 'panel' || !visible.value) await showPanel();
       } else if (call.method == 'visibility') {
-        visible.value = call.arguments['visible'] == true;
+        onScreen.value = visible.value = call.arguments['visible'] == true;
         if (!visible.value) taskResult.value = null;
       } else if (call.method == 'focusInput') {
         focusRequests.value++;
@@ -135,7 +151,7 @@ class MacPanel {
         label: saved?['label'] as String? ?? '⌃⌥D',
         persist: false);
     await _invoke('setPresentation',
-        {'mode': 'panel', 'width': 640, 'height': _height, 'show': false});
+        {'mode': 'panel', 'width': 620, 'height': _height, 'show': false});
   }
 
   static Future<bool> changeHotKey(
@@ -166,7 +182,7 @@ class MacPanel {
     presentation.value = 'panel';
     if (task != null) incoming.value = task;
     await _invoke('setPresentation',
-        {'mode': 'panel', 'width': 640, 'height': _height, 'show': true});
+        {'mode': 'panel', 'width': 620, 'height': _height, 'show': true});
     visible.value = true;
     focusRequests.value++;
   }
@@ -181,6 +197,7 @@ class MacPanel {
     if (!visible.value || presentation.value != 'panel') {
       await (_taskShow ??= showPanel().whenComplete(() => _taskShow = null));
     }
+    if (error == null && taskIds.isNotEmpty) _flashAccepted();
   }
 
   static Future<void> showSettings({String section = 'general'}) async {
@@ -267,6 +284,8 @@ class MacPanel {
   }
 
   static void cancelAutoHide() {
+    _feedback?.cancel();
+    accepted.value = false;
     _dismiss?.cancel();
     _dismiss = null;
     notice.value = null;
@@ -274,6 +293,7 @@ class MacPanel {
 
   static void submitted() {
     cancelAutoHide();
+    _flashAccepted();
     notice.value = '已加入下载';
     _dismiss = Timer(const Duration(milliseconds: 800), () {
       if (presentation.value == 'panel') hide();

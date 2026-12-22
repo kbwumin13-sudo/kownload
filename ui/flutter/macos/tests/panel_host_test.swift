@@ -287,10 +287,10 @@ struct PanelHostTest {
       precondition(window.frame.contains(contentOnScreen), "\(stage) content outside window")
     }
     precondition(call("setPresentation", ["mode": "panel"]) == nil)
-    geometry("initial panel", width: 640, height: 260)
+    geometry("initial panel", width: 620, height: 260)
     precondition(window.styleMask == .borderless && window.level == .floating)
     precondition(window.canBecomeKey && !window.canBecomeMain)
-    precondition(window.contentView!.bounds.size == NSSize(width: 640, height: 260))
+    precondition(window.contentView!.bounds.size == NSSize(width: 620, height: 260))
     precondition(window.minSize == .zero && window.contentMinSize == .zero)
     precondition(window.toolbar == nil && window.titleVisibility == .hidden && window.hasShadow)
     precondition(window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
@@ -304,19 +304,19 @@ struct PanelHostTest {
       let glass = root.subviews.first as! NSGlassEffectView
       precondition(root.subviews.count == 1 && glass.contentView === input.view)
       precondition(input.view.isDescendant(of: glass) && glass.style == .regular && glass.cornerRadius == 24)
-      geometry("glass panel", width: 640, height: 260)
+      geometry("glass panel", width: 620, height: 260)
     }
     window.rebuildSurface(reduceTransparency: false, supportsGlass: false)
     let fallback = root.subviews.first as! NSVisualEffectView
     precondition(fallback.material == .popover && input.view.superview === fallback)
-    geometry("glass to fallback", width: 640, height: 260)
+    geometry("glass to fallback", width: 620, height: 260)
     window.rebuildSurface(reduceTransparency: true)
     let solid = root.subviews.first!
     precondition(!(solid is NSVisualEffectView) && solid.layer?.backgroundColor?.alpha == 1)
     precondition(solid.layer?.cornerRadius == 24 && input.view.superview === solid)
-    geometry("fallback to solid", width: 640, height: 260)
+    geometry("fallback to solid", width: 620, height: 260)
     window.rebuildSurface(reduceTransparency: false)
-    geometry("solid to glass", width: 640, height: 260)
+    geometry("solid to glass", width: 620, height: 260)
 
     // Same DropTarget and controller through the new glass hierarchy.
     let drop = DropTarget(frame: input.view.bounds)
@@ -346,15 +346,15 @@ struct PanelHostTest {
     appearance("windowMinimum")
     appearance("toolbar", ["section": "任务", "dark": true, "modal": true])
     appearance("sidebar", ["width": 208])
-    appearance("glassRegions", [["id": 1, "x": 0, "y": 0, "width": 640, "height": 260]])
+    appearance("glassRegions", [["id": 1, "x": 0, "y": 0, "width": 620, "height": 260]])
     appearance("windowTint", ["top": 0xff000000, "bottom": 0xffffffff])
     precondition(root.subviews.count == 1 && window.toolbar == nil)
     precondition(window.minSize == .zero && window.contentMinSize == .zero && window.styleMask == .borderless)
     precondition(window.title == "kownload")
     precondition(window.firstResponder === input.view)
     precondition(call("resizePanel", ["height": 330]) == nil)
-    precondition(root.bounds.size == NSSize(width: 640, height: 330) && drop.bounds.size == root.bounds.size)
-    geometry("panel resize", width: 640, height: 330)
+    precondition(root.bounds.size == NSSize(width: 620, height: 330) && drop.bounds.size == root.bounds.size)
+    geometry("panel resize", width: 620, height: 330)
     precondition(call("setPresentation", ["mode": "settings", "width": 920, "height": 650, "show": false]) == nil)
     geometry("panel to settings", width: 920, height: 650)
     precondition(window.contentViewController === container && container.children[0] === input)
@@ -391,8 +391,8 @@ struct PanelHostTest {
     window.rebuildSurface(reduceTransparency: false)
     geometry("settings appearance rebuild", width: 980, height: 690)
     call("setPresentation", ["mode": "panel", "show": true])
-    geometry("settings to panel", width: 640, height: 350)
-    precondition(window.contentView!.bounds.size == NSSize(width: 640, height: 350))
+    geometry("settings to panel", width: 620, height: 350)
+    precondition(window.contentView!.bounds.size == NSSize(width: 620, height: 350))
     precondition(events.last?.0 == "focusInput" && events.last?.1 == nil)
     precondition(window.contentViewController === container && drop.superview === input.view)
     if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
@@ -401,7 +401,7 @@ struct PanelHostTest {
     call("setPresentation", ["mode": "settings", "show": false])
     geometry("restored settings", width: 980, height: 690)
     call("setPresentation", ["mode": "panel", "show": true])
-    geometry("second return to panel", width: 640, height: 350)
+    geometry("second return to panel", width: 620, height: 350)
     precondition(drop.superview === input.view && drop.bounds == input.view.bounds)
 
     let panelFrame = window.frame
@@ -422,14 +422,14 @@ struct PanelHostTest {
     precondition(window.frame.width < expanding.width && window.frame.width > panelFrame.width)
     call("resizePanel", ["height": 360])
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.26))
-    geometry("retargeted animated panel", width: 640, height: 360)
+    geometry("retargeted animated panel", width: 620, height: 360)
     precondition(abs(window.frame.maxY - panelFrame.maxY) < 1 && input.view.alphaValue == 1)
     call("setPresentation", ["mode": "settings", "show": true])
     window.testReduceMotion = true
     geometry("reduce motion settles an active transition", width: 980, height: 690)
     call("setPresentation", ["mode": "panel", "show": true])
-    precondition(window.frame.width == 640, "reduce motion switches immediately")
-    geometry("reduced-motion panel", width: 640, height: 360)
+    precondition(window.frame.width == 620, "reduce motion switches immediately")
+    geometry("reduced-motion panel", width: 620, height: 360)
     print("PASS: visible expand, reversal, panel resize retargeting, and Reduce Motion")
 
     call("setTransient", ["active": true])

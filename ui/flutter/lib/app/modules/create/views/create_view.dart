@@ -42,6 +42,7 @@ import '../../../../macos/mac_widgets.dart';
 import '../../../../macos/mac_glass.dart';
 import '../../../../macos/mac_appearance.dart';
 import '../../../../macos/mac_panel.dart';
+import '../../../../macos/pixel_beacon.dart';
 import '../../../../macos/mac_onboarding.dart';
 import '../../../../theme/apple_motion.dart';
 import '../../../../theme/liquid_glass.dart';
@@ -937,6 +938,8 @@ class CreateViewState extends State<CreateView> {
       _browserBatchPreview = _openBrowserBatchPreview;
       Get.find<AppController>().batchPreviewInbox.open = _browserBatchPreview;
       MacPanel.focusRequests.addListener(_focusInput);
+      MacPanel.draggingLink.addListener(_dragLink);
+      MacPanel.droppedLink.addListener(_dropLink);
       MacPanel.incoming.addListener(_receiveInput);
       MacPanel.finderEvents.addListener(_takeFinderSelection);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -989,6 +992,24 @@ class CreateViewState extends State<CreateView> {
         controller.showAdvanced.value = false;
       }
     });
+  }
+
+  void _dragLink() {
+    _panelDragActive.value = MacPanel.draggingLink.value && !controller.isConfirming.value && !_netdiskOpen.value;
+  }
+  void _dropLink() {
+    final link = MacPanel.droppedLink.value;
+    if (link == null) return;
+    MacPanel.droppedLink.value = null;
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false || controller.isConfirming.value ||
+        _manualBatch != null || _netdiskOpen.value || _panelRequest != null) return;
+    MacPanel.cancelAutoHide();
+    _clearCapturedHeadersFor(link);
+    _originalRequest = null;
+    _netdiskRequest.value = null;
+    controller.clearFileDataUri();
+    _urlController.text = link;
+    _inputFocus.requestFocus();
   }
 
   void _focusInput() {
@@ -1056,6 +1077,8 @@ class CreateViewState extends State<CreateView> {
     _captureWorker?.dispose();
     _captureEndWorker?.dispose();
     MacPanel.focusRequests.removeListener(_focusInput);
+    MacPanel.draggingLink.removeListener(_dragLink);
+    MacPanel.droppedLink.removeListener(_dropLink);
     MacPanel.incoming.removeListener(_receiveInput);
     MacPanel.finderEvents.removeListener(_takeFinderSelection);
     MacPanel.taskResult.removeListener(_receiveTaskResult);
@@ -2461,6 +2484,14 @@ class CreateViewState extends State<CreateView> {
                       controller.fileDataUri.isNotEmpty ||
                       _netdiskRequest.value != null ||
                       Get.find<AppController>().pendingUpdateTask.value != null;
+                  final draft = input.text.trim();
+                  final shares = parseNetdiskInputs(draft);
+                  final mode = detectBeacon(draft, running:runningCount>0,
+                    torrent: controller.fileDataUri.isNotEmpty,
+                    netdisk: shares.isNotEmpty || _netdiskRequest.value!=null,
+                    media: _originalRequest?.protocol == 'media');
+                  final recognized = hasInput && !expanded && !_isManualTextBatch(draft) &&
+                      mode!=BeaconMode.idle && mode!=BeaconMode.live;
                   final painter = TextPainter(
                       text: TextSpan(
                           text: input.text.isEmpty ? ' ' : input.text,
@@ -2485,7 +2516,7 @@ class CreateViewState extends State<CreateView> {
                       MacPanel.resize(expanded
                           ? 700
                           : inputHeight +
-                              68 +
+                              72 + (recognized ? 74 : 0) +
                               (tasks.isEmpty ? 68 : tasks.length * 60) +
                               (error == null ? 0 : 48) +
                               (magnetMessage == null ? 0 : 46) +
@@ -2509,17 +2540,17 @@ class CreateViewState extends State<CreateView> {
                         color: appearance.reduceTransparency
                             ? c.background
                             : c.panelTint,
-                        borderRadius: BorderRadius.circular(22),
+                        borderRadius: BorderRadius.circular(24),
                         border: Border.all(
                           color: dragActive
                               ? c.accent.withValues(alpha: .72)
                               : c.specular,
-                          width: dragActive ? 1.5 : 0.75,
+                          width: dragActive ? 1.5 : 0.5,
                         ),
                       ),
                       child: Material(
                           color: Colors.transparent,
-                          child: Column(children: [
+                          child: Stack(children: [Column(children: [
                             if (expanded)
                               Padding(
                                   padding:
@@ -2547,31 +2578,18 @@ class CreateViewState extends State<CreateView> {
                                             alpha: c.dark ? .14 : .08)
                                         : Colors.transparent,
                                     borderRadius: const BorderRadius.vertical(
-                                        top: Radius.circular(22)),
+                                        top: Radius.circular(24)),
                                   ),
                                   child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 20),
                                       child: Row(children: [
-                                        SizedBox(
-                                          width: 22,
-                                          child: Center(
-                                            child: MacSymbol(
-                                                dragActive
-                                                    ? 'arrow.down.doc'
-                                                    : 'link',
-                                                fallback: dragActive
-                                                    ? CupertinoIcons
-                                                        .arrow_down_doc
-                                                    : CupertinoIcons.link,
-                                                size: 18,
-                                                weight: 'regular',
-                                                color: (hasInput || dragActive)
-                                                    ? c.accent
-                                                    : c.secondary
-                                                        .withValues(alpha: .68)),
-                                          ),
-                                        ),
+                                        ListenableBuilder(listenable: Listenable.merge([MacPanel.onScreen,MacPanel.presentation,MacPanel.accepted]),
+                                          builder: (_,__)=>PixelBeacon(
+                                            visible: MacPanel.onScreen.value && MacPanel.presentation.value=='panel' && !_netdiskOpen.value,
+                                            speedFactor: .75 + math.min(1.1, allTasks.where((t)=>t.status==Status.running).fold<int>(0,(sum,t)=>sum+t.progress.speed)/(26*1024*1024)),
+                                            mode: MacPanel.accepted.value && !hasInput ? BeaconMode.done : mode,
+                                          )),
                                         const SizedBox(width: 12),
                                         Expanded(
                                             child: DropTarget(
@@ -2728,6 +2746,34 @@ class CreateViewState extends State<CreateView> {
                                         _panelOverflowMenu(c),
                                       ]))),
                             if (!expanded) ...[
+                              AppleAnimatedCollapse(expanded:recognized, child: Container(
+                                height:70,margin:const EdgeInsets.fromLTRB(16,0,16,4),
+                                padding:const EdgeInsets.symmetric(horizontal:12),
+                                decoration:BoxDecoration(color:c.surfaceGlass,borderRadius:BorderRadius.circular(14),
+                                  border:Border.all(color:c.hairline,width:.5)),
+                                child: Column(mainAxisAlignment:MainAxisAlignment.center,children:[Row(children:[
+                                  Expanded(child:Text(switch(mode){
+                                    BeaconMode.bt => 'BitTorrent · 解析后选择文件',
+                                    BeaconMode.media => '媒体 · 解析可用清晰度',
+                                    BeaconMode.netdisk => shares.isNotEmpty ? '${netdiskProviders[shares.first.source.provider] ?? "网盘"} · 确认账号与文件' : '网盘 · 确认账号与文件',
+                                    _ => Uri.tryParse(draft)?.host ?? 'HTTP',
+                                  },style: TextStyle(fontSize:12,color:c.text), maxLines:1,overflow:TextOverflow.ellipsis)),
+                                  if(mode==BeaconMode.media || mode==BeaconMode.http) _webMediaPreviewAction(colors:c),
+                                  if(magnetMessage==null && (mode==BeaconMode.bt || mode==BeaconMode.netdisk))
+                                    _panelTextAction(c,'选择文件',onPressed:controller.isConfirming.value?null:()=>_doConfirm()),
+                                ]),
+                                Row(children:[
+                                  Text('保存到',style:TextStyle(fontSize:11,color:c.secondary)),
+                                  const SizedBox(width:10),
+                                  Expanded(child: ValueListenableBuilder<TextEditingValue>(valueListenable:_pathController,
+                                    builder:(_,path,__)=>Text(path.text,maxLines:1,overflow:TextOverflow.ellipsis,
+                                      style:TextStyle(fontSize:12,color:c.text)))),
+                                  _panelTextAction(c,'更改',onPressed:controller.isConfirming.value || _manualBatch != null ? null : () async {
+                                    final apply=_directoryPicked();
+                                    final pick=await MacPanel.chooseDirectory(title:'保存到',initialDirectory:_pathController.text);
+                                    if(pick!=null) apply(pick);
+                                  })
+                                ])]))),
                               Divider(
                                   color: c.hairline,
                                   height: 1,
@@ -2771,7 +2817,7 @@ class CreateViewState extends State<CreateView> {
                                           ],
                                         ),
                                         const Spacer(),
-                                        _webMediaPreviewAction(colors: c),
+                                        if(!recognized) _webMediaPreviewAction(colors: c),
                                         _panelTextAction(
                                           c,
                                           '更多选项',
@@ -2914,6 +2960,12 @@ class CreateViewState extends State<CreateView> {
                                         ),
                                       ]))),
                             ],
+                          ]),
+                            if(dragActive) Positioned.fill(child:IgnorePointer(child:Container(
+                              margin:const EdgeInsets.all(6),decoration:BoxDecoration(
+                                color:c.background.withValues(alpha:.9),borderRadius:BorderRadius.circular(18),
+                                border:Border.all(color:c.accent)),alignment:Alignment.center,
+                              child: Text('松开以添加下载',style:TextStyle(color:c.accent,fontSize:16,fontWeight:FontWeight.w600))))),
                           ])),
                     ),
                   );
@@ -3031,7 +3083,7 @@ class CreateViewState extends State<CreateView> {
     MacColors c,
     String label, {
     String? tooltip,
-    required VoidCallback onPressed,
+    required VoidCallback? onPressed,
   }) {
     final child = ApplePressable(
       radius: 999,
@@ -4169,6 +4221,7 @@ class CreateViewState extends State<CreateView> {
       }
       return await showDialog<bool>(
             context: context,
+            barrierColor: Colors.black.withValues(alpha: MacColors.of(context).dark ? .44 : .24),
             barrierDismissible: false,
             builder: (_) => NetdiskView(
                 input: input,

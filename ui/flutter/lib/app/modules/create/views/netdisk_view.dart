@@ -11,6 +11,9 @@ import '../../../../api/model/options.dart';
 import '../../../../api/model/request.dart';
 import '../../../../api/netdisk.dart';
 import '../../../../macos/mac_widgets.dart';
+import '../../../../macos/mac_glass.dart';
+import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 import '../../../../macos/mac_panel.dart';
 import '../../../../util/browser_profile_access.dart';
 import '../../../../util/netdisk_browser.dart';
@@ -186,6 +189,7 @@ class _NetdiskViewState extends State<NetdiskView> {
   String _accountStatus = '';
   bool _accountRemembered = false;
   bool _needsPasscodeInput = false;
+  bool _loginExpired = false;
   final _passcodeController = TextEditingController();
   String? _prepareOperationId;
   String _prepareSignature = '';
@@ -334,10 +338,12 @@ class _NetdiskViewState extends State<NetdiskView> {
           context: context,
           builder: (dialogContext) => StatefulBuilder(
               builder: (context, update) => AlertDialog(
-                    title: const Text('临时转存记录'),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    backgroundColor: MacColors.of(context).cardGlass,
+                    title: const Text('临时转存记录',style:TextStyle(fontSize:14)),
                     content: SizedBox(
-                        width: 520,
-                        height: 300,
+                        width: 390,
+                        height: records.isEmpty ? 56 : math.min(300.0, 84.0*records.length),
                         child: records.isEmpty
                             ? const Center(child: Text('暂无临时转存'))
                             : ListView(
@@ -523,7 +529,7 @@ class _NetdiskViewState extends State<NetdiskView> {
       {String cursor = '',
       NetdiskSource? directory,
       String? directoryName,
-      bool back = false}) async {
+      bool back = false, int? ancestor}) async {
     if (_resumeOnly || !_active || _loading || _submitting || _waiting) return;
     final source = directory ?? _source;
     final tryReuse = _sessionId.isEmpty;
@@ -542,9 +548,10 @@ class _NetdiskViewState extends State<NetdiskView> {
             '网盘返回的列表与当前分享不一致。', 'invalid_source');
       }
       setState(() {
+        _loginExpired = false;
         if (directory != null) {
           if (back) {
-            _directories.removeLast();
+            _directories.removeRange(ancestor ?? _directories.length-1, _directories.length);
           } else {
             _directories.add((_source, _title));
           }
@@ -607,6 +614,7 @@ class _NetdiskViewState extends State<NetdiskView> {
         final needsSync = !isPasscode && _needsBrowserSync(e);
         setState(() {
           if (needsSync) {
+            _loginExpired = e is NetdiskException && e.reasonCode == 'expired';
             _sessionId = '';
             _allowTemporaryTransfer = false;
           }
@@ -1031,6 +1039,20 @@ class _NetdiskViewState extends State<NetdiskView> {
   Widget build(BuildContext context) {
     final c = MacColors.of(context);
     final size = MediaQuery.sizeOf(context);
+    final directoryFiles = _files;
+    final known = _selected.values.where((f)=>!f.isDir && f.size>0);
+    final bytes = known.fold<int>(0,(sum,f)=>sum+f.size);
+    final summary = _selected.isEmpty ? '已选 0 项' : [
+      '已选 ${_selected.length} 项',
+      if (bytes>0) '${known.length<_selected.length ? "已知 " : ""}${_fileSize(bytes)}',
+      if (_selected.values.any((f)=>f.isDir)) '文件夹包含全部内容'
+      else if(known.length<_selected.length) '部分大小未知'
+    ].join(' · ');
+    final connected = _sessionId.isNotEmpty && !_needsPasscodeInput && !_loginExpired;
+    final badge = _needsPasscodeInput ? '需要提取码' : _loginExpired ? '登录过期 · 同步浏览器' :
+      connected && _accountRemembered ? _accountStatusLabel() :
+      connected ? '已连接' : _loading ? '读取中' : _guestListing ? '访客浏览' : '同步浏览器';
+    final tint = connected && (!_accountRemembered || _accountStatus=='active') ? c.success : c.warning;
     final sourceUrl = Uri.tryParse(widget.input.source.url);
     final shareId = widget.input.source.shareId;
     final accountName = widget.reconnectAccount?.displayName ?? '';
@@ -1056,18 +1078,24 @@ class _NetdiskViewState extends State<NetdiskView> {
       child: Focus(autofocus: true, child: PopScope(
         canPop: !_submitting,
         child: Dialog(
-        insetPadding: const EdgeInsets.all(24),
-        backgroundColor: c.background,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        insetPadding: const EdgeInsets.all(18),
+        backgroundColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
-          width: math.min(720, size.width - 48),
+          width: math.min(580, size.width - 36),
           height: math.min(_reconnectOnly ? 400 : 640, size.height - 48),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: LiquidGlassBox(radius:24, elevated:true,fill:c.cardGlass,
+            child:Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             MacToolbar(
                 title: '$_providerName · $actionTitle',
                 actions: [
+                  Tooltip(message:badge,child:Container(
+                    constraints:BoxConstraints(maxWidth:math.max(68,math.min(195,size.width*.31))),
+                    padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),
+                    decoration:BoxDecoration(color:tint.withValues(alpha:.12),borderRadius:BorderRadius.circular(999)),
+                    child:Text(badge,key:const ValueKey('netdisk-account-badge'),
+                      overflow:TextOverflow.ellipsis,maxLines:1,style:TextStyle(fontSize:11.5,color:tint,fontWeight:FontWeight.w500)))),
                   if (!_reconnectOnly)
                     IconButton(
                         tooltip: '临时转存记录',
@@ -1078,7 +1106,9 @@ class _NetdiskViewState extends State<NetdiskView> {
                       onPressed: _submitting ? null : _close,
                       icon: const Icon(CupertinoIcons.xmark, size: 16)),
                 ]),
-            Padding(
+            ConstrainedBox(constraints:BoxConstraints(maxHeight: math.max(84,
+                math.min(_reconnectOnly ? 400 : 640, size.height - 48) - (_reconnectOnly ? 108 : _resumeOnly ? 228 : _showTransferChoice ? 312 : 270))),
+              child: SingleChildScrollView(child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1099,11 +1129,6 @@ class _NetdiskViewState extends State<NetdiskView> {
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              if (_accountRemembered)
-                                Text(_accountStatusLabel(),
-                                    key: const ValueKey('netdisk-account-badge'),
-                                    style: TextStyle(
-                                        fontSize: 12, color: c.secondary)),
                               if (_replacementId == _accountConnectionId &&
                                   _accountRemembered && _sessionId.isNotEmpty &&
                                   _accountStatus == 'active')
@@ -1309,7 +1334,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     fontSize: 12,
                                     color:
                                         Theme.of(context).colorScheme.error))),
-                    ])),
+                    ])))),
             if (_reconnectOnly)
               const Spacer()
             else ...[
@@ -1332,9 +1357,16 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 directory: _directories.last.$1,
                                 directoryName: _directories.last.$2,
                                 back: true)),
-                    Expanded(
-                        child: Text(_title.isEmpty ? '文件列表' : _title,
-                            maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,reverse:true,
+                      child:Row(children:[
+                        for(int i=0;i<_directories.length;i++) ...[
+                          TextButton(onPressed:_locked?null:()=>_load(directory:_directories[i].$1,
+                            directoryName:_directories[i].$2,back:true,ancestor:i),
+                            child:Text(_directories[i].$2.isEmpty?'文件列表':_directories[i].$2)),
+                          Icon(CupertinoIcons.chevron_right,size:10,color:c.secondary),
+                        ],
+                        Text(_title.isEmpty?'文件列表':_title,style:TextStyle(color:c.text,fontSize:12)),
+                      ]))),
                     TextButton(
                         onPressed: _locked || _files.isEmpty
                             ? null
@@ -1362,7 +1394,9 @@ class _NetdiskViewState extends State<NetdiskView> {
                         icon: const Icon(CupertinoIcons.refresh, size: 16)),
                   ])),
             Expanded(
-                child: _loading && _files.isEmpty
+                child: ClipRect(child:AppleDirectionalSwitcher(index:_directories.length, slideFactor:.075,
+                  child: KeyedSubtree(key:ValueKey((_source.parentId,_directories.length)),
+                    child: _loading && _files.isEmpty
                     ? const Center(child: CupertinoActivityIndicator())
                     : _files.isEmpty
                         ? _error != null
@@ -1375,9 +1409,9 @@ class _NetdiskViewState extends State<NetdiskView> {
                                     : '此目录没有文件'))
                         : ListView.builder(
                             itemCount:
-                                _files.length + (_nextPage.isNotEmpty ? 1 : 0),
+                                directoryFiles.length + (_nextPage.isNotEmpty ? 1 : 0),
                             itemBuilder: (context, index) {
-                              if (index == _files.length) {
+                              if (index == directoryFiles.length) {
                                 return Center(
                                     child: TextButton(
                                         onPressed: _locked
@@ -1386,7 +1420,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                         child:
                                             Text(_loading ? '正在加载…' : '加载更多')));
                               }
-                              final file = _files[index];
+                              final file = directoryFiles[index];
                               return SizedBox(
                                   height: 48,
                                   child: Row(children: [
@@ -1408,18 +1442,15 @@ class _NetdiskViewState extends State<NetdiskView> {
                                                           .remove(file.key);
                                                     }
                                                   })),
-                                    Icon(
-                                        file.isDir
-                                            ? CupertinoIcons.folder
-                                            : CupertinoIcons.doc,
-                                        size: 18,
-                                        color: c.secondary),
+                                    MacFileIcon(name:file.name, isFolder:file.isDir,size:24),
                                     const SizedBox(width: 8),
                                     Expanded(
                                         child: GestureDetector(
                                             behavior: HitTestBehavior.opaque,
                                             onTap: _resumeOnly || _locked
                                                 ? null
+                                                : file.isDir ? (_sessionId.isEmpty && !_guestListing ? null :
+                                                    () => _load(directory:_source.inDirectory(file.id),directoryName:file.name))
                                                 : () => setState(() {
                                                       if (_selected.containsKey(
                                                           file.key)) {
@@ -1457,7 +1488,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                                   fontSize: 12,
                                                   color: c.secondary))),
                                   ]));
-                            })),
+                            }))))),
             if (_loading && _files.isNotEmpty)
               const LinearProgressIndicator(minHeight: 2),
             const Divider(height: 1),
@@ -1504,12 +1535,13 @@ class _NetdiskViewState extends State<NetdiskView> {
                                   _allowTemporaryTransfer = value == true;
                                 }),
                               ),
-                              const Text('需要时临时转存，校验后清理副本',
+                              const Text('需要时临时转存，校验后自动清理副本',
                                   style: TextStyle(fontSize: 12)),
                             ]),
-                            if (_transferDefault != null &&
-                                (_allowTemporaryTransfer || _transferDefault!))
-                              Row(mainAxisSize: MainAxisSize.min, children: [
+                            if (_transferDefault != null)
+                              AnimatedSize(duration:AppleMotion.duration(context,AppleMotion.fast),
+                                curve:AppleMotion.easeOut,child: !_allowTemporaryTransfer && !_transferDefault! ?
+                                  const SizedBox.shrink() : Row(mainAxisSize: MainAxisSize.min, children: [
                                 CupertinoCheckbox(
                                   key: const ValueKey('netdisk-remember-transfer'),
                                   value: _transferDefault,
@@ -1519,7 +1551,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 ),
                                 const Text('此账号以后默认勾选',
                                     style: TextStyle(fontSize: 12)),
-                              ]),
+                              ])),
                           ],
                         ),
                       if (_ownedShare && !_resumeOnly)
@@ -1528,7 +1560,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                       Text(
                           _resumeOnly
                               ? '继续原任务的下载进度，保留原保存位置和临时转存副本。'
-                              : '已选 ${_selected.length} 项，文件夹将包含其全部内容。',
+                              : summary,
                           style: TextStyle(fontSize: 12, color: c.secondary)),
                       const SizedBox(height: 10),
                       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
@@ -1585,7 +1617,7 @@ class _NetdiskViewState extends State<NetdiskView> {
           ]),
         ),
       ),
-    )),
+    ))),
     );
   }
 

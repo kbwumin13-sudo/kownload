@@ -100,6 +100,8 @@ void main() {
         isNotNull);
     expect(find.text('Default'), findsNothing);
     failed = false;
+    await tester.ensureVisible(find.text('重新读取资料'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('重新读取资料'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('netdisk-profile-error')), findsNothing);
@@ -191,6 +193,8 @@ void main() {
     expect(find.textContaining('HOME 路径不可用'), findsOneWidget);
     expect(find.textContaining('未找到 Chrome'), findsNothing);
     failed = false;
+    await tester.ensureVisible(find.text('重新读取资料'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('重新读取资料'));
     await tester.pumpAndSettle();
     expect(find.textContaining('HOME 路径不可用'), findsNothing);
@@ -343,10 +347,12 @@ void main() {
     await tester.tap(find.text('加载更多'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('第二页.txt'));
-    await tester.tap(find.byTooltip('打开 资料'));
+    await tester.tap(find.text('资料'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('目录内.txt'));
-    await tester.tap(find.byTooltip('上级目录'));
+    await tester.pump();
+    expect(find.textContaining('已选 3 项 · 已知 1.0 KiB'), findsOneWidget);
+    await tester.tap(find.text('文件列表'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('刷新列表'));
     await tester.pumpAndSettle();

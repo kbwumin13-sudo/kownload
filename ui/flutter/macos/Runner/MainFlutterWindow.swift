@@ -121,7 +121,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     static let labels = ["下载列表", "通用", "下载"]
   }
   private(set) var presentation: Presentation = .panel
-  private var panelSize = NSSize(width: 640, height: 260)
+  private var panelSize = NSSize(width: 620, height: 260)
   private var settingsSize = NSSize(width: 1100, height: 720)
   private var settingsOrigin: NSPoint?
   private var changingPresentation = false
@@ -176,6 +176,8 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     }
     return super.performKeyEquivalent(with: event)
   }
+
+  fileprivate var acceptsLinkDrop: Bool { presentation == .panel && !transientActive }
 
   override func resignKey() {
     pointerRouter.reset()
@@ -293,7 +295,9 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   /// across both presentations and accessibility changes.
   func installContentController(_ controller: NSViewController) {
     let container = NSViewController()
-    container.view = NSView(frame: NSRect(origin: .zero, size: contentView?.bounds.size ?? panelSize))
+    let drop = LinkDropView(frame: NSRect(origin: .zero, size: contentView?.bounds.size ?? panelSize))
+    drop.registerForDraggedTypes([.URL, .string])
+    container.view = drop
     container.addChild(controller)
     containerController = container
     pointerController = controller
@@ -1279,4 +1283,29 @@ private final class NavigationLens: NSSegmentedControl {
       text.draw(at: NSPoint(x: 3 + CGFloat(i) * unit + (unit - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: style)
     }
   }
+}
+
+private final class LinkDropView: NSView {
+  private func draggedLink(_ sender: NSDraggingInfo) -> String? {
+    let board = sender.draggingPasteboard
+    guard let owner = window as? MainFlutterWindow, owner.acceptsLinkDrop, board.types?.contains(.fileURL) != true,
+          let raw = (board.string(forType: .URL) ?? board.string(forType: .string))?.trimmingCharacters(in: .whitespacesAndNewlines),
+          let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+          ["https", "http", "magnet", "ed2k"].contains(scheme) else { return nil }
+    return raw
+  }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard draggedLink(sender) != nil else { return [] }
+    (window as? MainFlutterWindow)?.sendPanelEvent?("dragLink", true)
+    return .copy
+  }
+  override func draggingExited(_ sender: NSDraggingInfo?) { (window as? MainFlutterWindow)?.sendPanelEvent?("dragLink", false) }
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    (window as? MainFlutterWindow)?.sendPanelEvent?("dragLink", false)
+    guard let link = draggedLink(sender) else { return false }
+    (window as? MainFlutterWindow)?.sendPanelEvent?("dropLink", link)
+    return true
+  }
+
 }
