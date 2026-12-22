@@ -130,9 +130,61 @@ func TestDownloader_CreateNotInWhite(t *testing.T) {
 	}
 }
 
+// Batch identity and filter tests need independently completed files,
+// without writing ten 200 MiB duplicates into a shared worktree.
+func batchHTTPFixture(t *testing.T) (string, *base.Options) {
+	t.Helper()
+	payload := bytes.Repeat([]byte("batch-v1"), 256*1024)
+	origin := httptest.NewServer(gohttp.HandlerFunc(func(w gohttp.ResponseWriter, r *gohttp.Request) {
+		gohttp.ServeContent(w, r, test.BuildName, time.Unix(1, 0), bytes.NewReader(payload))
+	}))
+	t.Cleanup(origin.Close)
+	return origin.URL + "/" + test.BuildName, &base.Options{Path: t.TempDir(), Name: test.DownloadName, Extra: http.OptsExtra{Connections: 4}}
+}
+
+func expectBatchDone(t *testing.T, d *Downloader, count int) func() {
+	t.Helper()
+	type result struct {
+		id  string
+		err error
+	}
+	events := make(chan result, 2*count)
+	d.Listener(func(e *Event) {
+		if e.Key == EventKeyDone || e.Key == EventKeyError {
+			var err error
+			if e.Key == EventKeyError {
+				err = fmt.Errorf("download failed: %v", e.Err)
+			}
+			select {
+			case events <- result{e.Task.ID, err}:
+			default:
+			}
+		}
+	})
+	return func() {
+		t.Helper()
+		deadline := time.NewTimer(45 * time.Second)
+		defer deadline.Stop()
+		finished := make(map[string]bool)
+		for len(finished) < count {
+			select {
+			case event := <-events:
+				if event.err != nil {
+					t.Fatal(event.err)
+				}
+				if finished[event.id] {
+					t.Fatalf("duplicate completion for %s", event.id)
+				}
+				finished[event.id] = true
+			case <-deadline.C:
+				t.Fatalf("only %d/%d downloads complete", len(finished), count)
+			}
+		}
+	}
+}
+
 func TestDownloader_CreateDirectBatch(t *testing.T) {
-	listener := test.StartTestFileServer()
-	defer listener.Close()
+	url, opts := batchHTTPFixture(t)
 
 	downloader := NewDownloader(nil)
 	if err := downloader.Setup(); err != nil {
@@ -147,7 +199,7 @@ func TestDownloader_CreateDirectBatch(t *testing.T) {
 	fileNames := make([]string, 0)
 	for i := 0; i < 5; i++ {
 		req := &base.Request{
-			URL: "http://" + listener.Addr().String() + "/" + test.BuildName,
+			URL: url,
 		}
 		reqs = append(reqs, &base.CreateTaskBatchItem{
 			Req: req,
@@ -160,23 +212,16 @@ func TestDownloader_CreateDirectBatch(t *testing.T) {
 		}
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(len(reqs))
-	downloader.Listener(func(event *Event) {
-		if event.Key == EventKeyDone {
-			wg.Done()
-		}
-	})
-
+	wait := expectBatchDone(t, downloader, len(reqs))
 	_, err := downloader.CreateDirectBatch(&base.CreateTaskBatch{
 		Reqs: reqs,
-		Opts: testDownloadOpt,
+		Opts: opts,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	wg.Wait()
+	wait()
 
 	tasks := downloader.GetTasks()
 	if len(tasks) != len(reqs) {
@@ -196,7 +241,7 @@ func TestDownloader_CreateDirectBatch(t *testing.T) {
 
 	// Check that all task files exist
 	for name := range taskNames {
-		if _, err := os.Stat(test.Dir + "/" + name); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(opts.Path, name)); os.IsNotExist(err) {
 			t.Errorf("CreateDirectBatch() file not exist: %v", name)
 		}
 	}
@@ -612,8 +657,7 @@ func TestDownloader_Protocol_Config(t *testing.T) {
 }
 
 func TestDownloader_GetTasksByFilter(t *testing.T) {
-	listener := test.StartTestFileServer()
-	defer listener.Close()
+	url, opts := batchHTTPFixture(t)
 
 	downloader := NewDownloader(nil)
 	if err := downloader.Setup(); err != nil {
@@ -628,7 +672,7 @@ func TestDownloader_GetTasksByFilter(t *testing.T) {
 	fileNames := make([]string, 0)
 	for i := 0; i < 10; i++ {
 		req := &base.Request{
-			URL: "http://" + listener.Addr().String() + "/" + test.BuildName,
+			URL: url,
 		}
 		reqs = append(reqs, &base.CreateTaskBatchItem{
 			Req: req,
@@ -641,18 +685,11 @@ func TestDownloader_GetTasksByFilter(t *testing.T) {
 		}
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(len(reqs))
-	downloader.Listener(func(event *Event) {
-		if event.Key == EventKeyDone {
-			wg.Done()
-		}
-	})
-
+	wait := expectBatchDone(t, downloader, len(reqs))
 	taskIds, err := downloader.CreateDirectBatch(&base.CreateTaskBatch{
 		Reqs: reqs,
 		Opts: &base.Options{
-			Path: test.Dir,
+			Path: opts.Path,
 			Name: test.DownloadName,
 			Extra: http.OptsExtra{
 				Connections: 4,
@@ -663,7 +700,7 @@ func TestDownloader_GetTasksByFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wg.Wait()
+	wait()
 
 	t.Run("GetTasksByFilter nil", func(t *testing.T) {
 		tasks := downloader.GetTasksByFilter(nil)
@@ -815,8 +852,7 @@ func TestDownloader_Stats(t *testing.T) {
 }
 
 func TestDownloader_Delete(t *testing.T) {
-	listener := test.StartTestFileServer()
-	defer listener.Close()
+	url, opts := batchHTTPFixture(t)
 
 	downloader := NewDownloader(nil)
 	if err := downloader.Setup(); err != nil {
@@ -825,28 +861,22 @@ func TestDownloader_Delete(t *testing.T) {
 	defer downloader.Clear()
 
 	// Create multiple tasks
-	var wg sync.WaitGroup
 	taskCount := 3
-	wg.Add(taskCount)
-	downloader.Listener(func(event *Event) {
-		if event.Key == EventKeyDone {
-			wg.Done()
-		}
-	})
+	wait := expectBatchDone(t, downloader, taskCount)
 
 	taskIds := make([]string, 0)
 	for i := 0; i < taskCount; i++ {
 		req := &base.Request{
-			URL: "http://" + listener.Addr().String() + "/" + test.BuildName,
+			URL: url,
 		}
-		taskId, err := downloader.CreateDirect(req, testDownloadOpt)
+		taskId, err := downloader.CreateDirect(req, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
 		taskIds = append(taskIds, taskId)
 	}
 
-	wg.Wait()
+	wait()
 
 	// Test Delete with filter (single task)
 	t.Run("Delete single task by ID", func(t *testing.T) {
@@ -1702,8 +1732,7 @@ func TestDownloader_Close(t *testing.T) {
 }
 
 func TestDownloader_DeleteAll(t *testing.T) {
-	listener := test.StartTestFileServer()
-	defer listener.Close()
+	url, opts := batchHTTPFixture(t)
 
 	downloader := NewDownloader(nil)
 	if err := downloader.Setup(); err != nil {
@@ -1712,21 +1741,15 @@ func TestDownloader_DeleteAll(t *testing.T) {
 	defer downloader.Clear()
 
 	// Create multiple tasks
-	var wg sync.WaitGroup
 	taskCount := 3
-	wg.Add(taskCount)
-	downloader.Listener(func(event *Event) {
-		if event.Key == EventKeyDone {
-			wg.Done()
-		}
-	})
+	wait := expectBatchDone(t, downloader, taskCount)
 
 	for i := 0; i < taskCount; i++ {
 		req := &base.Request{
-			URL: "http://" + listener.Addr().String() + "/" + test.BuildName,
+			URL: url,
 		}
 		_, err := downloader.CreateDirect(req, &base.Options{
-			Path: test.Dir,
+			Path: opts.Path,
 			Name: test.DownloadName,
 			Extra: http.OptsExtra{
 				Connections: 4,
@@ -1737,7 +1760,7 @@ func TestDownloader_DeleteAll(t *testing.T) {
 		}
 	}
 
-	wg.Wait()
+	wait()
 
 	// Verify tasks were created
 	if len(downloader.GetTasks()) != taskCount {
