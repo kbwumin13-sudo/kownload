@@ -1,5 +1,4 @@
-/// kownload's release sequence is separate from the three-part app version.
-/// Legacy public tags used the same sequence, e.g. v1.9.3-kownload.8.
+/// Since v2, kownload uses a three-part version. Keep 1.x updates comparable.
 class ReleaseVersion implements Comparable<ReleaseVersion> {
   final int major;
   final int minor;
@@ -14,6 +13,7 @@ class ReleaseVersion implements Comparable<ReleaseVersion> {
     if (match == null) return null;
     final values = [for (var i = 1; i <= 4; i++) int.tryParse(match[i] ?? '0')];
     if (values.any((value) => value == null)) return null;
+    if (values[0]! >= 2 && match[4] != null) return null;
     return ReleaseVersion(values[0]!, values[1]!, values[2]!, values[3]!);
   }
 
@@ -29,7 +29,9 @@ class ReleaseVersion implements Comparable<ReleaseVersion> {
   }
 
   @override
-  String toString() => '$major.$minor.$patch-kownload.$revision';
+  String toString() => revision == 0
+      ? '$major.$minor.$patch'
+      : '$major.$minor.$patch-kownload.$revision';
 }
 
 class VersionInfo {

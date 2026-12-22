@@ -797,7 +797,7 @@ class _MacSettingsViewState extends State<MacSettingsView> {
         final latest = _settings.latestVersion.value;
         return _group(context, '关于', CupertinoIcons.info_circle, [
           _row(context, 'kownload',
-              detail: '版本 ${packageInfo.version}（${packageInfo.buildNumber}）',
+              detail: '版本 ${packageInfo.version}',
               control: MacButton(
                   onPressed: () =>
                       _open('https://github.com/kbwumin13-sudo/kownload'),

@@ -4,6 +4,18 @@ import 'package:gopeed/util/release_version.dart';
 void main() {
   Map<String, dynamic> release(String tag) =>
       {'tag_name': tag, 'body': 'Changes'};
+  test('standalone versions update from legacy and retain the exact public tag',
+      () {
+    final next = newerRelease(release('v2.0.0'), '1.9.3-kownload.63')!;
+    expect(next.version, '2.0.0');
+    expect(
+        next.releasePage.path, '/kbwumin13-sudo/kownload/releases/tag/v2.0.0');
+    expect(newerRelease(release('v2.0.0'), '2.0.0'), isNull);
+    expect(newerRelease(release('v2.0.0-kownload.1'), '2.0.0'), isNull);
+    expect(newerRelease(release('v1.9.3-kownload.99'), '2.0.0'), isNull);
+    expect(newerRelease(release('v2.0.1'), '2.0.0')!.version, '2.0.1');
+    expect(newerRelease(release('v2.10.0'), '2.9.9')!.version, '2.10.0');
+  });
   test('build25 never offers public build19 or an equal release', () {
     expect(newerRelease(release('v1.9.3-kownload.8'), '1.9.3-kownload.14'),
         isNull);

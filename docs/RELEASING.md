@@ -4,7 +4,7 @@
 
 ## 构建输入
 
-`config/release.json` 是 App 版本、内核/Release 修订、构建号和 SDK 版本的唯一输入。例如 appVersion `1.9.3`、revision `15`、buildNumber `26` 对应内核/Release `1.9.3-kownload.15`、应用 `1.9.3 (26)`。build25 为 `.14`，公开 build19 为 `.8`；应用逐段比较版本，只提示严格更新的最终版本。
+从 **kownload 2.0.0** 开始，使用独立的三段式版本号。`config/release.json` 中的 `appVersion` 同时用于应用、内核、更新提示和发行文件名。GitHub 标签在版本前加 `v`，例如 `v2.0.0`。每次发行同时递增内部 `buildNumber`，只用于系统升级排序和构建溯源。直接开发构建使用的 `ui/flutter/pubspec.yaml` 保持同步。更新检查兼容早期 1.x 的 `-kownload.N` 标签，忽略草稿、预发布版和非递增版本。
 
 构建需 Xcode 26+（原生面板使用其 SDK）；macOS CI 显式选择镜像提供的 Xcode 26.3。实际版本写入构建清单。
 

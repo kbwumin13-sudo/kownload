@@ -34,7 +34,7 @@ jobs:
           python3 - <<'PY'
           import json, os
           m = json.load(open('config/release.json'))
-          assert os.environ['RELEASE_REF'] == f"v{m['appVersion']}-kownload.{m['revision']}"
+          assert os.environ['RELEASE_REF'] == f"v{m['appVersion']}"
           PY
       - name: Build macOS assets
         env:

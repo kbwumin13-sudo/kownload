@@ -1150,7 +1150,7 @@ class SettingView extends GetView<SettingController> {
                 position: badges.BadgePosition.topStart(start: 36),
                 child: Text('version'.tr))
             : Text('version'.tr),
-        subtitle: Text('${packageInfo.version} (${packageInfo.buildNumber})'),
+        subtitle: Text(packageInfo.version),
         onTap: () {
           if (hasNewVersion) {
             showUpdateDialog(context, controller.latestVersion.value!);

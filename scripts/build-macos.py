@@ -308,10 +308,11 @@ def main():
     identity = json.loads((source / 'config/identity.json').read_text())
     run('python3', source / 'scripts/generate-identity.py', '--check')
     version = config['appVersion']
-    revision = config['revision']
     build = config['buildNumber']
-    release = f'{version}-kownload.{revision}'
-    if not all(isinstance(v, int) and v > 0 for v in [revision, build]):
+    release = version
+    if (not isinstance(version, str) or
+            not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:[.](?:0|[1-9][0-9]*)){2}', version) or
+            type(build) is not int or build < 1):
         raise RuntimeError('Invalid release metadata')
     project = pathlib.Path(os.environ.get('KOWNLOAD_PROJECT_DIR', REPO))
     go = os.environ.get('GO_BIN') or shutil.which('go')
