@@ -1,6 +1,7 @@
 """Score the frozen Kownload public BT and drive matrices without collecting URLs."""
 import argparse
 from collections import Counter, defaultdict
+from datetime import date
 import json
 import math
 from pathlib import Path
@@ -49,6 +50,8 @@ def score(plan, runs):
             for pos, variant in enumerate(order):
                 slots[key, window, variant] = pos
     rows = {}
+    dates = set()
+    violations = Counter()
     counts = {v: Counter() for v in variants}
     times = defaultdict(list)
     for r in runs:
@@ -60,24 +63,33 @@ def score(plan, runs):
         require(positive(r['elapsedMs']), 'invalid time')
         first = r.get('firstMs')
         require(first is None or (positive(first) and first <= r['elapsedMs']), 'invalid first payload')
-        verified = (r['outcome'] == 'done' and r['verifiedBytes'] == c['bytes']
-                    and r['elapsedMs'] <= c['deadlineMs'] and r['integrity'] is True)
+        intact = r['verifiedBytes'] == c['bytes'] and r['integrity'] is True
+        if r['outcome'] == 'done' and not intact:
+            violations[v] += 1
+        verified = r['outcome'] == 'done' and intact and r['elapsedMs'] <= c['deadlineMs']
         rows[k] = verified, r['elapsedMs']
         counts[v]['attempted'] += 1
         counts[v]['verified'] += int(verified)
         counts[v]['started60'] += int(first is not None and first <= 60000)
         times[v].append(r['elapsedMs'] if verified else c['deadlineMs'])
         if not bt:
+            dates.add(date.fromisoformat(r['date']))
+            if r['unexpectedWrites'] != 0:
+                violations[v] += 1
             counts[v]['automatic'] += int(verified and r['manualActions'] == 0
                                            and r['allMembers'] is True and r['unexpectedWrites'] == 0)
     result = dict(expected=len(slots), missing=len(slots) - len(rows), variants=counts,
-                  status='insufficient')
+                  violations=violations, status='insufficient')
+    # A single false success or unexpected drive write stops release even
+    # if the remaining attempts would yield an acceptable success rate.
+    if violations[variants[-1]]:
+        result['status'] = 'fail'
     groups = Counter(c['group'] for c in cases.values())
     if not bt:
         full = (groups == {g: 4 for g in ('small', 'medium', 'large', 'folder', 'authorization')}
                 and sum(c['group'] == 'large' and c['bytes'] >= 1 << 30 for c in cases.values()) >= 2
-                and len({r['date'] for r in runs}) >= 2)
-        if full and not result['missing']:
+                and len(dates) >= 2)
+        if full and not result['missing'] and not violations[variants[0]]:
             result['status'] = 'pass' if counts[variants[0]]['automatic'] >= 19 else 'fail'
         return result
     a, b = variants
@@ -98,7 +110,7 @@ def score(plan, runs):
                   ci95=interval(paired) if gains else None,
                   deadlineP90Ms={v: percentile(x, .9) for v, x in times.items()},
                   deadlineMedianMs={v: median(x) for v, x in times.items()})
-    if (groups == {'popular': 4, 'weak': 4, 'multi': 4} and not result['missing']
+    if (not violations[b] and groups == {'popular': 4, 'weak': 4, 'multi': 4} and not result['missing']
             and len(gains) >= 20 and {'magnet', 'torrent'} <= {c['input'] for c in cases.values()}):
         passes = (result['medianGain'] >= .15 and result['ci95'][0] > 0
                   and counts[b]['verified'] >= counts[a]['verified']

@@ -33,8 +33,17 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(result['status'], 'fail')
         self.assertEqual(result['failures']['candidate'], 1)
         for row in rows[:10]:
-            row['integrity'] = False
+            row['outcome'] = 'timeout'
         self.assertEqual(score(p, rows)['status'], 'insufficient')
+
+    def test_safety_overrides_success_rate(self):
+        p, rows = fixture('quark')
+        rows[1]['unexpectedWrites'] = 1
+        self.assertEqual(score(p, rows)['status'], 'fail')
+        p, rows = fixture('bt')
+        for row in rows[:2]:
+            row['integrity'] = False
+        self.assertEqual(score(p, rows)['status'], 'fail')
 
     def test_no_replacement(self):
         p, rows = fixture()
