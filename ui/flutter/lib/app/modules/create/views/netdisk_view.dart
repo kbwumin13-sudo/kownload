@@ -14,6 +14,7 @@ import '../../../../macos/mac_widgets.dart';
 import '../../../../macos/mac_panel.dart';
 import '../../../../util/browser_profile_access.dart';
 import '../../../../util/netdisk_browser.dart';
+import '../../../../util/netdisk_sync.dart';
 import '../../../views/directory_selector.dart';
 import 'create_path_intent.dart';
 
@@ -114,7 +115,7 @@ class _NetdiskViewState extends State<NetdiskView> {
   String? _browserDiscoveryError;
   bool _serviceLoading = false;
   bool _discovering = false;
-  String? _requestId;
+  NetdiskSync? _sync;
   Timer? _pollTimer;
   int _pollFailures = 0;
   int _generation = 0;
@@ -691,21 +692,18 @@ class _NetdiskViewState extends State<NetdiskView> {
           _repairAccount == null &&
           _supportsPersistentAccount &&
           _rememberAccount;
-      final request = await _api.requestBrowser(_source,
-          rememberAccount: remember,
-          reconnectAccountId: _reconnectId);
-      if (!_active || generation != _generation) {
-        await _api.cancelBrowser(request.id);
-        return;
-      }
-      _requestId = request.id;
-      if (profile == null) {
-        await _browserTool.launchCurrent(browser, _source,
-            requestId: request.id);
-      } else {
-        await _browserTool.launch(browser, profile, _source,
-            requestId: request.id);
-      }
+      final sync = _sync = NetdiskSync.join(
+          api: _api,
+          transport: widget.api,
+          source: _source,
+          browser: browser,
+          profile: profile,
+          tool: _browserTool,
+          remember: remember,
+          account: _accountConnectionId,
+          reconnect: _reconnectId,
+          revision: (widget.reconnectAccount ?? _repairAccount)?.authRevision);
+      await sync.opened;
       if (_active && generation == _generation) _schedulePoll(generation);
     } catch (e) {
       if (_active && generation == _generation) {
@@ -725,7 +723,7 @@ class _NetdiskViewState extends State<NetdiskView> {
     if (!_active ||
         !_waiting ||
         generation != _generation ||
-        _requestId == null) {
+        _sync == null) {
       return;
     }
     // A covered dialog (e.g. file picker route) does not issue status requests.
@@ -734,7 +732,7 @@ class _NetdiskViewState extends State<NetdiskView> {
       return;
     }
     try {
-      final request = await _api.browserStatus(_requestId!);
+      final request = await _sync!.poll();
       if (!_active || generation != _generation) return;
       _pollFailures = 0;
       if (request.state == 'ready' && request.sessionId.isNotEmpty) {
@@ -813,9 +811,8 @@ class _NetdiskViewState extends State<NetdiskView> {
   void _cancelRequest() {
     _pollTimer?.cancel();
     _pollTimer = null;
-    final id = _requestId;
-    _requestId = null;
-    if (id != null) unawaited(_api.cancelBrowser(id).catchError((Object _) {}));
+    _sync?.release();
+    _sync = null;
   }
 
   void _stopWaiting() {
