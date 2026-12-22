@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/monkeyWie/goed2k/disk"
 	"github.com/monkeyWie/goed2k/internal/logx"
@@ -14,11 +15,14 @@ import (
 )
 
 type kadPeerBatch struct {
-	transfer  *Transfer
-	endpoints []protocol.Endpoint
+	hints      []kadCallbackHint
+	generation uint64
+	transfer   *Transfer
+	endpoints  []protocol.Endpoint
 }
 
 type Session struct {
+	kadCallbacks           kadCallbackState
 	serverScratch          [16 << 10]byte
 	kadPeers               chan kadPeerBatch
 	runtimeMu              sync.Mutex
@@ -29,7 +33,6 @@ type Session struct {
 	searchMu               sync.Mutex
 	transfers              map[protocol.Hash]*Transfer
 	connections            []*PeerConnection
-	callbacks              map[int32]protocol.Hash
 	settings               Settings
 	lastTick               int64
 	accumulator            Statistics
@@ -71,7 +74,6 @@ func NewSession(st Settings) *Session {
 		kadPeers:               make(chan kadPeerBatch, 64),
 		transfers:              make(map[protocol.Hash]*Transfer),
 		connections:            make([]*PeerConnection, 0),
-		callbacks:              make(map[int32]protocol.Hash),
 		settings:               st,
 		lastTick:               CurrentTime(),
 		accumulator:            NewStatistics(),
@@ -290,12 +292,20 @@ func (s *Session) SendDHTSourcesRequest(hash protocol.Hash, size int64, transfer
 	if s.dhtTracker == nil || transfer == nil {
 		return false
 	}
+	generation := transfer.callback.generation
 	return s.dhtTracker.searchTransferSources(hash, size, func(results []kadproto.SearchEntry) {
 		logx.Debug("dht source search result", "hash", hash.String(), "results", len(results))
 		// The UDP reader must not mutate peer lists while the session
 		// scheduler is selecting a connection or tracking an in-flight block.
 		var peers []protocol.Endpoint
+		var hints []kadCallbackHint
 		for _, entry := range results {
+			if h, ok := callbackHint(entry); ok {
+				if len(hints) < 8 {
+					hints = append(hints, h)
+				}
+				continue
+			}
 			if ep, ok := entry.SourceEndpoint(); ok && ep.Defined() && ep.Port() > 0 && ep.Port() <= 65535 {
 				peers = append(peers, ep)
 				if len(peers) == MaxPeerListSize {
@@ -303,9 +313,9 @@ func (s *Session) SendDHTSourcesRequest(hash protocol.Hash, size int64, transfer
 				}
 			}
 		}
-		if len(peers) > 0 {
+		if len(peers) > 0 || len(hints) > 0 {
 			select {
-			case s.kadPeers <- kadPeerBatch{transfer, peers}:
+			case s.kadPeers <- kadPeerBatch{transfer: transfer, endpoints: peers, hints: hints, generation: generation}:
 			default:
 			}
 		}
@@ -456,8 +466,11 @@ func (s *Session) consumeKadPeers() {
 		select {
 		case batch := <-s.kadPeers:
 			t := batch.transfer
-			if t == nil || s.LookupTransfer(t.hash) != t || t.IsPaused() || t.IsFinished() || t.IsAborted() {
+			if t == nil || batch.generation != t.callback.generation || s.LookupTransfer(t.hash) != t || t.IsPaused() || t.IsFinished() || t.IsAborted() {
 				continue
+			}
+			for _, h := range batch.hints {
+				s.offerKadCallback(t, h, time.Now())
 			}
 			for _, ep := range batch.endpoints {
 				_ = t.AddPeer(ep, int(PeerDHT))
@@ -469,6 +482,7 @@ func (s *Session) consumeKadPeers() {
 }
 
 func (s *Session) PumpIO() {
+	s.expireKadCallbacks(time.Now())
 	s.consumeKadPeers()
 	s.acceptIncomingConnections()
 	for _, sc := range s.activeServerConnections() {
@@ -485,6 +499,7 @@ func (s *Session) PumpIO() {
 		if sc.dial != nil && !sc.pollDial(sc.SendLoginRequest) {
 			continue
 		}
+		sc.flushCallback(time.Now())
 		if err := sc.FlushOutgoing(); err != nil {
 			debugPeerf("server %s flush error: %v", sc.GetIdentifier(), err)
 		}
@@ -510,6 +525,14 @@ func (s *Session) PumpIO() {
 			}
 			continue
 		}
+		if conn.transfer == nil && conn.dial == nil && conn.MillisecondsSinceLastReceive() > Seconds(30) {
+			conn.Close(ConnectionTimeout)
+			continue
+		}
+		if conn.callbackServer != nil && !conn.callbackServer.currentLogin() {
+			conn.Close(EndOfStream)
+			continue
+		}
 		if conn.dial != nil && !conn.pollDial(conn.OnConnect) {
 			continue
 		}
@@ -532,6 +555,11 @@ func (s *Session) acceptIncomingConnections() {
 				continue
 			}
 			s.mu.Lock()
+			if len(s.connections) >= s.settings.SessionConnectionsLimit {
+				s.mu.Unlock()
+				conn.Close()
+				continue
+			}
 			s.connections = append(s.connections, NewIncomingPeerConnection(s, conn))
 			s.mu.Unlock()
 		default:

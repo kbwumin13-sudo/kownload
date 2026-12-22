@@ -51,7 +51,12 @@ func (p *PacketCombiner) Unpack(header PacketHeader, src []byte) (Serializable, 
 			return nil, err
 		}
 		defer reader.Close()
-		raw, err := io.ReadAll(reader)
+		// Bound decompression before dispatch, including compressed source replies.
+		const maxInflated = 4 << 20
+		raw, err := io.ReadAll(io.LimitReader(reader, maxInflated+1))
+		if len(raw) > maxInflated {
+			return nil, errors.New("oversized packet")
+		}
 		if err != nil {
 			return nil, err
 		}

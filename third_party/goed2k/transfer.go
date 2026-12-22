@@ -12,6 +12,8 @@ import (
 const InvalidETA int64 = -1
 
 type Transfer struct {
+	exchange                                   exchangeState
+	callback                                   callbackStats
 	emptyRounds                                int
 	serverSearches, serverReplies, kadSearches int
 	hash                                       protocol.Hash
@@ -297,7 +299,7 @@ func (t *Transfer) ResumeData() *protocol.TransferResumeData {
 		}
 	}
 	for _, peer := range t.policy.peers {
-		if peer.Endpoint.Defined() {
+		if peer.Endpoint.Defined() && peer.Connectable && peer.SourceFlag&int(PeerCallback) == 0 {
 			trd.Peers = append(trd.Peers, peer.Endpoint)
 		}
 	}
@@ -509,6 +511,7 @@ func (t *Transfer) inflightBlockReceived() map[int64]int64 {
 }
 
 func (t *Transfer) Abort(deleteFile bool) error {
+	t.callback.generation++
 	t.abort = true
 	for _, c := range t.connections {
 		if c != nil {
@@ -523,6 +526,7 @@ func (t *Transfer) Abort(deleteFile bool) error {
 }
 
 func (t *Transfer) PauseWithDisconnect() {
+	t.callback.generation++
 	t.pause = true
 	for _, c := range t.connections {
 		if c != nil {

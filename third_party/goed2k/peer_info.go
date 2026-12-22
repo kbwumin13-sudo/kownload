@@ -12,6 +12,8 @@ const (
 	PeerDHT      byte = 0x4
 	PeerResume   byte = 0x8
 	PeerLink     byte = 0x10
+	PeerExchange byte = 0x20
+	PeerCallback byte = 0x40
 )
 
 type PeerInfo struct {
@@ -45,6 +47,12 @@ func PeerSourceLabels(sourceFlag int) []string {
 	}
 	if sourceFlag&int(PeerLink) != 0 {
 		labels = append(labels, "link")
+	}
+	if sourceFlag&int(PeerExchange) != 0 {
+		labels = append(labels, "exchange")
+	}
+	if sourceFlag&int(PeerCallback) != 0 {
+		labels = append(labels, "callback")
 	}
 	if len(labels) == 0 {
 		labels = append(labels, "unknown")

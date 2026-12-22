@@ -73,7 +73,7 @@ func TestDelayedUploadSlotAndSourceCadence(t *testing.T) {
 func TestKadReplyBoundToOriginalAndStablePeer(t *testing.T) {
 	s, tr := testDownload(t)
 	ep := protocol.NewEndpoint(77, 4662)
-	s.kadPeers <- kadPeerBatch{tr, []protocol.Endpoint{ep, ep}}
+	s.kadPeers <- kadPeerBatch{transfer: tr, endpoints: []protocol.Endpoint{ep, ep}}
 	s.consumeKadPeers()
 	peer := tr.policy.Get(ep)
 	if peer == nil || tr.policy.Size() != 1 {
@@ -86,14 +86,14 @@ func TestKadReplyBoundToOriginalAndStablePeer(t *testing.T) {
 		t.Fatal("peer identity invalidated")
 	}
 	tr.pause = true
-	s.kadPeers <- kadPeerBatch{tr, []protocol.Endpoint{protocol.NewEndpoint(99, 1234)}}
+	s.kadPeers <- kadPeerBatch{transfer: tr, endpoints: []protocol.Endpoint{protocol.NewEndpoint(99, 1234)}}
 	s.consumeKadPeers()
 	if tr.policy.Size() != 13 {
 		t.Fatal("late callback after pause")
 	}
 	tr.pause = false
 	delete(s.transfers, tr.hash)
-	s.kadPeers <- kadPeerBatch{tr, []protocol.Endpoint{protocol.NewEndpoint(98, 1234)}}
+	s.kadPeers <- kadPeerBatch{transfer: tr, endpoints: []protocol.Endpoint{protocol.NewEndpoint(98, 1234)}}
 	s.consumeKadPeers()
 	if tr.policy.Size() != 13 {
 		t.Fatal("late callback after removal")

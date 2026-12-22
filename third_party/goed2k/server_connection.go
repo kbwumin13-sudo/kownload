@@ -2,12 +2,14 @@ package goed2k
 
 import (
 	"net"
+	"time"
 
 	"github.com/monkeyWie/goed2k/protocol"
 	serverproto "github.com/monkeyWie/goed2k/protocol/server"
 )
 
 type ServerConnection struct {
+	callback serverCallbacks
 	Connection
 	lastPingTime       int64
 	handshakeCompleted bool
@@ -42,6 +44,9 @@ func (s *ServerConnection) Connect() error {
 
 func (s *ServerConnection) OnServerIDChange(clientID, tcpFlags, auxPort int32) {
 	debugPeerf("server %s <- IdChange clientID=%d", s.identifier, clientID)
+	if clientID != s.clientID {
+		s.callback = serverCallbacks{}
+	}
 	s.clientID = clientID
 	s.tcpFlags = tcpFlags
 	s.auxPort = auxPort
@@ -51,11 +56,13 @@ func (s *ServerConnection) OnServerIDChange(clientID, tcpFlags, auxPort int32) {
 
 func (s *ServerConnection) OnDisconnect(ec BaseErrorCode) {
 	debugPeerf("server %s disconnect code=%d", s.identifier, ec.Code())
+	s.callback = serverCallbacks{}
 	s.handshakeCompleted = false
 	s.session.OnServerConnectionClosed(s, ec)
 }
 
 func (s *ServerConnection) SecondTick(currentSessionTime int64) {
+	s.expireCallback(time.Now(), false)
 	s.Connection.SecondTick(currentSessionTime)
 	if s.session.settings.ServerPingTimeout > 0 {
 		currentTime := CurrentTime()
@@ -141,15 +148,17 @@ func (s *ServerConnection) ProcessIncoming() error {
 			if transfer := s.session.LookupTransfer(value.Hash); transfer != nil {
 				transfer.serverReplies++
 				for _, ep := range value.Sources {
-					if !IsLowID(ep.IP()) {
+					if IsLowID(ep.IP()) {
+						s.offerCallback(transfer, ep, time.Now())
+					} else if ep.Defined() {
 						_ = transfer.AddPeer(ep, int(PeerServer))
 					}
 				}
 			}
 		case *serverproto.CallbackRequestIncoming:
-			debugPeerf("server %s <- CallbackRequestIncoming", s.identifier)
+			s.reverseCallback(value, time.Now())
 		case *serverproto.CallbackRequestFailed:
-			debugPeerf("server %s <- CallbackRequestFailed", s.identifier)
+			s.expireCallback(time.Now(), true)
 		case *serverproto.Status:
 			debugPeerf("server %s <- Status", s.identifier)
 		case *serverproto.Message:

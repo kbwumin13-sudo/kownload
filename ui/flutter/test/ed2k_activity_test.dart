@@ -24,6 +24,18 @@ void main() {
           'kadReplies': 0
         }).activityLabel,
         contains('等待 Kad'));
+    expect(stats({'callbackPending': 1}).activityLabel, contains('等待低 ID'));
+    expect(stats({'lowId': true, 'lowIdBlocked': 4}).activityLabel,
+        contains('双方'));
+    expect(stats({'lowIdBlocked': 1}).activityLabel, contains('入站'));
+    expect(
+        stats({'exchangeSources': 3, 'lowIdBlocked': 4, 'supplying': 1})
+            .activityLabel,
+        isNull);
+    expect(stats({'exchangeSources': 3}).exchangeSources, 3);
+    expect(stats({'awaitingSlot': 1, 'activePeers': 1}).activityLabel,
+        contains('等待对端放行'));
+    expect(stats({'exchangeSources': 3, 'exchangeAdded': 1}).exchangeAdded, 1);
     expect(stats({'serversReady': 1, 'kadLive': 55}).activityLabel,
         contains('查找'));
     expect(

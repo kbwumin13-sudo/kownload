@@ -3,6 +3,7 @@ package goed2k
 import "github.com/monkeyWie/goed2k/protocol"
 
 type Peer struct {
+	slot           *returnSlot
 	LastConnected  int64
 	NextConnection int64
 	FailCount      int

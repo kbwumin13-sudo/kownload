@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"path/filepath"
+	"time"
 
 	"github.com/monkeyWie/goed2k/data"
 	"github.com/monkeyWie/goed2k/internal/logx"
@@ -53,12 +54,12 @@ type MiscOptions struct {
 
 func (m MiscOptions) IntValue() int {
 	return (m.AICHVersion << ((4 * 7) + 1)) |
-		(m.UnicodeSupport << 4 * 7) |
-		(m.UDPVer << 4 * 6) |
-		(m.DataCompVer << 4 * 5) |
-		(m.SupportSecIdent << 4 * 4) |
-		(m.SourceExchange1Ver << 4 * 3) |
-		(m.ExtendedRequestsVer << 4 * 2) |
+		(m.UnicodeSupport << (4 * 7)) |
+		(m.UDPVer << (4 * 6)) |
+		(m.DataCompVer << (4 * 5)) |
+		(m.SupportSecIdent << (4 * 4)) |
+		(m.SourceExchange1Ver << (4 * 3)) |
+		(m.ExtendedRequestsVer << (4 * 2)) |
 		(m.AcceptCommentVer << 4) |
 		(m.NoViewSharedFiles << 2) |
 		(m.MultiPacket << 1) |
@@ -67,12 +68,12 @@ func (m MiscOptions) IntValue() int {
 
 func (m *MiscOptions) Assign(value int) {
 	m.AICHVersion = (value >> (4*7 + 1)) & 0x07
-	m.UnicodeSupport = (value >> 4 * 7) & 0x01
-	m.UDPVer = (value >> 4 * 6) & 0x0f
-	m.DataCompVer = (value >> 4 * 5) & 0x0f
-	m.SupportSecIdent = (value >> 4 * 4) & 0x0f
-	m.SourceExchange1Ver = (value >> 4 * 3) & 0x0f
-	m.ExtendedRequestsVer = (value >> 4 * 2) & 0x0f
+	m.UnicodeSupport = (value >> (4 * 7)) & 0x01
+	m.UDPVer = (value >> (4 * 6)) & 0x0f
+	m.DataCompVer = (value >> (4 * 5)) & 0x0f
+	m.SupportSecIdent = (value >> (4 * 4)) & 0x0f
+	m.SourceExchange1Ver = (value >> (4 * 3)) & 0x0f
+	m.ExtendedRequestsVer = (value >> (4 * 2)) & 0x0f
 	m.AcceptCommentVer = (value >> 4) & 0x0f
 	m.NoViewSharedFiles = (value >> 2) & 0x01
 	m.MultiPacket = (value >> 1) & 0x01
@@ -133,6 +134,12 @@ func NewPendingBlock(block data.PieceBlock, totalSize int64) PendingBlock {
 }
 
 type PeerConnection struct {
+	exchange        peerExchange
+	inboundSocket   bool
+	callbackServer  *ServerConnection
+	announcedLogin  *ServerConnection
+	waitingSlot     bool
+	expectedPeer    protocol.Hash
 	remoteQueueRank int
 	lastPayload     int64
 	Connection
@@ -189,6 +196,7 @@ func NewIncomingPeerConnection(session *Session, conn net.Conn) *PeerConnection 
 		uploadDone:     make([]RequestedUploadBlock, 0),
 	}
 	pc.socket = conn
+	pc.inboundSocket = true
 	if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 		pc.endpoint = protocol.EndpointFromInet(tcpAddr)
 	}
@@ -241,7 +249,7 @@ func (p *PeerConnection) SecondTick(tickIntervalMS int64) {
 	timeout := Seconds(int64(p.session.settings.PeerConnectionTimeout))
 	if p.remoteQueueRank > 0 {
 		timeout = max(timeout, Minutes(2))
-	} else if p.receivedBlock || len(p.downloadQueue) > 0 {
+	} else if p.waitingSlot || p.receivedBlock || len(p.downloadQueue) > 0 {
 		timeout = max(timeout, Seconds(30))
 	}
 	if now-p.lastReceive > timeout {
@@ -342,11 +350,20 @@ func (p *PeerConnection) IsUploadLowID() bool {
 }
 
 func (p *PeerConnection) PrepareHelloAnswer() clientproto.HelloAnswer {
+	p.announcedLogin = p.callbackServer
+	if p.announcedLogin == nil && !p.inboundSocket {
+		for _, sc := range p.session.activeServerConnections() {
+			if sc.currentLogin() && IsLowID(sc.clientID) {
+				p.announcedLogin = sc
+				break
+			}
+		}
+	}
 	const clientSoftwareAMule = 3
 	mo := MiscOptions{
 		UnicodeSupport:     1,
 		DataCompVer:        p.session.GetCompressionVersion(),
-		SourceExchange1Ver: 0,
+		SourceExchange1Ver: 3,
 		NoViewSharedFiles:  1,
 	}
 	var mo2 MiscOptions2
@@ -355,7 +372,7 @@ func (p *PeerConnection) PrepareHelloAnswer() clientproto.HelloAnswer {
 	mo2.SetSourceExt2()
 	return clientproto.HelloAnswer{
 		Hash:  p.session.GetUserAgent(),
-		Point: protocol.NewEndpoint(p.session.GetClientID(), p.session.GetListenPort()),
+		Point: protocol.NewEndpoint(p.advertisedID(), p.session.GetListenPort()),
 		Properties: protocol.TagList{
 			protocol.NewStringTag(0x01, p.session.GetClientName()),
 			protocol.NewStringTag(0x55, p.session.GetModName()),
@@ -365,7 +382,7 @@ func (p *PeerConnection) PrepareHelloAnswer() clientproto.HelloAnswer {
 			protocol.NewUInt32Tag(0xFA, uint32(mo.IntValue())),
 			protocol.NewUInt32Tag(0xFE, uint32(mo2.Value)),
 		},
-		ServerPoint: protocol.Endpoint{},
+		ServerPoint: p.advertisedServer(),
 	}
 }
 
@@ -473,6 +490,13 @@ func (p *PeerConnection) SendHashSetAnswer(transfer *Transfer) {
 }
 
 func (p *PeerConnection) SendStartUpload(hash protocol.Hash) {
+	if p.waitingSlot {
+		return
+	}
+	p.waitingSlot = true
+	if p.announcedLogin != nil && p.transfer != nil && p.peerInfo != nil && !p.remoteHash.IsZero() {
+		p.peerInfo.slot = &returnSlot{p.announcedLogin, p.announcedLogin.clientID, p.transfer.callback.generation, p.remoteHash, time.Now().Add(30 * time.Minute)}
+	}
 	debugPeerf("peer %s -> StartUpload", p.endpoint.String())
 	packet := clientproto.StartUpload{Hash: hash}
 	if raw, err := p.combiner.Pack("client.StartUpload", &packet); err == nil {
@@ -650,10 +674,16 @@ func (p *PeerConnection) HandleHelloAnswer(value *clientproto.HelloAnswer) {
 	if value == nil {
 		return
 	}
+	if !p.expectedPeer.IsZero() && p.expectedPeer != value.Hash {
+		p.Close(HashMismatch)
+		return
+	}
 	p.remoteHash = value.Hash
 	p.friendSlot = p.session.IsFriendSlot(value.Hash)
-	if value.Point.Defined() {
-		p.endpoint.AssignEndpoint(value.Point)
+	p.readCapabilities(value)
+	if p.callbackServer != nil && p.transfer != nil && p.peerInfo != nil && p.peerInfo.slot != nil {
+		p.peerInfo.slot = nil
+		p.transfer.callback.matched++
 	}
 	debugPeerf("peer %s <- HelloAnswer", p.endpoint.String())
 	if p.transfer != nil {
@@ -670,20 +700,26 @@ func (p *PeerConnection) HandleClientHello(value *clientproto.Hello) {
 	if value == nil {
 		return
 	}
+	if !p.expectedPeer.IsZero() && p.expectedPeer != value.Hash {
+		p.Close(HashMismatch)
+		return
+	}
 	p.remoteHash = value.Hash
 	p.friendSlot = p.session.IsFriendSlot(value.Hash)
-	if value.Point.Defined() {
-		p.endpoint.AssignEndpoint(value.Point)
-	}
+	p.readCapabilities(&value.HelloAnswer)
 	debugPeerf("peer %s <- Hello", p.endpoint.String())
 	answer := p.PrepareHelloAnswer()
 	if raw, err := p.combiner.Pack("client.HelloAnswer", &answer); err == nil {
 		p.QueuePacket(raw)
 	}
+	p.matchCallback(value)
 }
 
 func (p *PeerConnection) attachTransferByHash(hash protocol.Hash) *Transfer {
-	if p.transfer != nil && p.transfer.GetHash().Equal(hash) {
+	if p.transfer != nil {
+		if p.transfer.GetHash() != hash {
+			return nil
+		}
 		return p.transfer
 	}
 	transfer := p.session.LookupTransfer(hash)
@@ -824,7 +860,13 @@ func (p *PeerConnection) HandleClientRequestParts64(value *clientproto.RequestPa
 func (p *PeerConnection) HandleFileAnswer(value *clientproto.FileAnswer) {
 	debugPeerf("peer %s <- FileAnswer", p.endpoint.String())
 	if p.transfer != nil && value.Hash.Equal(p.transfer.GetHash()) {
-		p.SendFileStatusRequest(p.transfer.GetHash())
+		if p.transfer.Size() < PieceSize {
+			p.transfer.SetHashSet(value.Hash, []protocol.Hash{value.Hash})
+			p.SendStartUpload(value.Hash)
+		} else {
+			p.SendFileStatusRequest(p.transfer.GetHash())
+		}
+		p.requestSources(time.Now())
 	} else {
 		p.Close(NoTransfer)
 	}
@@ -858,10 +900,15 @@ func (p *PeerConnection) ProcessIncoming() error {
 	for i, header := range headers {
 		packet, err := p.combiner.Unpack(header, bodies[i])
 		if err != nil {
+			if (header.Protocol == protocol.EMuleProt || header.Protocol == protocol.PackedProt) && header.Packet >= clientproto.RequestSources && header.Packet <= clientproto.AnswerSources2 {
+				continue
+			}
 			debugPeerf("peer %s unpack error header=%s body=%d err=%v", p.endpoint.String(), header.String(), len(bodies[i]), err)
 			return err
 		}
 		switch value := packet.(type) {
+		case *clientproto.Exchange:
+			p.handleExchange(value, time.Now())
 		case *clientproto.HelloAnswer:
 			p.HandleHelloAnswer(value)
 		case *clientproto.Hello:
@@ -892,6 +939,10 @@ func (p *PeerConnection) ProcessIncoming() error {
 				}
 			}
 		case *clientproto.AcceptUpload:
+			p.waitingSlot = false
+			if p.peerInfo != nil {
+				p.peerInfo.slot = nil
+			}
 			p.remoteQueueRank = 0
 			debugPeerf("peer %s <- AcceptUpload", p.endpoint.String())
 			p.RequestBlocks()

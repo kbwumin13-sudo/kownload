@@ -29,6 +29,9 @@ const (
 
 func NewPacketCombiner() protocol.PacketCombiner {
 	pc := protocol.NewPacketCombiner()
+	for op, name := range map[byte]string{RequestSources: "client.RequestSources", AnswerSources: "client.AnswerSources", RequestSources2: "client.RequestSources2", AnswerSources2: "client.AnswerSources2"} {
+		pc.Register(protocol.PK(protocol.EMuleProt, op), name, func() protocol.Serializable { return &Exchange{Opcode: op} })
+	}
 	pc.SetServiceSizer(func(header protocol.PacketHeader) int {
 		switch header.Key() {
 		case protocol.PK(protocol.EdonkeyProt, opSendingPart32):

@@ -2,12 +2,15 @@ package server
 
 import (
 	"bytes"
+	"errors"
 
 	"github.com/monkeyWie/goed2k/protocol"
 )
 
 type CallbackRequestIncoming struct {
-	Point protocol.Endpoint
+	Point   protocol.Endpoint
+	Options byte
+	Hash    protocol.Hash
 }
 
 func (c *CallbackRequestIncoming) Get(src *bytes.Reader) error {
@@ -16,11 +19,31 @@ func (c *CallbackRequestIncoming) Get(src *bytes.Reader) error {
 		return err
 	}
 	c.Point = ep
-	return nil
+	if src.Len() == 0 {
+		return nil
+	}
+	if src.Len() != 17 {
+		return errors.New("invalid callback length")
+	}
+	c.Options, _ = src.ReadByte()
+	c.Hash, err = protocol.ReadHash(src)
+	return err
 }
 
 func (c CallbackRequestIncoming) Put(dst *bytes.Buffer) error {
-	return protocol.WriteEndpoint(dst, c.Point)
+	if err := protocol.WriteEndpoint(dst, c.Point); err != nil {
+		return err
+	}
+	if c.BytesCount() == 6 {
+		return nil
+	}
+	dst.WriteByte(c.Options)
+	return protocol.WriteHash(dst, c.Hash)
 }
 
-func (c CallbackRequestIncoming) BytesCount() int { return 6 }
+func (c CallbackRequestIncoming) BytesCount() int {
+	if c.Options != 0 || !c.Hash.IsZero() {
+		return 23
+	}
+	return 6
+}

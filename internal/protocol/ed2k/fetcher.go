@@ -243,8 +243,18 @@ func (f *Fetcher) Stats() any {
 	status := handle.GetStatus()
 	d := handle.Discovery()
 	return &ped2k.Stats{
-		Protocol: "ed2k", Paused: status.Paused,
-		ServersKnown: d.ServersKnown, ServersReady: d.ServersReady, LowID: d.LowID,
+		Protocol: "ed2k", Paused: status.Paused, KadCallbacks: d.KadCallbacks,
+		ExchangeAdded: d.ExchangeAdded, AwaitingSlot: d.AwaitingSlot,
+		ExchangeRequests: d.ExchangeRequests,
+		ExchangeReplies:  d.ExchangeReplies,
+		ExchangeSources:  d.ExchangeSources,
+		LowIDOffers:      d.LowIDOffers,
+		LowIDBlocked:     d.LowIDBlocked,
+		CallbackRequests: d.CallbackRequests,
+		CallbackMatched:  d.CallbackMatched,
+		CallbackFailed:   d.CallbackFailed,
+		CallbackPending:  d.CallbackPending,
+		ServersKnown:     d.ServersKnown, ServersReady: d.ServersReady, LowID: d.LowID,
 		KadReplies: d.KadReplies, KadKnown: d.KadKnown, KadLive: d.KadLive, KadSearches: d.KadSearches,
 		ServerSearches: d.ServerSearches, ServerReplies: d.ServerReplies,
 		ServerSources: d.ServerSources, KadSources: d.KadSources, LinkSources: d.LinkSources,

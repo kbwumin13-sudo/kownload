@@ -1017,12 +1017,25 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
         if (e.serverReplies != null)
           row('服务响应',
               '已收到 ${e.serverReplies} 次回复 · 已请求 ${e.serverSearches ?? 0} 次'),
+        if (e.exchangeRequests != null)
+          row('来源交换',
+              '请求 ${e.exchangeRequests} 次 · 回复 ${e.exchangeReplies ?? 0} 次 · 发现 ${e.exchangeSources ?? 0} 个来源（新增 ${e.exchangeAdded ?? 0}）'),
+        if ((e.lowIdOffers ?? 0) > 0 || (e.callbackRequests ?? 0) > 0)
+          row('低 ID 回调',
+              '发起 ${e.callbackRequests ?? 0} 次（含 Kad ${e.kadCallbacks ?? 0} 次）· 等待 ${e.callbackPending ?? 0} · 已回连 ${e.callbackMatched ?? 0} · 超时或失败 ${e.callbackFailed ?? 0}'),
         if (e.linkSources != null)
           row('来源途径',
               '服务器 ${e.serverSources} · Kad ${e.kadSources} · 链接 ${e.linkSources}（可能重复）'),
         row('数据量',
             '已接收 ${Util.fmtByte(e.totalReceived)} · 完整块 ${Util.fmtByte(e.totalDone)}'),
-        if (e.totalPeers == 0) row('提示', '服务器在线也可能暂时没有文件来源，可保留任务等待，或核对链接和网络。'),
+        if ((e.lowIdBlocked ?? 0) > 0 && (e.supplying ?? 0) == 0)
+          row(
+              '提示',
+              e.lowId
+                  ? '部分来源和本机都处于低 ID，无法通过对应服务器回连。可检查入站端口，其他来源仍在查找。'
+                  : '部分来源需要回连，本机尚未确认可接受入站连接。仍会查找其他来源。')
+        else if (e.totalPeers == 0)
+          row('提示', '服务器在线也可能暂时没有文件来源，可保留任务等待，或核对链接和网络。'),
       ]);
     }
     if (s.bt case final bt?) {

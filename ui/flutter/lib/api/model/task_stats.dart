@@ -357,6 +357,18 @@ class MediaTaskStats {
 class Ed2kTaskStats {
   final String state;
   final int totalPeers, activePeers, totalReceived, totalDone;
+  final int? exchangeAdded,
+      awaitingSlot,
+      exchangeRequests,
+      exchangeReplies,
+      exchangeSources,
+      lowIdOffers,
+      lowIdBlocked,
+      callbackRequests,
+      callbackMatched,
+      callbackFailed,
+      callbackPending,
+      kadCallbacks;
   final int? serversReady,
       serversKnown,
       kadLive,
@@ -381,6 +393,18 @@ class Ed2kTaskStats {
         activePeers = TaskStats._int(m['activePeers']) ?? 0,
         totalReceived = TaskStats._int(m['totalReceived']) ?? 0,
         totalDone = TaskStats._int(m['totalDone']) ?? 0,
+        exchangeAdded = TaskStats._int(m['exchangeAdded']),
+        awaitingSlot = TaskStats._int(m['awaitingSlot']),
+        exchangeRequests = TaskStats._int(m['exchangeRequests']),
+        exchangeReplies = TaskStats._int(m['exchangeReplies']),
+        exchangeSources = TaskStats._int(m['exchangeSources']),
+        lowIdOffers = TaskStats._int(m['lowIdOffers']),
+        lowIdBlocked = TaskStats._int(m['lowIdBlocked']),
+        callbackRequests = TaskStats._int(m['callbackRequests']),
+        callbackMatched = TaskStats._int(m['callbackMatched']),
+        callbackFailed = TaskStats._int(m['callbackFailed']),
+        callbackPending = TaskStats._int(m['callbackPending']),
+        kadCallbacks = TaskStats._int(m['kadCallbacks']),
         serversReady = TaskStats._int(m['serversReady']),
         serversKnown = TaskStats._int(m['serversKnown']),
         kadLive = TaskStats._int(m['kadLive']),
@@ -403,7 +427,11 @@ class Ed2kTaskStats {
       return null;
     if ((queued ?? 0) > 0 && queued == activePeers)
       return (bestRank ?? 0) > 0 ? '对端排队 · 第 $bestRank 位' : '等待对端放行';
+    if ((callbackPending ?? 0) > 0 && activePeers == 0) return '等待低 ID 来源回连';
+    if ((awaitingSlot ?? 0) > 0) return '已确认文件，等待对端放行';
     if (activePeers > 0) return '已连接，等待供数';
+    if (totalPeers == 0 && (lowIdBlocked ?? 0) > 0)
+      return lowId ? '双方均为低 ID，继续搜源' : '入站能力未确认，继续搜源';
     if ((dialing ?? 0) > 0) return '正在连接来源';
     if (totalPeers > 0) return '已发现来源，等待重连';
     if (serversReady == 0 && kadReplies == 0 && (kadSearches ?? 0) > 0)
