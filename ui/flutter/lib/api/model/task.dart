@@ -33,6 +33,8 @@ class Task {
   @JsonKey(includeFromJson: false, includeToJson: false)
   bool sourceFrozen = false;
   @JsonKey(includeFromJson: false, includeToJson: false)
+  bool managedQB = false;
+  @JsonKey(includeFromJson: false, includeToJson: false)
   HttpCompletionProjection? completionView;
   @JsonKey(includeFromJson: false, includeToJson: false)
   ({String dataset, String batch, int count})? driveGroup;
@@ -65,6 +67,7 @@ class Task {
         ? (_$TaskFromJson({...json, 'protocol': null})
           ..protocol = Protocol.netdisk)
         : _$TaskFromJson(json);
+    task.managedQB = task.protocol == Protocol.bt && json['qb'] is Map;
     final group = json['driveGroup'];
     final extra = task.meta.req.extra;
     if (task.protocol == Protocol.netdisk &&

@@ -54,17 +54,17 @@ func TestLastSourceBoundedRetry(t *testing.T) {
 	}
 	p := PeerInfo{Source: PeerSourceTracker}
 	tor.conns[peer] = struct{}{}
-	tor.retryLastSource(p)
+	tor.retryProductiveSource(p, 1)
 	delete(tor.conns, peer)
 	if tor.lastSourceRetry != nil {
 		t.Fatal("another peer is active")
 	}
-	tor.retryLastSource(p)
+	tor.retryProductiveSource(p, 1)
 	first := tor.lastSourceRetry
 	if first == nil {
 		t.Fatal("missing retry for drained swarm")
 	}
-	tor.retryLastSource(p)
+	tor.retryProductiveSource(p, 1)
 	if tor.lastSourceRetry != first {
 		t.Fatal("duplicate timer")
 	}
@@ -75,11 +75,21 @@ func TestLastSourceBoundedRetry(t *testing.T) {
 	tor.dataDownloadDisallowed.Clear()
 	tor.updateAllPiecePriorities("test")
 	tor.lastSourceRetryAt = time.Now()
-	tor.retryLastSource(p)
+	tor.retryProductiveSource(p, 1)
 	if tor.lastSourceRetry != nil {
 		t.Fatal("retry during cooldown")
 	}
+	tor.retryProductiveSource(p, 512<<10)
+	if tor.lastSourceRetry == nil {
+		t.Fatal("a second productive disconnect was lost")
+	}
+	tor.cancelLastSourceRetry()
 	tor.lastSourceRetryAt = time.Time{}
+	tor.retryProductiveSource(p, 512<<10)
+	if tor.lastSourceRetry == nil {
+		t.Fatal("missing quick retry")
+	}
+	tor.cancelLastSourceRetry()
 	private := true
 	tor.info.Private = &private
 	if tor.canRetryLastSource(p) {

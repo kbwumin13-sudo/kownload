@@ -14,6 +14,7 @@ import (
 	"github.com/GopeedLab/gopeed/internal/protocol/http"
 	"github.com/GopeedLab/gopeed/internal/protocol/media"
 	"github.com/GopeedLab/gopeed/internal/protocol/netdisk"
+	"github.com/GopeedLab/gopeed/internal/protocol/qbtrial"
 	"github.com/GopeedLab/gopeed/pkg/base"
 	"github.com/GopeedLab/gopeed/pkg/util"
 	gonanoid "github.com/matoous/go-nanoid/v2"
@@ -34,6 +35,7 @@ type TaskCompletionRef struct {
 }
 
 type Task struct {
+	QB                *qbtrial.Reservation `json:"qb,omitempty"`
 	PathFreeze        *TaskPathFreeze      `json:"pathFreeze,omitempty"`
 	MCPWrite          *MCPTaskState        `json:"mcpWrite,omitempty"`
 	Completion        *TaskCompletionRef   `json:"completion,omitempty"`
@@ -152,6 +154,7 @@ func (t *Task) MarshalJSON() ([]byte, error) {
 	defer t.dataLock.RUnlock()
 	// An explicit view avoids copying mutexes and preserves the public JSON shape.
 	return json.Marshal(struct {
+		QB                *qbtrial.Reservation `json:"qb,omitempty"`
 		ID                string               `json:"id"`
 		Protocol          string               `json:"protocol"`
 		Meta              *fetcher.FetcherMeta `json:"meta"`
@@ -168,7 +171,7 @@ func (t *Task) MarshalJSON() ([]byte, error) {
 		Completion        *TaskCompletionRef   `json:"completion,omitempty"`
 		MCPWrite          *MCPTaskState        `json:"mcpWrite,omitempty"`
 		PathFreeze        *TaskPathFreeze      `json:"pathFreeze,omitempty"`
-	}{t.ID, t.Protocol, t.Meta, t.Status, t.Uploading, t.Progress,
+	}{t.QB, t.ID, t.Protocol, t.Meta, t.Status, t.Uploading, t.Progress,
 		t.IsCreated, t.CreatedAt, t.UpdatedAt, t.nameLocked(), t.Handoff, t.CreationOperation, t.Recovery, t.Completion, t.MCPWrite, t.PathFreeze})
 }
 

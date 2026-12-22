@@ -158,6 +158,20 @@ func (t *Torrent) collapsedDHT(family int) bool {
 	return r.repeated && !r.diverse && t.dhtCandidates == 0 && !t.haveInfo() && t.needsDHTLookup()
 }
 
+// A diverse routing table can still return no peers. Spend the same two
+// read-only retries earlier only while an active magnet is completely empty.
+func (t *Torrent) coldRetryDelay(i int, delay time.Duration) time.Duration {
+	if i >= 2 {
+		return delay
+	}
+	t.cl.lock()
+	defer t.cl.unlock()
+	if !t.haveInfo() && t.dhtCandidates == 0 && len(t.conns) == 0 && t.needsDHTLookup() {
+		return min(delay, time.Duration(2+4*i)*time.Second)
+	}
+	return delay
+}
+
 // Share one recovery across simultaneous cold magnets on the same socket.
 func (t *Torrent) claimDHTRefresh(family int, now time.Time) bool {
 	cl := t.cl
@@ -207,7 +221,7 @@ func (t *Torrent) waitDHTRound(s DhtServer, done <-chan struct{}, interval time.
 					}()
 				}
 			}
-			timer := time.NewTimer(delay)
+			timer := time.NewTimer(t.coldRetryDelay(i, delay))
 			select {
 			case <-t.closed.Done():
 				timer.Stop()

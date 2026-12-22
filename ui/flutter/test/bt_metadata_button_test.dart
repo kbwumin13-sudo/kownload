@@ -40,7 +40,7 @@ void main() {
       bodies.add(await request
           .fold<List<int>>([], (bytes, part) => bytes..addAll(part)));
       request.response.headers.contentType = ContentType.json;
-      request.response.write(jsonEncode({'code': 0}));
+      request.response.write(jsonEncode({'code': 0, if (request.uri.path.endsWith('/public-qb')) 'data': 'external'}));
       await request.response.close();
     });
     api.init('unix', path, 'test',
@@ -55,6 +55,18 @@ void main() {
   tearDownAll(() async {
     await server.close(force: true);
     await root.delete(recursive: true);
+  });
+  test('only submit a single explicitly confirmed hash to the local socket', () async {
+    const url = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567';
+    expect(api.isPublicQBInput('$url&dn=Linux'), isTrue);
+    for (final suffix in ['&tr=http://example.test', '&xt=extra', '&x.pe=a', '\n$url']) {
+      expect(api.isPublicQBInput('$url$suffix'), isFalse);
+    }
+    final id = await api.createPublicQB(api.activeLocalSnapshot!, url, root.path);
+    expect(id, 'external');
+    expect(requests.single, 'POST /api/v1/bt/public-qb application/json');
+    expect(confirmations.single, 'direct-qb');
+    expect(jsonDecode(utf8.decode(bodies.single)), {'url': url, 'path': root.path});
   });
   testWidgets('cancel or supply one binary torrent to its original task',
       (t) async {

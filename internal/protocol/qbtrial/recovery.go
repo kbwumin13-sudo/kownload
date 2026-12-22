@@ -1,5 +1,3 @@
-//go:build qbtrial
-
 package qbtrial
 
 import (
@@ -12,14 +10,15 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-// Only the single-file benchmark may rebuild an engine job. One attempt
-// per task. Never discard files, change the save path or skip hash checks.
+// Rebuild a single-file transfer at most twice per session. Require
+// fresh payload between attempts. Never discard files, change the save path or skip hash checks.
 type recovery struct {
-	high      int64
-	changed   time.Time
-	attempted bool
-	stopping  time.Time
-	reloading time.Time
+	high        int64
+	changed     time.Time
+	attempts    int
+	lastAttempt int64
+	stopping    time.Time
+	reloading   time.Time
 }
 
 func (r *recovery) due(j *job, now time.Time) bool {
@@ -28,11 +27,11 @@ func (r *recovery) due(j *job, now time.Time) bool {
 		r.changed = now
 		return false
 	}
-	if r.attempted || r.high < 512<<10 || j.Completed != r.high || j.Remaining <= 0 ||
+	if r.attempts >= 2 || r.high-r.lastAttempt < 512<<10 || j.Completed != r.high || j.Remaining <= 0 ||
 		(j.State != "downloading" && j.State != "stalledDL" && j.State != "forcedDL") || j.Seeds+j.Leech > 1 || j.UploadRate > 0 {
 		return false
 	}
-	delay := 6 * time.Second
+	delay := 2 * time.Second
 	if j.Seeds+j.Leech == 1 {
 		delay = 23 * time.Second
 	}
@@ -43,7 +42,7 @@ func (f *Fetcher) recover(ctx context.Context, j *job, now time.Time) error {
 	r := &f.recovery
 	if !r.reloading.IsZero() {
 		if now.Sub(r.reloading) > 12*time.Second {
-			return errors.New("qB trial reload timeout")
+			return errors.New("qBittorrent reload timeout")
 		}
 		if j.State == "stoppedDL" {
 			if err := f.s.action(ctx, "start", nil); err != nil {
@@ -78,10 +77,10 @@ func (f *Fetcher) recover(ctx context.Context, j *job, now time.Time) error {
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
-			return errors.New("qB trial could not release old job")
+			return errors.New("qBittorrent could not release old job")
 		}
 		if now.Sub(r.stopping) > 8*time.Second {
-			return errors.New("qB trial recovery stop not acknowledged")
+			return errors.New("qBittorrent recovery stop not acknowledged")
 		}
 		return nil
 	}
@@ -96,14 +95,15 @@ func (f *Fetcher) recover(ctx context.Context, j *job, now time.Time) error {
 			f.sourceBytes = validatedExport(f.meta.Req.URL, data)
 		}
 		if len(f.sourceBytes) == 0 {
-			r.attempted = true
+			r.attempts = 2
 			return nil
 		}
 	}
 	if err := f.s.action(ctx, "stop", nil); err != nil {
 		return err
 	}
-	r.attempted = true
+	r.attempts++
+	r.lastAttempt = r.high
 	r.stopping = now
 	return nil
 }

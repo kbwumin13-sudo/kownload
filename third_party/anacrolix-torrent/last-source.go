@@ -12,23 +12,45 @@ func (t *Torrent) canRetryLastSource(p PeerInfo) bool {
 		(!t.isPrivate() || p.Source == PeerSourceTracker && len(t.announceList) == 1 && len(t.announceList[0]) == 1)
 }
 
-func (t *Torrent) retryLastSource(p PeerInfo) {
-	if t.lastSourceRetry != nil || !t.canRetryLastSource(p) || time.Since(t.lastSourceRetryAt) < retryCooldown {
+// A brief reconnect is worth trying for a proven supplier. Keep a second,
+// delayed chance if the peer was still offline. A second productive loss
+// during cooldown must not be forgotten until the next tracker announce.
+func (t *Torrent) retryProductiveSource(p PeerInfo, useful int64) {
+	if t.lastSourceRetry != nil || !t.canRetryLastSource(p) {
 		return
 	}
+	remaining := retryCooldown - time.Since(t.lastSourceRetryAt)
+	if useful < 512<<10 {
+		if remaining <= 0 {
+			t.scheduleSourceRetry(p, 3*time.Second, false)
+		}
+		return
+	}
+	if remaining > 0 {
+		t.scheduleSourceRetry(p, max(remaining, time.Second), false)
+		return
+	}
+	t.scheduleSourceRetry(p, 750*time.Millisecond, true)
+}
+
+func (t *Torrent) scheduleSourceRetry(p PeerInfo, delay time.Duration, fallback bool) {
 	var timer *time.Timer
-	timer = time.AfterFunc(3*time.Second, func() {
+	generation := t.trackerGeneration
+	timer = time.AfterFunc(delay, func() {
 		t.cl.lock()
 		defer t.cl.unlock()
 		if timer != t.lastSourceRetry {
 			return
 		}
 		t.lastSourceRetry = nil
-		if !t.canRetryLastSource(p) {
+		if generation != t.trackerGeneration || !t.canRetryLastSource(p) {
 			return
 		}
 		t.lastSourceRetryAt = time.Now()
 		t.addPeers([]PeerInfo{p})
+		if fallback {
+			t.scheduleSourceRetry(p, 3*time.Second, false)
+		}
 	})
 	t.lastSourceRetry = timer
 }

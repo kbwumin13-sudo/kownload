@@ -1063,7 +1063,7 @@ func (cl *Client) outgoingConnection(
 	opts.t.runHandshookConnLoggingErr(c)
 	if generation == opts.t.trackerGeneration && c.retryable &&
 		c._stats.BytesReadUsefulData.Int64() > 0 && c._stats.PiecesDirtiedBad.Int64() == 0 {
-		opts.t.retryLastSource(opts.peerInfo)
+		opts.t.retryProductiveSource(opts.peerInfo, c._stats.BytesReadUsefulData.Int64())
 	}
 }
 

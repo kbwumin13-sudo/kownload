@@ -1,13 +1,11 @@
-//go:build qbtrial
-
 package qbtrial
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+
 	"errors"
-	"fmt"
+
 	"net/url"
 	"os"
 	"path"
@@ -27,30 +25,41 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-// The benchmark uses the desktop task API with memory storage, one fresh
-// profile per task. Never adopt an existing engine or its resume records.
+// Each manager owns a single task. Desktop restores require the original
+// reservation. Test builds may instead use a disposable harness session.
 type FetcherManager struct {
 	bt.FetcherManager
-	mu    sync.Mutex
-	owner *Fetcher
+	mu      sync.Mutex
+	owner   *Fetcher
+	managed *Reservation
 }
 
 func (m *FetcherManager) Build() fetcher.Fetcher {
-	return &Fetcher{manager: m, meta: &fetcher.FetcherMeta{}, closed: make(chan struct{})}
+	return &Fetcher{manager: m, meta: &fetcher.FetcherMeta{}, closed: make(chan struct{}), wake: make(chan struct{}, 1)}
 }
 
 func (m *FetcherManager) Store(f fetcher.Fetcher) (any, error) {
-	if _, ok := f.(*Fetcher); !ok {
+	job, ok := f.(*Fetcher)
+	if !ok || job.manager != m {
 		return nil, errScope
 	}
-	return struct{}{}, nil
+	if m.managed == nil {
+		return &checkpoint{}, nil
+	}
+	job.op.Lock()
+	defer job.op.Unlock()
+	return &checkpoint{Info: job.cachedInfo, Progress: slices.Clone(job.progress)}, nil
 }
 
 func (m *FetcherManager) Restore() (any, func(*fetcher.FetcherMeta, any) fetcher.Fetcher) {
-	return &struct{}{}, func(meta *fetcher.FetcherMeta, _ any) fetcher.Fetcher {
+	return &checkpoint{}, func(meta *fetcher.FetcherMeta, saved any) fetcher.Fetcher {
 		f := m.Build().(*Fetcher)
 		f.meta = meta
-		f.foreign = true
+		f.foreign = m.managed == nil
+		if prior, ok := saved.(*checkpoint); ok && prior != nil && !f.foreign {
+			f.cachedInfo = prior.Info
+			f.progress = slices.Clone(prior.Progress)
+		}
 		return f
 	}
 }
@@ -67,6 +76,7 @@ func (m *FetcherManager) Close() error {
 
 type Fetcher struct {
 	sourceBytes []byte
+	cachedInfo  []byte
 	recovery    recovery
 	manager     *FetcherManager
 	op          sync.Mutex
@@ -75,11 +85,13 @@ type Fetcher struct {
 	s           *session
 	started     bool
 	closed      chan struct{}
+	wake        chan struct{}
 	cancelMu    sync.Mutex
 	cancel      context.CancelFunc
 	stats       model.Stats
 	progress    fetcher.Progress
 	files       []member
+	lastList    time.Time
 }
 
 var _ fetcher.Fetcher = (*Fetcher)(nil)
@@ -125,11 +137,19 @@ func (f *Fetcher) ResolveContext(parent context.Context, req *base.Request, opts
 
 func (f *Fetcher) PrepareContext(ctx context.Context, req *base.Request, opts *base.Options) error {
 	f.op.Lock()
-	defer f.op.Unlock()
-	if f.foreign || f.s == nil || f.meta.Res == nil || req == nil || opts == nil || req.URL != f.meta.Req.URL || opts.Path != f.s.Root {
+	ready := f.s != nil && f.stats.MetadataReady
+	allowed := !f.foreign && req != nil && opts != nil && f.meta.Req != nil && f.meta.Req.URL == req.URL && f.meta.Opts != nil && f.meta.Opts.Path == opts.Path
+	f.op.Unlock()
+	if !allowed {
 		return errScope
 	}
-	return ctx.Err()
+	if ready {
+		return ctx.Err()
+	}
+	if f.manager.managed == nil {
+		return errScope
+	}
+	return f.ResolveTask(ctx, req, opts)
 }
 
 func source(uri string) (string, []byte, error) {
@@ -188,17 +208,36 @@ func (f *Fetcher) acquire(ctx context.Context, req *base.Request, opts *base.Opt
 		return f.s.action(ctx, "start", nil)
 	}
 	f.manager.mu.Lock()
-	if f.manager.owner != nil {
+	if f.manager.owner != nil && f.manager.owner != f {
 		f.manager.mu.Unlock()
 		return errScope
 	}
 	f.manager.owner = f
 	f.manager.mu.Unlock()
-	s, err := openSession()
+	var s *session
+	var err error
+	if reservation := f.manager.managed; reservation != nil {
+		if err = reservation.Check(req.URL, opts.Path); err != nil {
+			return err
+		}
+		s, err = reservation.launch(ctx)
+		if err == nil {
+			s.Input = fingerprint(req.URL)
+		}
+	} else {
+		s, err = openSession()
+	}
 	if err != nil {
 		return err
 	}
-	if opts.Path != s.Root || fmt.Sprintf("%x", sha256.Sum256([]byte(req.URL))) != s.Input {
+	accepted := false
+	defer func() {
+		if !accepted && s.terminate != nil {
+			s.terminate()
+			f.s = nil
+		}
+	}()
+	if opts.Path != s.Root || fingerprint(req.URL) != s.Input {
 		return errScope
 	}
 	hash, data, err := source(req.URL)
@@ -211,35 +250,37 @@ func (f *Fetcher) acquire(ctx context.Context, req *base.Request, opts *base.Opt
 	// The empty engine is ours even if the add response is lost to
 	// cancellation. Close can then retire the scoped job without its files.
 	f.s = s
+	f.stats = model.Stats{}
+	if f.manager.managed != nil && len(f.cachedInfo) > 0 {
+		data = validatedExport(req.URL, f.cachedInfo)
+	}
 	if err = s.add(ctx, req.URL, data); err != nil {
 		return err
 	}
 	if s.Recover {
 		f.sourceBytes = data
 	}
+	accepted = true
 	f.meta = &fetcher.FetcherMeta{Req: req, Opts: opts}
 	return nil
 }
 
-func (f *Fetcher) ResolveTask(parent context.Context, req *base.Request, opts *base.Options) error {
+func (f *Fetcher) ResolveTask(parent context.Context, req *base.Request, opts *base.Options) (retErr error) {
+	defer func() {
+		if retErr != nil {
+			f.releaseEngine()
+		}
+	}()
 	ctx, cancel := context.WithCancel(parent)
 	f.cancelMu.Lock()
 	f.cancel = cancel
 	f.cancelMu.Unlock()
 	defer func() { cancel(); f.cancelMu.Lock(); f.cancel = nil; f.cancelMu.Unlock() }()
-	f.op.Lock()
-	select {
-	case <-f.closed:
-		f.op.Unlock()
-		return context.Canceled
-	default:
-	}
-	err := f.acquire(ctx, req, opts)
-	f.op.Unlock()
+	err := f.acquireForRun(ctx, req, opts)
 	if err != nil {
 		return err
 	}
-	tick := time.NewTicker(100 * time.Millisecond)
+	tick := time.NewTicker(300 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
@@ -250,6 +291,10 @@ func (f *Fetcher) ResolveTask(parent context.Context, req *base.Request, opts *b
 		case <-tick.C:
 		}
 		f.op.Lock()
+		if f.s == nil || ctx.Err() != nil {
+			f.op.Unlock()
+			return context.Canceled
+		}
 		j, err := f.s.current(ctx)
 		if err == nil && j != nil {
 			f.updatePeers(j)
@@ -260,7 +305,12 @@ func (f *Fetcher) ResolveTask(parent context.Context, req *base.Request, opts *b
 					var files []member
 					files, err = f.s.files(ctx)
 					if err == nil && len(files) > 0 {
-						err = f.publish(files, j.Total)
+						if f.manager.managed != nil {
+							err = f.verifyManaged(ctx)
+						}
+						if err == nil {
+							err = f.publish(files, j.Total)
+						}
 						f.op.Unlock()
 						return err
 					}
@@ -300,6 +350,16 @@ func (f *Fetcher) publish(files []member, total int64) error {
 	if sum != total {
 		return errScope
 	}
+	if f.manager.managed != nil && len(f.meta.Opts.SelectFiles) > 0 {
+		if len(f.meta.Opts.SelectFiles) != len(files) {
+			return errScope
+		}
+		for i, sel := range f.meta.Opts.SelectFiles {
+			if i != sel {
+				return errScope
+			}
+		}
+	}
 	f.meta.Opts.InitSelectFiles(len(files))
 	for _, i := range f.meta.Opts.SelectFiles {
 		if i < 0 || i >= len(files) {
@@ -314,7 +374,12 @@ func (f *Fetcher) publish(files []member, total int64) error {
 	return nil
 }
 
-func (f *Fetcher) Start() error {
+func (f *Fetcher) Start() (retErr error) {
+	defer func() {
+		if retErr != nil {
+			f.releaseEngine()
+		}
+	}()
 	f.op.Lock()
 	defer f.op.Unlock()
 	select {
@@ -327,7 +392,7 @@ func (f *Fetcher) Start() error {
 	}
 	var skip []string
 	for i := range f.files {
-		if !slices.Contains(f.meta.Opts.SelectFiles, i) {
+		if f.manager.managed == nil && !slices.Contains(f.meta.Opts.SelectFiles, i) {
 			skip = append(skip, strconv.Itoa(i))
 		}
 	}
@@ -368,6 +433,10 @@ func (f *Fetcher) Start() error {
 	f.recovery.stopping = time.Time{}
 	f.recovery.reloading = time.Time{}
 	f.started = true
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
 	return nil
 }
 
@@ -377,6 +446,10 @@ func (f *Fetcher) Pause() error {
 	defer f.op.Unlock()
 	f.started = false
 	if f.s == nil {
+		return nil
+	}
+	if f.s.terminate != nil {
+		f.stopManagedLocked()
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -414,6 +487,10 @@ func (f *Fetcher) Close() error {
 	if f.s == nil {
 		return nil
 	}
+	if f.s.terminate != nil {
+		f.stopManagedLocked()
+		return nil
+	}
 	defer f.s.client.CloseIdleConnections()
 	return f.s.action(context.Background(), "delete", url.Values{"deleteFiles": {"false"}})
 }
@@ -439,7 +516,7 @@ func (f *Fetcher) sample() (bool, error) {
 		if !f.recovery.reloading.IsZero() && time.Since(f.recovery.reloading) < 12*time.Second {
 			return false, nil
 		}
-		return false, errors.New("qB trial job disappeared")
+		return false, errors.New("qBittorrent 任务已消失，请重新启动任务")
 	}
 	f.updatePeers(j)
 	if f.s.Recover {
@@ -452,7 +529,8 @@ func (f *Fetcher) sample() (bool, error) {
 	if len(f.files) == 1 {
 		f.progress[0] = min(j.Completed, f.files[0].Size)
 	}
-	if len(f.files) > 1 || done {
+	if done || (len(f.files) > 1 && time.Since(f.lastList) >= time.Second) {
+		f.lastList = time.Now()
 		list, err := f.s.files(ctx)
 		if err != nil || len(list) != len(f.files) {
 			return false, errScope
@@ -461,7 +539,7 @@ func (f *Fetcher) sample() (bool, error) {
 			if m.Index != i || m.Size != f.files[i].Size || m.Name != f.files[i].Name {
 				return false, errScope
 			}
-			if !slices.Contains(f.meta.Opts.SelectFiles, i) {
+			if f.manager.managed == nil && !slices.Contains(f.meta.Opts.SelectFiles, i) {
 				continue
 			}
 			f.progress[i] = int64(m.Progress * float64(m.Size))
@@ -488,23 +566,41 @@ func (f *Fetcher) sample() (bool, error) {
 				return false, err
 			}
 			f.started = false
+			f.stopManagedLocked()
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
+// Paused and queued tasks sleep without a ticker. qB publishes progress
+// roughly every 300 ms. Read multi-file detail at most once a second.
 func (f *Fetcher) Wait() error {
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
+	var poll <-chan time.Time
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
 	for {
 		select {
 		case <-f.closed:
 			return context.Canceled
-		case <-tick.C:
-			if done, err := f.sample(); done || err != nil {
-				return err
+		case <-f.wake:
+		case <-poll:
+		}
+		done, err := f.sample()
+		if done || err != nil {
+			if err != nil {
+				f.releaseEngine()
 			}
+			return err
+		}
+		f.op.Lock()
+		active := f.started
+		f.op.Unlock()
+		poll = nil
+		if active {
+			timer.Reset(350 * time.Millisecond)
+			poll = timer.C
 		}
 	}
 }

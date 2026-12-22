@@ -15,6 +15,7 @@ import 'package:path/path.dart' as path;
 import 'package:rounded_loading_button_plus/rounded_loading_button.dart';
 
 import '../../../../api/api.dart';
+import 'public_qb_dialog.dart';
 import '../../../../api/model/create_task.dart';
 import '../../../../api/model/create_task_batch.dart';
 import '../../../../api/model/downloader_config.dart';
@@ -2748,6 +2749,9 @@ class CreateViewState extends State<CreateView> {
                                     _ => Uri.tryParse(draft)?.host ?? 'HTTP',
                                   },style: TextStyle(fontSize:12,color:c.text), maxLines:1,overflow:TextOverflow.ellipsis)),
                                   if(mode==BeaconMode.media || mode==BeaconMode.http) _webMediaPreviewAction(colors:c),
+                                  if (mode == BeaconMode.bt && _canUseQB(draft))
+                                    _panelTextAction(c, '用 qBittorrent…',
+                                        onPressed: controller.isConfirming.value ? null : _confirmQB),
                                   if(magnetMessage==null && (mode==BeaconMode.bt || mode==BeaconMode.netdisk))
                                     _panelTextAction(c,'选择文件',onPressed:controller.isConfirming.value?null:()=>_doConfirm()),
                                 ]),
@@ -3690,6 +3694,55 @@ class CreateViewState extends State<CreateView> {
       if (page != null && !usedPage) {
         unawaited(_discardResolve(page.id, snapshot));
       }
+    }
+  }
+
+  bool _canUseQB(String draft) =>
+      isPublicQBInput(draft) &&
+      activeLocalSnapshot != null &&
+      _panelRequest == null &&
+      _originalRequest == null &&
+      _manualBatch == null &&
+      _magnetWait == null &&
+      _magnetResult == null &&
+      !_pathPolicyOptIn &&
+      !_netdiskOpen.value &&
+      _netdiskRequest.value == null &&
+      _renameController.text.isEmpty &&
+      _btTrackerController.text.isEmpty &&
+      controller.proxyConfig.value == null &&
+      Get.find<AppController>().pendingUpdateTask.value == null;
+
+  Future<void> _confirmQB() async {
+    final scope = activeLocalSnapshot;
+    final draft = _urlController.text.trim();
+    final folder = _pathController.text;
+    if (scope == null || !_canUseQB(draft) || controller.isConfirming.value) {
+      return;
+    }
+    final epoch = ++_confirmationEpoch;
+    controller.isConfirming.value = true;
+    _panelError.value = null;
+    try {
+      final confirmed = await confirmPublicQB(context);
+      if (confirmed != true || !mounted || epoch != _confirmationEpoch) return;
+      if (!_canUseQB(draft) || !scope.isCurrent ||
+          _urlController.text.trim() != draft || _pathController.text != folder) {
+        _panelError.value = '下载内容或连接已变化，请重新确认。';
+        return;
+      }
+      final id = await createPublicQB(scope, draft, folder);
+      if (!mounted || epoch != _confirmationEpoch || !scope.isCurrent) return;
+      if (_urlController.text.trim() != draft || _pathController.text != folder) {
+        _panelError.value = '原磁力已提交，当前草稿已保留。';
+        return;
+      }
+      _createdIds..clear()..add(id);
+      await _completeCreate();
+    } catch (e) {
+      if (mounted && epoch == _confirmationEpoch) _panelError.value = e.toString();
+    } finally {
+      if (mounted && epoch == _confirmationEpoch) _releaseConfirmation();
     }
   }
 

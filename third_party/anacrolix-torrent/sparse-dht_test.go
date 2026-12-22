@@ -225,3 +225,23 @@ func TestCollapsedDHTIPv6AndConcurrentRefresh(t *testing.T) {
 		t.Fatalf("saw %d refresh owners", got)
 	}
 }
+
+func TestColdRetryBudget(t *testing.T) {
+	tor, _ := newNetworkBoundsTestConn(t, TestingConfig(t), false)
+	check := func(i int, want time.Duration) {
+		tor.cl.unlock()
+		got := tor.coldRetryDelay(i, time.Minute)
+		tor.cl.lock()
+		if got != want {
+			t.Fatalf("%d: %v", i, got)
+		}
+	}
+	check(0, 2*time.Second)
+	check(1, 6*time.Second)
+	check(2, time.Minute)
+	tor.metadataDialingPaused = true
+	check(0, time.Minute)
+	tor.metadataDialingPaused = false
+	tor.dhtCandidates++
+	check(0, time.Minute)
+}

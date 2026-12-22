@@ -1,8 +1,6 @@
-//go:build qbtrial
-
-// Package qbtrial is an isolated, single-job benchmark adapter. A supervisor
-// owns a fresh qBittorrent profile and its lifetime. No production profile,
-// persistent resume data or application credential may be used here.
+// Package qbtrial runs one qBittorrent engine per explicitly selected task.
+// The supervisor owns the private profile. Only the benchmark build accepts
+// a harness-provided WebUI session.
 package qbtrial
 
 import (
@@ -15,11 +13,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type session struct {
@@ -30,53 +26,31 @@ type session struct {
 	Hash    string
 	Input   string
 	// External preferences and network policy are checked by the supervisor.
-	client *http.Client
+	client    *http.Client
+	terminate func()
 }
 
-var errScope = errors.New("qB trial requires an exclusive isolated session")
-
-func openSession() (*session, error) {
-	const config = ".qb-trial.json"
-	fi, err := os.Lstat(config)
-	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&077 != 0 || fi.Size() > 4096 {
-		return nil, errScope
-	}
-	data, err := os.ReadFile(config)
-	if err != nil {
-		return nil, errScope
-	}
-	s := new(session)
-	if json.Unmarshal(data, s) != nil || s.Port < 1024 || s.Port > 65535 || len(s.SID) < 12 || strings.ContainsAny(s.SID, ";\r\n") {
-		return nil, errScope
-	}
-	root, err := filepath.Abs("out")
-	if err != nil || s.Root != root {
-		return nil, errScope
-	}
-	fi, err = os.Lstat(root)
-	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
-		return nil, errScope
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) > 0 {
-		return nil, errScope
-	}
-	s.client = &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 2}, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return s, nil
-}
+var errScope = errors.New("qBittorrent 任务的来源、目录或会话不符合要求")
 
 func (s *session) call(ctx context.Context, path string, body io.Reader, kind string, out any) error {
+	return s.request(ctx, "torrents/"+path, body, kind, out)
+}
+
+func (s *session) request(ctx context.Context, path string, body io.Reader, kind string, out any) error {
 	origin := "http://127.0.0.1:" + strconv.Itoa(s.Port)
 	method := "GET"
 	if body != nil {
 		method = "POST"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, origin+"/api/v2/torrents/"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, origin+"/api/v2/"+path, body)
 	if err != nil {
 		return errScope
 	}
 	req.Header.Set("Referer", origin+"/")
-	req.AddCookie(&http.Cookie{Name: "QBT_SID_" + strconv.Itoa(s.Port), Value: s.SID})
+	cookieName := "QBT_SID_" + strconv.Itoa(s.Port)
+	if s.SID != "" {
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: s.SID})
+	}
 	if kind != "" {
 		req.Header.Set("Content-Type", kind)
 	}
@@ -85,22 +59,29 @@ func (s *session) call(ctx context.Context, path string, body io.Reader, kind st
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("qB trial transport unavailable")
+		return errors.New("与 qBittorrent 的本机连接中断，请重试")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("qB trial HTTP %d", resp.StatusCode)
+	if resp.StatusCode != 200 && resp.StatusCode != 204 {
+		return fmt.Errorf("qBittorrent HTTP %d", resp.StatusCode)
+	}
+	if path == "auth/login" {
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == cookieName {
+				s.SID = cookie.Value
+			}
+		}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil || len(raw) == 8<<20 || strings.TrimSpace(string(raw)) == "Fails." {
-		return errors.New("qB trial request rejected")
+	if err != nil || len(raw) == 8<<20 || bytes.Equal(bytes.TrimSpace(raw), []byte("Fails.")) {
+		return errors.New("qBittorrent 拒绝请求")
 	}
 	if dst, ok := out.(*[]byte); ok {
 		*dst = raw
 		return nil
 	}
 	if out != nil && json.Unmarshal(raw, out) != nil {
-		return errors.New("qB trial invalid response")
+		return errors.New("qBittorrent 返回的数据无效")
 	}
 	return nil
 }
@@ -147,7 +128,6 @@ func (s *session) action(ctx context.Context, path string, args url.Values) erro
 type job struct {
 	UploadRate int64 `json:"upspeed"`
 	Hash       string
-	Input      string
 	State      string
 	SavePath   string `json:"save_path"`
 	Total      int64  `json:"total_size"`

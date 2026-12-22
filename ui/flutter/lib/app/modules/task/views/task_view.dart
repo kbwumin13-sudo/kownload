@@ -1005,7 +1005,9 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
               runSpacing: 2,
               children: [
                 disclosure(_MacTaskDetailSection.source, '信息'),
-                if (task.status == Status.running &&
+                if (task.managedQB)
+                  const Text('qBittorrent · 独立任务', style: TextStyle(fontSize: 12)),
+                if (!task.managedQB && task.status == Status.running &&
                     task.protocol == Protocol.bt &&
                     task.meta.req.url.toLowerCase().startsWith('magnet:?') &&
                     stats?.bt?.metadataReady == false &&

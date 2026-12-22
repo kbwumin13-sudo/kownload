@@ -1,5 +1,3 @@
-//go:build qbtrial
-
 package qbtrial
 
 import (
@@ -77,7 +75,7 @@ func TestRecoveryBudget(t *testing.T) {
 	r := recovery{}
 	at := time.Now()
 	j := job{State: "downloading", Completed: 1 << 20, Remaining: 3 << 20}
-	if r.due(&j, at) || r.due(&j, at.Add(5*time.Second)) || !r.due(&j, at.Add(6*time.Second)) {
+	if r.due(&j, at) || r.due(&j, at.Add(time.Second)) || !r.due(&j, at.Add(2*time.Second)) {
 		t.Fatal("disconnected grace")
 	}
 	j.Seeds = 1
@@ -98,7 +96,16 @@ func TestRecoveryBudget(t *testing.T) {
 		t.Fatal("paused transfer")
 	}
 	j.State = "downloading"
-	r.attempted = true
+	r.attempts = 1
+	r.lastAttempt = r.high
+	if r.due(&j, at.Add(3*time.Minute)) {
+		t.Fatal("no new payload")
+	}
+	j.Completed += 512 << 10
+	if r.due(&j, at.Add(3*time.Minute)) || !r.due(&j, at.Add(3*time.Minute+2*time.Second)) {
+		t.Fatal("second productive disconnect lost")
+	}
+	r.attempts = 2
 	if r.due(&j, at.Add(3*time.Minute)) {
 		t.Fatal("repeated recovery")
 	}

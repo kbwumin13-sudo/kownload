@@ -23,6 +23,7 @@ import (
 	"github.com/GopeedLab/gopeed/internal/protocol/bt"
 	httpProtocol "github.com/GopeedLab/gopeed/internal/protocol/http"
 	"github.com/GopeedLab/gopeed/internal/protocol/media"
+	"github.com/GopeedLab/gopeed/internal/protocol/qbtrial"
 	"github.com/GopeedLab/gopeed/internal/transfer"
 	"github.com/GopeedLab/gopeed/pkg/base"
 	btmodel "github.com/GopeedLab/gopeed/pkg/protocol/bt"
@@ -966,6 +967,9 @@ func (d *Downloader) DiscardResolve(id string) error {
 // For BT protocol, it can modify SelectFiles.
 func (d *Downloader) Patch(id string, req *base.Request, opts *base.Options) error {
 	task := d.getTask(id)
+	if task != nil && task.QB != nil {
+		return errors.New("独立 qBittorrent 任务的来源与目录不可修改")
+	}
 	if task == nil {
 		return ErrTaskNotFound
 	}
@@ -1355,6 +1359,11 @@ func (d *Downloader) Stats(id string) (sr any, err error) {
 }
 
 func (d *Downloader) doDelete(task *Task, force bool) (err error) {
+	if force && task.QB != nil && task.Meta.Res != nil {
+		if err := task.QB.Check(task.Meta.Req.URL, task.Meta.Opts.Path); err != nil {
+			return err
+		}
+	}
 	err = func() error {
 		persistenceLock := d.errorPersistenceLock(task)
 		persistenceLock.Lock()
@@ -1409,10 +1418,10 @@ func (d *Downloader) doDelete(task *Task, force bool) (err error) {
 	return
 }
 
-func (d *Downloader) closeNetdiskFetchers() error {
+func (d *Downloader) closeExternalFetchers() error {
 	var lastErr error
 	for _, task := range d.taskList() {
-		if task.Protocol != "netdisk" {
+		if task.Protocol != "netdisk" && task.QB == nil {
 			continue
 		}
 		task.statusLock.Lock()
@@ -1421,7 +1430,7 @@ func (d *Downloader) closeNetdiskFetchers() error {
 		if f != nil {
 			if err := f.Close(); err != nil {
 				lastErr = err
-				d.Logger.Error().Err(err).Msgf("close netdisk fetcher failed, task id: %s", task.ID)
+				d.Logger.Error().Err(err).Msgf("close external fetcher failed, task id: %s", task.ID)
 			}
 		}
 	}
@@ -1449,7 +1458,7 @@ func (d *Downloader) Close() error {
 		d.pauseAll,
 		// Pause persists resumable state; Close then releases netdisk Wait
 		// callers before its shared service and the storage backend are closed.
-		d.closeNetdiskFetchers,
+		d.closeExternalFetchers,
 		d.closeMCPWrites,
 	}
 	for _, fm := range d.cfg.FetchManagers {
@@ -2322,7 +2331,12 @@ func (d *Downloader) doCreate(f fetcher.Fetcher, opts *base.Options) (taskId str
 		return
 	}
 
+	return d.createWithManager(f, fm, nil)
+}
+
+func (d *Downloader) createWithManager(f fetcher.Fetcher, fm fetcher.FetcherManager, reservation *qbtrial.Reservation) (taskId string, err error) {
 	task := NewTask()
+	task.QB = reservation
 	task.fetcherManager = fm
 	task.fetcher = f
 	task.Protocol = fm.Name()
@@ -3259,6 +3273,10 @@ func logPanic(logDir string) {
 }
 
 func (d *Downloader) assignFetcherManager(task *Task) error {
+	if task.QB != nil {
+		task.fetcherManager = qbtrial.Managed(task.QB)
+		return nil
+	}
 	fm, err := d.parseRequestFm(task.Meta.Req)
 	if err != nil {
 		return err

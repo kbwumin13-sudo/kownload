@@ -32,3 +32,5 @@ trackers are withdrawn on private metadata. See `sparse-dht.go`, `client.go`,
 The quiet-source watchdog in `last-source.go` also distinguishes previously
 fast, unresponsive sole peers from slow contributors and respects the retry
 cooldown. The matching tests are in `last-source_test.go`.
+
+Kownload 2.0.5 advances two existing read-only DHT retries for empty active magnets. It also retries a proven sole source sooner after a disconnect and retains one delayed retry, subject to the existing pause, tracker and privacy guards.
