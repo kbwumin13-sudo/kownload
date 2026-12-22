@@ -8,6 +8,14 @@ import (
 // SupplyBTMetadata runs while ResolveTask holds the operation lock. The
 // original start path still owns persistence, path checks and slot admission.
 func (d *Downloader) SupplyBTMetadata(id string, raw []byte) error {
+	return d.withWaitingMagnet(id, func(f *bt.Fetcher) error { return f.SupplyMetadata(raw) })
+}
+
+func (d *Downloader) TryPublicBTTrackers(id string) error {
+	return d.withWaitingMagnet(id, (*bt.Fetcher).TryPublicTrackers)
+}
+
+func (d *Downloader) withWaitingMagnet(id string, apply func(*bt.Fetcher) error) error {
 	t := d.getTask(id)
 	if t == nil {
 		return ErrTaskNotFound
@@ -18,5 +26,5 @@ func (d *Downloader) SupplyBTMetadata(id string, raw []byte) error {
 	if d.closed.Load() || !ok || t.getStatus() != base.DownloadStatusRunning || !t.btLookup.Load() {
 		return bt.ErrNotWaiting
 	}
-	return f.SupplyMetadata(raw)
+	return apply(f)
 }

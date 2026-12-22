@@ -440,6 +440,21 @@ Future<void> supplyMagnetMetadata(
       distinguishRejection: true);
 }
 
+Future<void> tryPublicMagnetTrackers(ActiveApiSnapshot scope, String taskId) {
+  if (!scope.isCurrent ||
+      !identical(scope, activeLocalSnapshot) ||
+      taskId.isEmpty) {
+    throw StateError('invalid_local_magnet');
+  }
+  return _parse<void>(
+      () => scope._transport.dio.post(
+          'api/v1/tasks/${Uri.encodeComponent(taskId)}/bt-public-trackers',
+          options: Options(
+              headers: {'X-Kownload-Public-Magnet': 'confirmed'},
+              followRedirects: false)),
+      null, distinguishRejection: true);
+}
+
 Future<ResolveResult> waitForMagnetMetadata(
     ResolveTask task, ActiveApiSnapshot snapshot, CancelToken cancel) async {
   if (!snapshot.isCurrent ||

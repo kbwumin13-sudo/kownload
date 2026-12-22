@@ -27,4 +27,25 @@ void main() {
     expect(parse({'activePeers': 1, 'lastPayloadSeconds': 61}).activityLabel,
         contains('等待有效数据'));
   });
+  test('discovery separates no response, empty replies and returned addresses',
+      () {
+    BtTaskStats read(Map<String, dynamic> extra) => TaskStats.fromJson({
+          'metadataReady': false,
+          'activePeers': 0,
+          'totalPeers': 0,
+          'extraDhtLookups': 1,
+          ...extra,
+        }).bt!;
+    expect(read({}).discoveryHint, isNull);
+    expect(read({'dhtReplies': 0}).discoveryHint, contains('UDP'));
+    expect(read({'dhtReplies': 4}).discoveryHint, contains('暂未返回'));
+    expect(read({'dhtReplies': 4, 'dhtCandidates': 3}).discoveryHint,
+        contains('返回过地址'));
+    expect(read({'publicSearch': true}).discoveryHint, contains('HTTPS'));
+    expect(read({'publicTrackerCount': 25}).publicTrackerCount, 25);
+    for (final key in ['metadataReady', 'discoveryQueued']) {
+      expect(read({key: true, 'dhtReplies': 0}).discoveryHint, isNull);
+    }
+    expect(read({'activePeers': 1, 'dhtReplies': 0}).discoveryHint, isNull);
+  });
 }

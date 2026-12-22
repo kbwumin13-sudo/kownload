@@ -1,8 +1,12 @@
 package torrent
 
 import (
+	"context"
+	"net"
 	"time"
 
+	"github.com/anacrolix/dht/v2"
+	"github.com/anacrolix/dht/v2/krpc"
 	pp "github.com/anacrolix/torrent/peer_protocol"
 )
 
@@ -108,6 +112,64 @@ func (t *Torrent) lookupAfterEmptyRound(s dhtPeerLookup, until <-chan time.Time)
 	return true
 }
 
+// Some public routers fill a whole reply with copies of one address.
+// An empty lookup then had only one real next hop. Distinguish this from
+// a silent network and from normal responses without any torrent peers.
+type dhtReferralState struct {
+	repeated bool
+	diverse  bool
+}
+
+func dhtFamily(ip net.IP) int {
+	if ip.To4() != nil {
+		return 0
+	}
+	return 1
+}
+
+func (r *dhtReferralState) observe(v dht.PeersValues) {
+	if r.diverse {
+		return
+	}
+	var nodes []krpc.NodeInfo = v.Return.Nodes
+	if dhtFamily(v.NodeInfo.Addr.IP) == 1 {
+		nodes = v.Return.Nodes6
+	}
+	if len(nodes) < 2 {
+		return
+	}
+	first := nodes[0].Addr
+	if first.Port == 0 || first.IP == nil {
+		return
+	}
+	for _, n := range nodes[1:] {
+		if n.Addr.Port != first.Port || !n.Addr.IP.Equal(first.IP) {
+			r.diverse = true
+			return
+		}
+	}
+	r.repeated = true
+}
+
+func (t *Torrent) collapsedDHT(family int) bool {
+	t.cl.lock()
+	defer t.cl.unlock()
+	r := t.dhtReferrals[family]
+	return r.repeated && !r.diverse && t.dhtCandidates == 0 && !t.haveInfo() && t.needsDHTLookup()
+}
+
+// Share one recovery across simultaneous cold magnets on the same socket.
+func (t *Torrent) claimDHTRefresh(family int, now time.Time) bool {
+	cl := t.cl
+	cl.lock()
+	defer cl.unlock()
+	if now.Sub(cl.lastDHTRefresh[family]) < time.Minute || t.haveInfo() || !t.needsDHTLookup() {
+		return false
+	}
+	cl.lastDHTRefresh[family] = now
+	return true
+}
+
 // The first get_peers traversal often runs before the DHT has a useful
 // routing table. Only retry after it has ended, never in parallel with it.
 func (t *Torrent) waitDHTRound(s DhtServer, done <-chan struct{}, interval time.Duration, delays []time.Duration) {
@@ -121,7 +183,30 @@ func (t *Torrent) waitDHTRound(s DhtServer, done <-chan struct{}, interval time.
 			return
 		case <-done:
 		}
-		for _, delay := range delays {
+		var family int
+		native, realSocket := s.(AnacrolixDhtServerWrapper)
+		if realSocket {
+			addr, ok := native.Addr().(*net.UDPAddr)
+			realSocket = ok && addr != nil
+			if realSocket {
+				family = dhtFamily(addr.IP)
+			}
+		}
+		for i, delay := range delays {
+			// Move the first two read-only retries forward, without adding hash lookups
+			// or changing announce_peer. Never overlap an unfinished traversal.
+			if realSocket && i < 2 && t.collapsedDHT(family) {
+				delay = min(delay, time.Second*time.Duration(1+2*i))
+				if i == 0 && native.Server.Stats().GoodNodes < 2 && t.claimDHTRefresh(family, time.Now()) {
+					// Refill the shared table with find_node, never another torrent
+					// announce. The server serializes this with its own maintenance.
+					ctx, cancel := context.WithTimeout(t.getInfoCtx, delay)
+					go func() {
+						defer cancel()
+						_, _ = native.BootstrapContext(ctx)
+					}()
+				}
+			}
 			timer := time.NewTimer(delay)
 			select {
 			case <-t.closed.Done():

@@ -279,6 +279,19 @@ func (t *Torrent) AddTrackers(announceList [][]string) {
 	t.addTrackers(announceList)
 }
 
+// TryMetadataTrackers atomically checks that the metadata is still missing.
+// Stop the additional announces if the received dictionary marks it private.
+func (t *Torrent) TryMetadataTrackers(tiers [][]string) bool {
+	t.cl.lock()
+	defer t.cl.unlock()
+	if t.closed.IsSet() || t.haveInfo() || t.metadataDialingPaused || t.beforeMetadataTrackers != nil || len(t.announceList) == 0 || len(tiers) == 0 {
+		return false
+	}
+	t.beforeMetadataTrackers = t.announceList.Clone()
+	t.addTrackers(tiers)
+	return true
+}
+
 func (t *Torrent) ModifyTrackers(announceList [][]string) {
 	t.cl.lock()
 	defer t.cl.unlock()

@@ -33,3 +33,20 @@ func TestBTMetadataRejectsInvalidInputBeforeTaskLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicTrackerRequiresLocalConfirmation(t *testing.T) {
+	router := mux.NewRouter()
+	registerBTMetadata(router, nil)
+	for _, tc := range []struct{ header, body string }{{"", ""}, {"true", ""}, {"confirmed", "https://other.invalid/announce"}} {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/tasks/example/bt-public-trackers", bytes.NewBufferString(tc.body))
+		r.Header.Set("X-Kownload-Public-Magnet", tc.header)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		var reply struct {
+			Code int `json:"code"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Code == 0 {
+			t.Fatal("unexpected public search")
+		}
+	}
+}

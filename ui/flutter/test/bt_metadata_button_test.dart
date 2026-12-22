@@ -20,6 +20,8 @@ void main() {
   late HttpServer server;
   final bodies = <List<int>>[];
   final requests = <String>[];
+  final confirmations = <String?>[];
+  final lengths = <int>[];
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     HttpOverrides.global = null;
@@ -31,6 +33,8 @@ void main() {
         InternetAddress(path, type: InternetAddressType.unix), 0);
     server.listen((request) async {
       request.response.persistentConnection = false;
+      lengths.add(request.contentLength);
+      confirmations.add(request.headers.value('X-Kownload-Public-Magnet'));
       requests.add(
           '${request.method} ${request.uri.path} ${request.headers.contentType?.mimeType}');
       bodies.add(await request
@@ -41,6 +45,12 @@ void main() {
     });
     api.init('unix', path, 'test',
         taskBatchRoute: ScopedBatchFixture().route());
+  });
+  setUp(() {
+    requests.clear();
+    confirmations.clear();
+    lengths.clear();
+    bodies.clear();
   });
   tearDownAll(() async {
     await server.close(force: true);
@@ -74,5 +84,33 @@ void main() {
     expect(requests,
         ['POST /api/v1/tasks/original/bt-metadata application/x-bittorrent']);
     expect(bodies.single, file.readAsBytesSync());
+  });
+  testWidgets(
+      'public tracker search needs confirmation and stays on original local task',
+      (t) async {
+    await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: PublicTrackerButton(
+      taskId: 'waiting',
+      scope: api.activeLocalSnapshot!,
+      count: 25,
+    ))));
+    await t.tap(find.text('扩展公开搜源…'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('25 个 HTTPS Tracker'), findsOneWidget);
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(requests, isEmpty);
+    await t.tap(find.text('扩展公开搜源…'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('确认公开并搜源'));
+    await t.pump();
+    await spin(t, () => bodies.isNotEmpty);
+    expect(requests.single,
+        startsWith('POST /api/v1/tasks/waiting/bt-public-trackers '));
+    expect(confirmations.single, 'confirmed');
+    expect(lengths.single, 0);
+    expect(bodies.single, isEmpty);
+    await t.pumpAndSettle();
   });
 }

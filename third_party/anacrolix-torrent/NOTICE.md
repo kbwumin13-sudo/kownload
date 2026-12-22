@@ -22,3 +22,9 @@ The module ships under the upstream [Mozilla Public License 2.0](LICENSE). The [
 Kownload's sparse-swarm changes also cover the bounded read-only DHT
 lookups in `sparse-dht.go`, pipelined requests in `requesting.go` and
 `peerconn.go`, and the quiet-source timer in `last-source.go`.
+
+For magnets, Kownload counts DHT replies and returned peer addresses separately.
+When routing replies repeat a single endpoint, it advances two read-only
+lookups and rate limits shared table refreshes. User-confirmed additional
+trackers are withdrawn on private metadata. See `sparse-dht.go`, `client.go`,
+`payload-activity.go`, `t.go` and `torrent.go`.

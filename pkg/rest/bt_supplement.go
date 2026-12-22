@@ -13,6 +13,17 @@ import (
 // Only the desktop Unix socket receives bytes from the local picker.
 // Do not allow a browser or remote server to nominate a filesystem path.
 func registerBTMetadata(r *mux.Router, core *download.Downloader) {
+	r.Methods(http.MethodPost).Path("/api/v1/tasks/{id}/bt-public-trackers").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Kownload-Public-Magnet") != "confirmed" || r.ContentLength != 0 {
+			WriteJson(w, model.NewErrorResult("请先确认这是公开资源", model.CodeInvalidParam))
+			return
+		}
+		if err := core.TryPublicBTTrackers(mux.Vars(r)["id"]); err != nil {
+			WriteJson(w, model.NewErrorResult(err.Error()))
+			return
+		}
+		WriteJson(w, model.NewNilResult())
+	})
 	r.Methods(http.MethodPost).Path("/api/v1/tasks/{id}/bt-metadata").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") != "application/x-bittorrent" {
 			WriteJson(w, model.NewErrorResult("请选择种子文件", model.CodeInvalidParam))

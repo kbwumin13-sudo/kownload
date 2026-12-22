@@ -69,3 +69,63 @@ class _BtMetadataButtonState extends State<BtMetadataButton> {
           onPressed: busy ? null : supply,
           child: Text(busy ? '正在核对…' : '补充原种子…')));
 }
+
+class PublicTrackerButton extends StatefulWidget {
+  final String taskId;
+  final ActiveApiSnapshot scope;
+  final int count;
+  const PublicTrackerButton(
+      {super.key,
+      required this.taskId,
+      required this.scope,
+      required this.count});
+  @override
+  State<PublicTrackerButton> createState() => _PublicTrackerButtonState();
+}
+
+class _PublicTrackerButtonState extends State<PublicTrackerButton> {
+  bool busy = false;
+  Future<void> search() async {
+    final owner = widget.scope;
+    final id = widget.taskId;
+    final count = widget.count;
+    bool current() =>
+        mounted &&
+        widget.taskId == id &&
+        widget.count == count &&
+        owner.isCurrent &&
+        owner == activeLocalSnapshot;
+    if (busy || !current()) return;
+    setState(() => busy = true);
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('确认这是公开资源？'),
+          content: SingleChildScrollView(
+              child: Text(
+                  '本次搜源会将资源哈希发送给已配置的 $count 个 HTTPS Tracker，沿用当前网络设置。私有种子或来源不明时请取消。')),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('确认公开并搜源')),
+          ],
+        ),
+      );
+      if (ok != true || !current()) return;
+      await tryPublicMagnetTrackers(owner, id);
+    } on TaskWriteRejected catch (e) {
+      if (current()) showErrorMessage(e.message.msg ?? '任务状态已变化，请刷新。');
+    } catch (_) {
+      if (current()) showErrorMessage('未能确认搜源结果，请查看任务的网络详情。');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      MacButton(onPressed: busy ? null : search, child: const Text('扩展公开搜源…'));
+}

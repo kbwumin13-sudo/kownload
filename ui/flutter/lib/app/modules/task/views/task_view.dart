@@ -1011,8 +1011,12 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                     stats?.bt?.metadataReady == false &&
                     _scope != null &&
                     _scope == activeLocalSnapshot)
-                  BtMetadataButton(
-                      key: ValueKey(task.id), taskId: task.id, scope: _scope!),
+                  ...[
+                    BtMetadataButton(
+                        key: ValueKey(task.id), taskId: task.id, scope: _scope!),
+                    if (stats?.bt?.publicTrackerCount case final count? when count > 0)
+                      PublicTrackerButton(taskId: task.id, scope: _scope!, count: count),
+                  ],
                 if (hasFiles)
                   disclosure(
                       _MacTaskDetailSection.files, '文件 · ${files.length}'),
@@ -1149,7 +1153,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
           ? switch (bt.metadataReady) {
               _ when bt.discoveryQueued => '正在排队搜源，已有连接仍可接收种子信息',
               false when bt.activePeers > 0 => '已连接，但还未收到清单。若是私有资源，可补充原种子。',
-              false => '等待种子元数据',
+              false => bt.discoveryHint ?? '等待种子元数据',
               true when bt.waitingForSlot => '种子信息已就绪，等待下载名额',
               true when bt.activityLabel != null => bt.activityLabel,
               true when bt.activePeers == 0 && bt.recentPeers == null =>
@@ -1173,6 +1177,8 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                   '已连接 ${bt.activePeers}',
                 ].join('，')),
             row('做种节点', bt.connectedSeeders?.toString()),
+            if (bt.metadataReady == false && bt.dhtReplies != null && bt.dhtCandidates != null)
+              row('DHT 搜源', '回复 ${bt.dhtReplies} 次，返回地址 ${bt.dhtCandidates} 条'),
             if (bt.extraDhtLookups case final n? when n > 0)
               row('DHT 补查', '$n 次'),
             if (bt.recentPeers case final n?) row('近 15 秒供数', '$n 个当前节点'),

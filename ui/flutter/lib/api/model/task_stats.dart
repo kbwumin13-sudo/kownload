@@ -136,6 +136,10 @@ class TaskStats {
               metadataReady: json['metadataReady'] is bool
                   ? json['metadataReady'] as bool
                   : null,
+              publicTrackerCount: _int(json['publicTrackerCount']) ?? 0,
+              publicSearch: json['publicSearch'] == true,
+              dhtReplies: _int(json['dhtReplies']),
+              dhtCandidates: _int(json['dhtCandidates']),
               extraDhtLookups: _int(json['extraDhtLookups']),
               recentPeers: _int(json['recentPeers']),
               lastPayloadSeconds: _int(json['lastPayloadSeconds']),
@@ -443,6 +447,22 @@ class Ed2kTaskStats {
 }
 
 class BtTaskStats {
+  final int publicTrackerCount;
+  final bool publicSearch;
+  final int? dhtReplies, dhtCandidates;
+  String? get discoveryHint {
+    if (discoveryQueued || metadataReady != false || activePeers > 0 ||
+        totalPeers > 0 || (connectingPeers ?? 0) > 0) {
+      return null;
+    }
+    if (publicSearch) return '正在通过额外的 HTTPS Tracker 搜源';
+    if ((dhtCandidates ?? 0) > 0) return 'DHT 返回过地址，尚未连上可用节点';
+    if ((dhtReplies ?? 0) > 0) return 'DHT 已回复，暂未返回节点地址';
+    if (dhtReplies == 0 && (extraDhtLookups ?? 0) > 0) {
+      return 'DHT 暂无回复，可检查代理或网络是否允许 UDP';
+    }
+    return null;
+  }
   final int? extraDhtLookups;
   final int? recentPeers,
       lastPayloadSeconds,
@@ -490,6 +510,10 @@ class BtTaskStats {
   final BtPeerAttempts? peerAttempts;
 
   const BtTaskStats({
+    this.publicTrackerCount = 0,
+    this.publicSearch = false,
+    this.dhtReplies,
+    this.dhtCandidates,
     this.extraDhtLookups,
     this.retryingSource = false,
     this.recentPeers,

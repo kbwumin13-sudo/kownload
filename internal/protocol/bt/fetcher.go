@@ -98,6 +98,8 @@ type Fetcher struct {
 	uploadDoneCh    chan any
 	opMu            sync.Mutex
 	closeOnce       sync.Once
+	publicSearch    bool
+	publicTrackers  [][]string
 	pendingTrackers [][]string         // original trackers take priority until privacy is known
 	trackerAttempts *trackerCounters   // protected by opMu
 	peerAttempts    *peerCounters      // protected by opMu
@@ -401,6 +403,9 @@ func (f *Fetcher) releaseTorrent() error {
 	}
 	err := releaseTorrentRefLocked(f.heldTorrent)
 	f.heldTorrent = nil
+	f.publicTrackers = nil
+	f.pendingTrackers = nil
+	f.publicSearch = false
 	f.peerAttempts = nil
 	f.expectedV2Hash = nil
 	return err
@@ -459,6 +464,14 @@ func (f *Fetcher) Stats() any {
 	stats := native.Stats()
 	activity := native.PayloadActivity()
 	result.ExtraDHTLookups = activity.ExtraDHTLookups
+	result.DHTReplies = &activity.DHTReplies
+	result.DHTCandidates = &activity.DHTCandidates
+	if !result.MetadataReady {
+		result.PublicSearch = f.publicSearch
+		if !f.publicSearch && !result.DiscoveryQueued {
+			result.PublicTrackerCount = len(f.publicTrackers)
+		}
+	}
 	result.RecentPeers = &activity.RecentPeers
 	result.TrackerPeers = &activity.Trackers
 	result.DHTPeers = &activity.DHT
@@ -923,12 +936,18 @@ func (f *Fetcher) acquireLocked(ctx context.Context, req *base.Request) (t *torr
 	// Magnets with an original tracker can be private. Wait for the
 	// metadata before adding subscriptions. Trackerless magnets retain
 	// their original discovery policy.
+	f.publicTrackers = nil
+	f.publicSearch = false
 	f.pendingTrackers = nil
 	if !privateTorrent {
 		extra := f.externalTrackers(req, seenTrackers)
 		if schema == "MAGNET" && len(spec.Trackers) > 0 {
 			f.pendingTrackers = extra
+			f.publicTrackers = publicTrackerChoices(extra)
 		} else if len(extra) > 0 {
+			if schema == "MAGNET" && t.Info() == nil && req.Extra == nil {
+				extra = mixTrackerTransports(extra)
+			}
 			t.AddTrackers(extra)
 		}
 	}
@@ -1108,6 +1127,7 @@ func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, turn *metad
 			t.AddTrackers(f.pendingTrackers)
 		}
 		f.pendingTrackers = nil
+		f.publicTrackers = nil
 	}
 	if ready != nil {
 		ready()

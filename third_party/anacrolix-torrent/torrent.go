@@ -121,7 +121,8 @@ type Torrent struct {
 	// Read-locked for using storage, and write-locked for Closing.
 	storageLock sync.RWMutex
 
-	announceList metainfo.AnnounceList
+	announceList           metainfo.AnnounceList
+	beforeMetadataTrackers metainfo.AnnounceList
 
 	// The info dict. nil if we don't have it (yet).
 	info *metainfo.Info
@@ -159,8 +160,10 @@ type Torrent struct {
 	trackerAnnouncers           map[torrentTrackerAnnouncerKey]torrentTrackerAnnouncer
 	regularTrackerAnnounceState map[torrentTrackerAnnouncerKey]*announceState
 	// How many times we've initiated a DHT announce. TODO: Move into stats.
-	numDHTAnnounces int
-	extraDHTLookups int
+	numDHTAnnounces           int
+	extraDHTLookups           int
+	dhtReplies, dhtCandidates int
+	dhtReferrals              [2]dhtReferralState
 
 	// Name used if the info name isn't available. Should be cleared when the
 	// Info does become available.
@@ -576,6 +579,12 @@ func (t *Torrent) setInfo(info *metainfo.Info) error {
 	t.initFiles()
 	t.cacheLength()
 	t.makePieces()
+	if prev := t.beforeMetadataTrackers; prev != nil {
+		t.beforeMetadataTrackers = nil
+		if t.isPrivate() {
+			t.modifyTrackers(prev)
+		}
+	}
 	return nil
 }
 
@@ -2513,14 +2522,16 @@ func (t *Torrent) consumeDhtAnnouncePeers(pvs <-chan dht.PeersValues) {
 				Source: PeerSourceDhtGetPeers,
 			})
 		}
-		if len(peerInfos) > 0 {
-			cl.lock()
-			if !t.closed.IsSet() && !t.isPrivate() {
+		cl.lock()
+		if !t.closed.IsSet() && !t.isPrivate() {
+			t.dhtReplies++
+			t.dhtReferrals[dhtFamily(v.NodeInfo.Addr.IP)].observe(v)
+			t.dhtCandidates += len(peerInfos)
+			if len(peerInfos) > 0 {
 				t.addPeers(peerInfos)
 			}
-			cl.unlock()
-
 		}
+		cl.unlock()
 	}
 }
 

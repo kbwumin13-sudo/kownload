@@ -81,6 +81,7 @@ type Client struct {
 	dialers        []Dialer
 	listeners      []Listener
 	dhtServers     []DhtServer
+	lastDHTRefresh [2]time.Time
 	ipBlockList    iplist.Ranger
 
 	// Set of addresses that have our client ID. This intentionally will
@@ -384,7 +385,7 @@ func (cl *Client) init(cfg *ClientConfig) {
 	}
 
 	cl.websocketTrackers = websocketTrackers{
-		PeerId: cl.peerID,
+		PeerId:  cl.peerID,
 		Slogger: cl.slogger.With("name", "websocketTrackers"),
 		GetAnnounceRequest: func(
 			event tracker.AnnounceEvent, infoHash [20]byte,

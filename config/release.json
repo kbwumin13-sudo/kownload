@@ -1,6 +1,6 @@
 {
-  "appVersion": "2.0.2",
-  "buildNumber": 79,
+  "appVersion": "2.0.3",
+  "buildNumber": 80,
   "minimumMacOS": "12.0",
   "flutterVersion": "3.41.2",
   "goVersion": "1.26.11",

@@ -9,19 +9,21 @@ import (
 // PayloadActivity is a native swarm snapshot. No peer identifiers or addresses
 // leave the client. Counters cover this torrent lifetime, including web seeds.
 type PayloadActivity struct {
-	RecentPeers           int
-	ExtraDHTLookups       int
-	Trackers, DHT, PEX    int
-	Available, Uncovered  int
-	Retrying, IdlePayload bool
-	LastPayload           time.Time
-	RedundantBytes        int64
+	RecentPeers               int
+	ExtraDHTLookups           int
+	DHTReplies, DHTCandidates int
+	Trackers, DHT, PEX        int
+	Available, Uncovered      int
+	Retrying, IdlePayload     bool
+	LastPayload               time.Time
+	RedundantBytes            int64
 }
 
 func (t *Torrent) PayloadActivity() (out PayloadActivity) {
 	t.cl.rLock()
 	defer t.cl.rUnlock()
 	out.ExtraDHTLookups = t.extraDHTLookups
+	out.DHTReplies, out.DHTCandidates = t.dhtReplies, t.dhtCandidates
 	out.Retrying = t.lastSourceRetry != nil
 	out.IdlePayload = t.idlePayload
 	out.LastPayload = t.lastPayload

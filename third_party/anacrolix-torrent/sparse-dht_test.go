@@ -1,10 +1,13 @@
 package torrent
 
 import (
-	"github.com/anacrolix/dht/v2"
-	pp "github.com/anacrolix/torrent/peer_protocol"
+	"net"
 	"testing"
 	"time"
+
+	"github.com/anacrolix/dht/v2"
+	"github.com/anacrolix/dht/v2/krpc"
+	pp "github.com/anacrolix/torrent/peer_protocol"
 )
 
 type lookupStub struct {
@@ -140,5 +143,85 @@ func TestSparseDHTMissingSelectedPieces(t *testing.T) {
 	tor.disallowDataDownloadLocked()
 	if tor.needsDHTLookup() {
 		t.Fatal("paused torrent triggered lookup")
+	}
+}
+
+func TestSparseDHTReplyCounters(t *testing.T) {
+	tor, _ := newNetworkBoundsTestConn(t, TestingConfig(t), false)
+	stream := make(chan dht.PeersValues, 2)
+	stream <- dht.PeersValues{}
+	stream <- dht.PeersValues{Peers: []dht.Peer{{Port: 0}}}
+	close(stream)
+	tor.cl.unlock()
+	defer tor.cl.lock()
+	tor.consumeDhtAnnouncePeers(stream)
+	got := tor.PayloadActivity()
+	if got.DHTReplies != 2 || got.DHTCandidates != 0 || got.DHT != 0 {
+		t.Fatalf("empty replies counted as sources: %+v", got)
+	}
+}
+
+func TestCollapsedDHTOnlyForDuplicateRoutes(t *testing.T) {
+	tor, _ := newNetworkBoundsTestConn(t, TestingConfig(t), false)
+	next := krpc.NodeInfo{Addr: krpc.NodeAddr{IP: net.IPv4(192, 0, 2, 5), Port: 6881}}
+	reply := dht.PeersValues{NodeInfo: next, Return: krpc.Return{Nodes: krpc.CompactIPv4NodeInfo{next, next, next, next}}}
+	consume := func(v dht.PeersValues) {
+		stream := make(chan dht.PeersValues, 1)
+		stream <- v
+		close(stream)
+		tor.consumeDhtAnnouncePeers(stream)
+	}
+	tor.cl.unlock()
+	defer tor.cl.lock()
+	if tor.collapsedDHT(0) {
+		t.Fatal("silent network identified as repeated")
+	}
+	consume(reply)
+	if !tor.collapsedDHT(0) || tor.collapsedDHT(1) {
+		t.Fatal("address families confused")
+	}
+	now := time.Now()
+	if !tor.claimDHTRefresh(0, now) || tor.claimDHTRefresh(0, now.Add(time.Second)) {
+		t.Fatal("did not share refresh cooldown")
+	}
+	tor.cl.lock()
+	tor.metadataDialingPaused = true
+	tor.cl.unlock()
+	if tor.collapsedDHT(0) || tor.claimDHTRefresh(0, now.Add(time.Minute)) {
+		t.Fatal("queued task refreshed")
+	}
+	tor.cl.lock()
+	tor.metadataDialingPaused = false
+	tor.cl.unlock()
+	reply.Return.Nodes[1].Addr.Port++
+	consume(reply)
+	if tor.collapsedDHT(0) {
+		t.Fatal("diverse referrals ignored")
+	}
+}
+
+func TestCollapsedDHTIPv6AndConcurrentRefresh(t *testing.T) {
+	tor, _ := newNetworkBoundsTestConn(t, TestingConfig(t), false)
+	next := krpc.NodeInfo{Addr: krpc.NodeAddr{IP: net.ParseIP("2001:db8::1"), Port: 6881}}
+	reply := dht.PeersValues{NodeInfo: next, Return: krpc.Return{Nodes6: krpc.CompactIPv6NodeInfo{next, next}}}
+	tor.dhtReferrals[1].observe(reply)
+	tor.cl.unlock()
+	defer tor.cl.lock()
+	if !tor.collapsedDHT(1) || tor.collapsedDHT(0) {
+		t.Fatal("IPv6 referrals not isolated")
+	}
+	now := time.Now()
+	results := make(chan bool, 16)
+	for range cap(results) {
+		go func() { results <- tor.claimDHTRefresh(1, now) }()
+	}
+	var got int
+	for range cap(results) {
+		if <-results {
+			got++
+		}
+	}
+	if got != 1 {
+		t.Fatalf("saw %d refresh owners", got)
 	}
 }
