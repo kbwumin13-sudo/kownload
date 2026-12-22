@@ -118,3 +118,65 @@ func TestProductiveSolePeerQueueBounds(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFastSourceQuietWindow(t *testing.T) {
+	tor, c := newNetworkBoundsTestConn(t, TestingConfig(t), true)
+	tor.downloadPiecesLocked(0, tor.numPieces())
+	deadline := time.Now().Add(3 * time.Second)
+	for !tor.needData() && time.Now().Before(deadline) {
+		tor.cl.unlock()
+		time.Sleep(5 * time.Millisecond)
+		tor.cl.lock()
+	}
+	tor.conns[c] = struct{}{}
+	defer delete(tor.conns, c)
+	now := time.Now()
+	c.completedHandshake = now.Add(-30 * time.Second)
+	c.lastPayload = now.Add(-21 * time.Second)
+	c.lastMessageReceived = c.lastPayload
+	c.lastRequestUpdate = c.lastPayload
+	c.retryable = true
+	c.peerChoking = false
+	for i := range 4 {
+		c.requestState.Requests.Add(RequestIndex(i))
+	}
+	defer func() {
+		for i := range 4 {
+			c.requestState.Requests.CheckedRemove(RequestIndex(i))
+		}
+	}()
+	c._stats.BytesReadUsefulData.Add(512 << 10)
+	if c.quietWindow() != quietSourceInterval {
+		t.Fatal("slow contributor lost its original grace period")
+	}
+	c.completedHandshake = c.lastPayload.Add(-time.Second)
+	if c.quietWindow() != fastSourceInterval || !c.quietSourceStalled(now) {
+		t.Fatal("fast single source was not eligible")
+	}
+	c.requestState.Requests.CheckedRemove(3)
+	if c.quietSourceStalled(now) {
+		t.Fatal("too few outstanding requests")
+	}
+	c.requestState.Requests.Add(3)
+	c.lastMessageReceived = now.Add(-time.Second)
+	if c.quietSourceStalled(now) {
+		t.Fatal("recent message ignored")
+	}
+	c.lastMessageReceived = c.lastPayload
+	c.peerChoking = true
+	if c.quietSourceStalled(now) {
+		t.Fatal("choked source lost")
+	}
+	c.peerChoking = false
+	tor.lastSourceRetryAt = now.Add(-25 * time.Second)
+	if c.quietSourceStalled(now) {
+		t.Fatal("would close while retry is cooling down")
+	}
+	tor.lastSourceRetryAt = time.Time{}
+	// Synthetic in-flight IDs are not in the torrent's request scheduler.
+	// Exercise the pause gate without attempting to cancel those fake IDs.
+	tor.dataDownloadDisallowed.Set()
+	if c.quietSourceStalled(now) {
+		t.Fatal("paused torrent retried")
+	}
+}

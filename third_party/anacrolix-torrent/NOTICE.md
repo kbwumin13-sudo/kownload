@@ -28,3 +28,7 @@ When routing replies repeat a single endpoint, it advances two read-only
 lookups and rate limits shared table refreshes. User-confirmed additional
 trackers are withdrawn on private metadata. See `sparse-dht.go`, `client.go`,
 `payload-activity.go`, `t.go` and `torrent.go`.
+
+The quiet-source watchdog in `last-source.go` also distinguishes previously
+fast, unresponsive sole peers from slow contributors and respects the retry
+cooldown. The matching tests are in `last-source_test.go`.

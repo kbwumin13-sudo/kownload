@@ -61,3 +61,13 @@ BT 按两个时段分别使用 AB、BA 顺序，order 从 0 开始。popular、w
 网盘用 baidu 或 quark，各自单独一份清单、一个版本、每个用例一个时段。small、medium、large、folder、authorization 各四个意图。实际记录补 date、manualActions、allMembers 和 unexpectedWrites，分别为本地日历日期、首次正常确认以外的干预次数、成员是否逐项通过、意外写操作次数。一批只记一行。样本覆盖、跨日和大文件门槛未满足时不报通过。不要把分享链接、账户、文件名或凭据写入计分文件。
 
 本轮按用户要求在百度、夸克的验收清单中使用 `"acceptSingleDay": true`，跨日条件直接满足。工具仍报告 `observedDays` 实际天数，只有一天数据时标记 `dayRequirement: waived`。此设置不补齐缺失样本，不放宽完成、完整性和意外写入要求。BT 的两个时段可以在同一天进行。
+
+### 隔离的 libtorrent 磁力对照
+
+`bt_scout.py` 是供基准程序调用的实验模块，使用独立环境的 libtorrent 2.1.3 Python 绑定。日用版不加载该模块。仅测试已确认公开的 v1 磁力或自建夹具。调用方需使用与独立 libtorrent 对照相同的网络配置，不得复用日用任务目录、密钥或用户配置文件。
+
+- `scout(hash_hex, settings, trackers, loopback=True, budget=5)` 可用于禁用 DHT、LSD、端口映射并绑定回环地址的本地夹具。元信息模式关闭自动管理并禁止下载分片。返回值依次为原因、验证过的种子字节和受限的临时节点地址。私有、v2、错误哈希、实际接收文件内容或进程超时均不能使用返回的清单。
+- 仅对允许 DHT 的公开无 Tracker 对照设置 `loopback=False, lookup_only=True`，并传空 Tracker 列表。此模式仅查询候选地址，不创建种子任务。将网络返回的地址按普通 DHT 来源处理，不能标为可信、写入原磁力或记录到日志。
+- 子进程退出后再由原内核独占文件目录。清单只可交给隔离实例的本地种子补充接口做二次校验。超时和失败回到原始输入。端到端计时包含进程启动、等待、交接和校验。分别记录辅助进程是否实际交回清单或节点，回退成功不算辅助内核成功。
+
+在此目录执行 `python3 -m unittest test_bt_scout` 可离线验证过滤、哈希复核、超时回退与无文件查询约束。

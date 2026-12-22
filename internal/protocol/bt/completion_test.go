@@ -191,3 +191,64 @@ func TestBTDoesNotFinishWhileLastPieceIsHashing(t *testing.T) {
 		t.Fatalf("download did not match the seed after verification: %v", err)
 	}
 }
+
+func TestWaitBeforeTorrentReady(t *testing.T) {
+	UseLoopbackClients(t, time.Second)
+	f := buildFetcher().(*Fetcher)
+	defer f.Close()
+	done := make(chan error, 1)
+	go func() { done <- f.Wait() }()
+	var ready <-chan struct{}
+	waitUntil(t, "early waiter", func() bool {
+		f.opMu.Lock()
+		defer f.opMu.Unlock()
+		ready = f.waitReady
+		return ready != nil
+	})
+	dir := t.TempDir()
+	path := filepath.Join(dir, "already-present.bin")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("ok"), 8192), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info := metainfo.Info{PieceLength: 16 << 10}
+	if err := info.BuildFromFilePath(path); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := &metainfo.MetaInfo{InfoBytes: raw}
+	req := &base.Request{URL: "data:application/x-bittorrent;base64," + base64.StdEncoding.EncodeToString(localFile(t, mi))}
+	if err = f.Resolve(req, &base.Options{Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	default:
+		t.Fatal("early waiter missed the ready notification")
+	}
+	if err = f.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err = waitResolve(t, done); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEarlyWaitCanBeClosedWithoutMetadata(t *testing.T) {
+	f := buildFetcher().(*Fetcher)
+	done := make(chan error, 1)
+	go func() { done <- f.Wait() }()
+	waitUntil(t, "early waiter", func() bool {
+		f.opMu.Lock()
+		defer f.opMu.Unlock()
+		return f.waitReady != nil
+	})
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitResolve(t, done); err != nil {
+		t.Fatal(err)
+	}
+}

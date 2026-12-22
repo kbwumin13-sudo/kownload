@@ -92,6 +92,7 @@ type Fetcher struct {
 
 	discoveryQueued atomic.Bool
 	torrentReady    atomic.Bool
+	waitReady       chan struct{} // guarded by opMu, allocated only for an early Wait
 	torrentUpload   atomic.Bool
 	torrentDropCtx  context.Context
 	torrentDropFunc func()
@@ -534,20 +535,34 @@ func (f *Fetcher) Wait() (err error) {
 	if f.pathStorage != nil {
 		return f.BindRunWait(context.Background())()
 	}
-	// A complete torrent can wake immediately. Partial selections and
-	// stores still finishing their hash transition retain the periodic check.
-	var complete <-chan struct{}
-	f.opMu.Lock()
-	if f.torrent != nil {
-		complete = f.torrent.Complete().On()
+	// The downloader may start Wait before the magnet has a Torrent. Subscribe
+	// when resolution finishes as well, keeping the tick for partial selections
+	// and stores still finishing their hash transition.
+	var complete, ready <-chan struct{}
+	subscribe := func() {
+		f.opMu.Lock()
+		defer f.opMu.Unlock()
+		if f.torrentReady.Load() && f.torrent != nil {
+			complete = f.torrent.Complete().On()
+			ready = nil
+		} else {
+			if f.waitReady == nil {
+				f.waitReady = make(chan struct{})
+			}
+			ready = f.waitReady
+			complete = nil
+		}
 	}
-	f.opMu.Unlock()
+	subscribe()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-f.torrentDropCtx.Done():
 			return nil
+		case <-ready:
+			subscribe()
+			continue
 		case <-complete:
 			complete = nil
 		case <-tick.C:
@@ -1133,6 +1148,10 @@ func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, turn *metad
 		ready()
 	}
 	f.torrentReady.Store(true)
+	if f.waitReady != nil {
+		close(f.waitReady)
+		f.waitReady = nil
+	}
 	return nil
 }
 
