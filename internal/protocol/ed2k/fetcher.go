@@ -131,6 +131,7 @@ func (f *Fetcher) Start() error {
 	targetPath := f.meta.SingleFilepath()
 	atp := goed2k.AddTransferParams{
 		Hash:       link.Hash,
+		Sources:    linkSources(f.meta.Req.URL, f.config),
 		CreateTime: time.Now().UnixMilli(),
 		Size:       link.NumberValue,
 		FilePath:   targetPath,
@@ -237,10 +238,17 @@ func (f *Fetcher) Meta() *fetcher.FetcherMeta {
 func (f *Fetcher) Stats() any {
 	handle := f.currentHandle()
 	if !handle.IsValid() {
-		return &ped2k.Stats{}
+		return &ped2k.Stats{Protocol: "ed2k"}
 	}
 	status := handle.GetStatus()
+	d := handle.Discovery()
 	return &ped2k.Stats{
+		Protocol: "ed2k", Paused: status.Paused,
+		ServersKnown: d.ServersKnown, ServersReady: d.ServersReady, LowID: d.LowID,
+		KadReplies: d.KadReplies, KadKnown: d.KadKnown, KadLive: d.KadLive, KadSearches: d.KadSearches,
+		ServerSearches: d.ServerSearches, ServerReplies: d.ServerReplies,
+		ServerSources: d.ServerSources, KadSources: d.KadSources, LinkSources: d.LinkSources,
+		Dialing: d.Dialing, Queued: d.Queued, BestRank: d.BestRank, Supplying: d.Supplying,
 		State:         string(status.State),
 		ActivePeers:   handle.ActiveConnections(),
 		TotalPeers:    status.NumPeers,
@@ -491,6 +499,9 @@ func parseLink(raw string) (goed2k.EMuleLink, error) {
 	if link.Type != goed2k.LinkFile {
 		return goed2k.EMuleLink{}, errors.New("unsupported ed2k link type")
 	}
+	if link.StringValue == "" || link.StringValue == "." || link.StringValue == ".." || strings.ContainsAny(link.StringValue, "/\\\x00") {
+		return goed2k.EMuleLink{}, errors.New("invalid ed2k file name")
+	}
 	return link, nil
 }
 
@@ -551,7 +562,7 @@ func (fm *FetcherManager) initClient(cfg *config) (*goed2k.Client, error) {
 	settings.ListenPort = cfg.ListenPort
 	settings.UDPPort = cfg.UDPPort
 	settings.EnableDHT = true
-	settings.EnableUPnP = true
+	settings.EnableUPnP = !cfg.DisableUPnP
 	settings.ReconnectToServer = true
 
 	client := goed2k.NewClient(settings)

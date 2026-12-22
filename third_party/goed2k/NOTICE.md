@@ -1,0 +1,7 @@
+# Kownload ED2K runtime
+
+This is the MIT-licensed Go library from github.com/monkeyWie/goed2k at
+v0.0.0-20260317100435-7a7575cf2447. Only the runtime Go packages, module
+metadata and license are included. Kownload changes the receive loop,
+source scheduling, direct source import and transfer diagnostics. The
+application and the MCP build use this same local module.

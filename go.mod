@@ -168,3 +168,5 @@ require (
 )
 
 replace github.com/anacrolix/torrent v1.62.1-0.20261117094750-ffbaa65d54e7 => ./third_party/anacrolix-torrent
+
+replace github.com/monkeyWie/goed2k v0.0.0-20260317100435-7a7575cf2447 => ./third_party/goed2k

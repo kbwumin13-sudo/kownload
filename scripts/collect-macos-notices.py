@@ -22,6 +22,11 @@ TORRENT_LICENSES = {
     'webtorrent/LICENSE': 'b72ab937e8d9ca92ce101e33fcde46b1ab8b362afb1c10c78950f070791f263b',
 }
 TORRENT_NOTICES = ('NOTICE.md', *TORRENT_LICENSES)
+ED2K_MODULE = 'github.com/monkeyWie/goed2k'
+ED2K_SOURCE = 'third_party/goed2k'
+ED2K_VERSION = 'v0.0.0-20260317100435-7a7575cf2447'
+ED2K_LICENSES = {'LICENSE': '48e281a110a19e7967083e41dd1ac8b43d14aedf876e057d732b84d44c34c73d'}
+ED2K_NOTICES = ('NOTICE.md', *ED2K_LICENSES)
 
 
 def run(*args, cwd=None):
@@ -95,8 +100,8 @@ def repository_source(go, repo, module, source_commit):
             'SourcePath': '.', 'Notices': ['LICENSE', 'THIRD_PARTY_NOTICES.md']}
 
 
-def torrent_source_files(repo):
-    root = repo / TORRENT_SOURCE
+def backport_source_files(repo, source, notices, licenses):
+    root = repo / source
     for directory in [repo, root.parent, root]:
         require_directory(directory)
     files = set()
@@ -105,45 +110,54 @@ def torrent_source_files(repo):
             raise RuntimeError('Torrent backport contains a non-regular source entry: ' + str(entry))
         if entry.is_file():
             files.add(entry.relative_to(root).as_posix())
-    if not {'go.mod', 'go.sum', *TORRENT_NOTICES} <= files:
+    if not {'go.mod', 'go.sum', *notices} <= files:
         raise RuntimeError('Torrent backport source or notices are missing')
-    for name, expected in TORRENT_LICENSES.items():
+    for name, expected in licenses.items():
         if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
             raise RuntimeError('Torrent backport license differs from upstream: ' + name)
     return files
 
 
-def torrent_source(go, repo, module, source_commit):
+def backport_source(go, repo, module, source_commit, source, name, version, notices, licenses):
     nested = repo / 'cmd/kownload-mcp'
-    contexts = [(repo, SELF_MODULE, './' + TORRENT_SOURCE),
-                (nested, MCP_MODULE, '../../' + TORRENT_SOURCE)]
+    contexts = [(repo, SELF_MODULE, './' + source),
+                (nested, MCP_MODULE, '../../' + source)]
     allowed = [{'path': path, 'version': '(devel)', 'sum': ''} for _, _, path in contexts]
-    if (module['version'] != TORRENT_VERSION or module['sum'] != '' or
+    if (module['module'] != name or module['version'] != version or module['sum'] != '' or
             module['replace'] not in allowed or not isinstance(source_commit, str) or
             not re.fullmatch('[0-9a-f]{40}', source_commit)):
         raise RuntimeError('Unsupported torrent backport replacement')
-    files = torrent_source_files(repo)
+    files = backport_source_files(repo, source, notices, licenses)
     require_directory(repo / 'cmd')
     require_directory(nested)
-    root = (repo / TORRENT_SOURCE).resolve(strict=True)
-    require_module_identity(root, TORRENT_MODULE)
+    root = (repo / source).resolve(strict=True)
+    require_module_identity(root, name)
     for directory, identity, path in contexts:
         require_module_identity(directory, identity)
         meta = json.loads(run(go, 'list', '-m', '-mod=readonly', '-json',
-                              TORRENT_MODULE, cwd=directory))
+                              name, cwd=directory))
         replacement = meta.get('Replace', {})
-        if ('Error' in meta or meta.get('Path') != TORRENT_MODULE or
-                meta.get('Version') != TORRENT_VERSION or meta.get('Sum') or
+        if ('Error' in meta or meta.get('Path') != name or
+                meta.get('Version') != version or meta.get('Sum') or
                 replacement.get('Path') != path or replacement.get('Version') or
                 replacement.get('Sum') or any(
                     entry.get('Dir') != str(root) or entry.get('GoMod') != str(root / 'go.mod')
                     for entry in [meta, replacement])):
             raise RuntimeError('Torrent backport replacement does not use this source root')
-    return {'Path': TORRENT_MODULE, 'Version': TORRENT_VERSION, 'Dir': str(root),
+    return {'Path': name, 'Version': version, 'Dir': str(root),
             'SourceKind': 'repository', 'SourceCommit': source_commit,
-            'SourcePath': TORRENT_SOURCE,
-            'SourceFiles': {f'{TORRENT_SOURCE}/{name}' for name in files},
-            'Notices': [f'{TORRENT_SOURCE}/{name}' for name in TORRENT_NOTICES]}
+            'SourcePath': source,
+            'SourceFiles': {f'{source}/{name}' for name in files},
+            'Notices': [f'{source}/{name}' for name in notices]}
+
+
+def torrent_source_files(repo):
+    return backport_source_files(repo, TORRENT_SOURCE, TORRENT_NOTICES, TORRENT_LICENSES)
+
+
+def torrent_source(go, repo, module, source_commit):
+    return backport_source(go, repo, module, source_commit, TORRENT_SOURCE, TORRENT_MODULE,
+                           TORRENT_VERSION, TORRENT_NOTICES, TORRENT_LICENSES)
 
 
 def repository_index(module, meta):
@@ -154,6 +168,9 @@ def repository_index(module, meta):
 
 def module_source(go, repo, module, source_commit=None):
     name, version, checksum = module['module'], module['version'], module['sum']
+    if name == ED2K_MODULE and 'replace' in module:
+        return backport_source(go, repo, module, source_commit, ED2K_SOURCE, ED2K_MODULE,
+                               ED2K_VERSION, ED2K_NOTICES, ED2K_LICENSES)
     if name == TORRENT_MODULE and 'replace' in module:
         return torrent_source(go, repo, module, source_commit)
     if name == SELF_MODULE or 'replace' in module:
@@ -182,7 +199,7 @@ def copy_third_party_notices(repo, destination):
     torrent = repo / TORRENT_SOURCE
 
     def ignore_torrent_source(directory, names):
-        return [torrent.name] if pathlib.Path(directory) == third_party else []
+        return [torrent.name, 'goed2k'] if pathlib.Path(directory) == third_party else []
 
     # Keep the full backport in Corresponding Source and ship only its legal
     # material in the app and browser helper, alongside the other notices.
@@ -192,6 +209,13 @@ def copy_third_party_notices(repo, destination):
             notice = destination / TORRENT_SOURCE / name
             notice.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(torrent / name, notice)
+    ed2k = repo / ED2K_SOURCE
+    if ed2k.exists() or ed2k.is_symlink():
+        backport_source_files(repo, ED2K_SOURCE, ED2K_NOTICES, ED2K_LICENSES)
+        for name in ED2K_NOTICES:
+            notice = destination / ED2K_SOURCE / name
+            notice.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ed2k / name, notice)
     shutil.copytree(third_party, destination / 'third_party', dirs_exist_ok=True,
                     ignore=ignore_torrent_source)
 

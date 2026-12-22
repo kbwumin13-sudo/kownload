@@ -375,7 +375,7 @@ func (f *Fetcher) startPathTransfer() error {
 	if client.FindTransfer(link.Hash).IsValid() {
 		return transfer.ErrLayoutStorageHeld
 	}
-	atp := goed2k.AddTransferParams{Hash: link.Hash, CreateTime: time.Now().UnixMilli(), Size: link.NumberValue, FilePath: handler.path, Handler: handler, Paused: true}
+	atp := goed2k.AddTransferParams{Sources: linkSources(req.URL, f.config), Hash: link.Hash, CreateTime: time.Now().UnixMilli(), Size: link.NumberValue, FilePath: handler.path, Handler: handler, Paused: true}
 	store := f.manager.getStateStoreLocked()
 	if record, ok, err := store.pathResume(owner, link.Hash); err != nil {
 		return err
