@@ -16,6 +16,7 @@ import '../../api/verified_completion_events.dart';
 import '../../api/model/task.dart';
 import '../../util/util.dart';
 import '../modules/app/controllers/app_controller.dart';
+import '../modules/task/controllers/drive_groups.dart';
 
 class NotificationService extends GetxService {
   final Future<List<Task>> Function(List<Status>) _loadTasks;
@@ -37,6 +38,7 @@ class NotificationService extends GetxService {
   int _streamEpoch = 0;
   final _currentTasks = <String, Task>{};
   final _notified = <String>{};
+  final _notifiedGroups = <String>{};
   final _pending = <String, VerifiedCompletionEvent>{};
   static const _maximumPermissions = 2048;
   final Map<String, Status> _previousStatus = {};
@@ -324,10 +326,15 @@ class NotificationService extends GetxService {
       _currentTasks
         ..clear()
         ..addEntries(tasks.map((task) => MapEntry(task.id, task)));
+      final groups = DriveGroup.collect(tasks);
+      final changed = <String>{};
       for (final task in tasks) {
         final previous = _previousStatus[task.id];
         if (previous != null && previous != task.status) {
-          if (task.status == Status.done && task.completionView == null) {
+          if (groups.containsKey(task.driveKey)) {
+            changed.add(task.driveKey!);
+          } else if (task.status == Status.done &&
+              task.completionView == null) {
             _showNotification(
                 title: 'notificationTaskDone'.tr, body: task.name);
           } else if (task.status == Status.error) {
@@ -336,6 +343,14 @@ class NotificationService extends GetxService {
           }
         }
         _previousStatus[task.id] = task.status;
+      }
+      for (final key in changed) {
+        final group = groups[key]!;
+        if (group.settled && _notifiedGroups.add(key)) {
+          if (_notifiedGroups.length > _maximumPermissions)
+            _notifiedGroups.remove(_notifiedGroups.first);
+          _showNotification(title: group.title, body: group.summary);
+        }
       }
       _previousStatus.removeWhere((id, _) => !_currentTasks.containsKey(id));
       final domains = tasks

@@ -28,6 +28,8 @@ import '../modules/task/controllers/task_downloading_controller.dart';
 import '../modules/task/views/task_view.dart';
 import '../routes/app_pages.dart';
 import 'mac_task_failure.dart';
+import '../modules/task/controllers/drive_groups.dart';
+import '../modules/task/views/drive_group_row.dart';
 
 /// Compact diagnostics for a running row: streams in use against the limit,
 /// or the rate-limit wait that explains a stall.
@@ -43,6 +45,10 @@ String streamsLabel(TaskStats? stats) {
 class BuildTaskListView extends GetView {
   final List<Task> tasks;
   final List<String> selectedTaskIds;
+  final List<Object>? groupedRows;
+  final bool searching;
+  final Set<String> expandedGroups;
+  final ValueChanged<String>? toggleGroup;
   final bool macos;
   final Map<String, HttpCompletionView> httpCompletions;
   final VoidCallback? onShowDetails;
@@ -51,6 +57,10 @@ class BuildTaskListView extends GetView {
     Key? key,
     required this.tasks,
     required this.selectedTaskIds,
+    this.groupedRows,
+    this.searching = false,
+    this.expandedGroups = const {},
+    this.toggleGroup,
     this.macos = false,
     this.httpCompletions = const {},
     this.onShowDetails,
@@ -80,16 +90,27 @@ class BuildTaskListView extends GetView {
 
   Widget buildTaskList(BuildContext context, List<Task> tasks) {
     if (macos) {
+      final rows = groupedRows ?? tasks;
+      String rowId(Object r) =>
+          r is DriveGroup ? 'batch:${r.key}' : (r as Task).id;
       final positions = {
-        for (final (index, task) in tasks.indexed) task.id: index
+        for (final (index, row) in rows.indexed) rowId(row): index
       };
       return ListView.builder(
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-        itemCount: tasks.length,
+        itemCount: rows.length,
         itemBuilder: (context, index) {
-          final task = tasks[index];
+          final row = rows[index];
+          if (row is DriveGroup)
+            return DriveGroupRow(
+                key: ValueKey(rowId(row)),
+                group: row,
+                searching: searching,
+                expanded: searching || expandedGroups.contains(row.key),
+                toggle: () => toggleGroup?.call(row.key));
+          final task = row as Task;
           return KeyedSubtree(
               key: ValueKey(task.id), child: item(context, task));
         },
@@ -100,8 +121,8 @@ class BuildTaskListView extends GetView {
     final isNarrow = MediaQuery.sizeOf(context).width < 600;
     final palette = LiquidPalette.of(context);
     return ListView.separated(
-      physics: const BouncingScrollPhysics(
-          parent: AlwaysScrollableScrollPhysics()),
+      physics:
+          const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       padding: EdgeInsets.fromLTRB(
         isNarrow ? 10 : 16,
         10,
@@ -738,7 +759,7 @@ class BuildTaskListView extends GetView {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        task.name,
+                                        task.memberLabel,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -823,7 +844,8 @@ class BuildTaskListView extends GetView {
                               color: colors.danger,
                               onPressed: openRecovery,
                             ),
-                          if (task.status == Status.error && canSyncTaskLogin(task))
+                          if (task.status == Status.error &&
+                              canSyncTaskLogin(task))
                             rowAction(
                               tooltip: 'taskRecoverySyncDrive'.tr,
                               symbol: 'person.crop.circle',
@@ -1017,8 +1039,8 @@ class BuildTaskListView extends GetView {
                     task.open();
                   },
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 9),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                     child: Row(
                       children: [
                         LiquidFileGlyph(
@@ -1054,8 +1076,7 @@ class BuildTaskListView extends GetView {
                                     Tooltip(
                                       message: 'updateUrlListeningTip'.tr,
                                       child: Padding(
-                                        padding:
-                                            const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.only(left: 6),
                                         child: Icon(
                                           Icons.hearing,
                                           size: 14,
@@ -1095,9 +1116,8 @@ class BuildTaskListView extends GetView {
                                       .clamp(0.0, 1.0),
                                   height: 2.5,
                                   highlighted: selected,
-                                  color: selected
-                                      ? Colors.white
-                                      : palette.success,
+                                  color:
+                                      selected ? Colors.white : palette.success,
                                 ),
                               ],
                               const SizedBox(height: 4),
@@ -1126,18 +1146,16 @@ class BuildTaskListView extends GetView {
                               quietAction(
                                 tooltip: 'downloadPath'.tr,
                                 icon: CupertinoIcons.folder,
-                                color: selected
-                                    ? Colors.white
-                                    : palette.secondary,
+                                color:
+                                    selected ? Colors.white : palette.secondary,
                                 onPressed: () => task.explorer(),
                               )
                             else if (isRunning())
                               quietAction(
                                 tooltip: 'pause'.tr,
                                 icon: CupertinoIcons.pause_fill,
-                                color: selected
-                                    ? Colors.white
-                                    : palette.secondary,
+                                color:
+                                    selected ? Colors.white : palette.secondary,
                                 onPressed: () async {
                                   try {
                                     await pauseTask(task.id);
@@ -1153,9 +1171,8 @@ class BuildTaskListView extends GetView {
                               HttpTaskRetryButton(
                                 key: ValueKey('retry-${task.id}'),
                                 task: task,
-                                color: selected
-                                    ? Colors.white
-                                    : palette.secondary,
+                                color:
+                                    selected ? Colors.white : palette.secondary,
                                 legacyContinue: () => continueTask(task.id),
                                 refresh: () async {
                                   await taskListController.getTasksState();
@@ -1170,15 +1187,14 @@ class BuildTaskListView extends GetView {
                                 icon: task.handoff?.blocked == true
                                     ? CupertinoIcons.arrow_clockwise
                                     : CupertinoIcons.play_fill,
-                                color: selected
-                                    ? Colors.white
-                                    : palette.secondary,
+                                color:
+                                    selected ? Colors.white : palette.secondary,
                                 onPressed: () async {
                                   try {
                                     if (task.handoff?.blocked == true) {
-                                      final result = await Get.find<
-                                              AppController>()
-                                          .checkBrowserHandoff(task);
+                                      final result =
+                                          await Get.find<AppController>()
+                                              .checkBrowserHandoff(task);
                                       showMessage('浏览器交接', result.message);
                                     } else {
                                       await continueTask(task.id);

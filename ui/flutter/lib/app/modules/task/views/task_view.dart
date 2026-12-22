@@ -27,6 +27,8 @@ import '../controllers/task_controller.dart';
 import '../controllers/task_downloaded_controller.dart';
 import '../controllers/task_downloading_controller.dart';
 import 'task_downloaded_view.dart';
+import '../controllers/drive_groups.dart';
+import '../controllers/drive_files.dart';
 import 'task_batch_groups.dart';
 import 'http_completion_status.dart';
 import 'mac_task_details.dart';
@@ -319,6 +321,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
   final search = TextEditingController();
   final searchFocus = FocusNode();
   final listFocus = FocusNode();
+  final _expandedGroups = <String>{};
   List<Task> visibleTasks = const [];
   int filter = 0;
   bool? _detailsPreference;
@@ -352,6 +355,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
     }
     setState(() {
       _apiScope = current;
+      _expandedGroups.clear();
       _detailsPreference = false;
       _detailsVisible = false;
       _automaticTaskId = null;
@@ -535,8 +539,10 @@ class _MacTaskViewState extends State<_MacTaskView> {
             final all = taskList.tasks.toList();
             final query = search.text.trim();
             final visible = filterMacTasks(all, filter, query);
-            visibleTasks = visible;
-            final visibleIds = visible.map((task) => task.id).toList();
+            final grouped = DriveRows(all, visible, _expandedGroups,
+                searching: query.isNotEmpty);
+            visibleTasks = grouped.selectable;
+            final visibleIds = visibleTasks.map((task) => task.id).toList();
             final visibleSet = visibleIds.toSet();
             if (taskList.selectedTaskIds
                     .any((id) => !visibleSet.contains(id)) ||
@@ -550,7 +556,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
             }
             final current = selection.value;
             Task? selected;
-            for (final task in visible) {
+            for (final task in visibleTasks) {
               if (task.id == current?.id) {
                 selected = task;
                 break;
@@ -564,15 +570,15 @@ class _MacTaskViewState extends State<_MacTaskView> {
               });
             }
             final automatic = selected == null && query.isEmpty
-                ? visible.firstWhereOrNull((task) =>
+                ? visibleTasks.firstWhereOrNull((task) =>
                         task.id == _automaticTaskId &&
                         task.status == Status.running) ??
-                    visible.firstWhereOrNull(
+                    visibleTasks.firstWhereOrNull(
                         (task) => task.status == Status.running)
                 : null;
             _automaticTaskId = automatic?.id;
             final detailsTask = selected ?? automatic;
-            final taskRows = _buildTaskList(visible, query);
+            final taskRows = _buildTaskList(visible, query, grouped);
             final showDetails = detailsTask != null &&
                 (_detailsPreference ?? (automatic != null || _detailsVisible));
             _detailsVisible = showDetails;
@@ -628,7 +634,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
     );
   }
 
-  Widget _buildTaskList(List<Task> visible, String query) {
+  Widget _buildTaskList(List<Task> visible, String query, DriveRows grouped) {
     final error = taskList.error.value;
     if (taskList.isLoading.value) {
       return const Center(child: CupertinoActivityIndicator());
@@ -678,7 +684,13 @@ class _MacTaskViewState extends State<_MacTaskView> {
               behavior: HitTestBehavior.opaque,
               onPointerDown: (_) => listFocus.requestFocus(),
               child: BuildTaskListView(
-                tasks: visible,
+                tasks: grouped.selectable,
+                groupedRows: grouped.rows,
+                searching: query.isNotEmpty,
+                expandedGroups: _expandedGroups,
+                toggleGroup: (key) => setState(() {
+                  if (!_expandedGroups.remove(key)) _expandedGroups.add(key);
+                }),
                 httpCompletions: widget.httpCompletions,
                 selectedTaskIds: taskList.selectedTaskIds,
                 onShowDetails: _showTaskDetails,
@@ -1134,11 +1146,14 @@ extension TaskEnhance on Task {
     final files = meta.res?.files;
     if (protocol == Protocol.netdisk && !isFolder && files?.length == 1) {
       final relative = Util.safeDir(files!.single.path);
-      if (path.isAbsolute(relative) || path.split(relative).contains('..') ||
-          path.basename(name) != name || name == '.' || name == '..') {
+      if (path.isAbsolute(relative) ||
+          path.split(relative).contains('..') ||
+          path.basename(name) != name ||
+          name == '.' ||
+          name == '..') {
         return '';
       }
-      return path.join(root, relative, name);
+      return savedDrivePath(this) ?? path.join(root, relative, name);
     }
     return path.join(root, Util.safeDir(name));
   }

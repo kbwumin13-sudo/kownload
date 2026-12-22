@@ -34,6 +34,9 @@ class Task {
   bool sourceFrozen = false;
   @JsonKey(includeFromJson: false, includeToJson: false)
   HttpCompletionProjection? completionView;
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  ({String dataset, String batch, int count})? driveGroup;
+
   String id;
   String name;
   Protocol? protocol;
@@ -62,6 +65,28 @@ class Task {
         ? (_$TaskFromJson({...json, 'protocol': null})
           ..protocol = Protocol.netdisk)
         : _$TaskFromJson(json);
+    final group = json['driveGroup'];
+    final extra = task.meta.req.extra;
+    if (task.protocol == Protocol.netdisk &&
+        group is Map &&
+        extra is Map &&
+        group['batch'] is String &&
+        group['batch'] == extra['batchId'] &&
+        (group['batch'] as String).isNotEmpty &&
+        group['count'] is int &&
+        group['count'] >= 2 &&
+        group['count'] <= 10000 &&
+        group['dataset'] is String &&
+        RegExp(r'^[0-9a-f]{32}$').hasMatch(group['dataset']) &&
+        extra['file'] is Map &&
+        extra['file']['id'] is String &&
+        extra['file']['id'] != '') {
+      task.driveGroup = (
+        dataset: group['dataset'] as String,
+        batch: group['batch'] as String,
+        count: group['count'] as int
+      );
+    }
     task.sourceFrozen = json['pathFreeze'] != null;
     if (json['handoff'] is Map)
       task.handoff = TaskHandoff.fromJson(json['handoff']);
@@ -88,7 +113,8 @@ extension TaskTorrentInfo on Task {
   bool get fetchingTorrentInfo =>
       protocol == Protocol.bt && status == Status.running && meta.res == null;
 
-  String? get diskImageStatusKey => switch ((status, progress.diskImageStatus)) {
+  String? get diskImageStatusKey =>
+      switch ((status, progress.diskImageStatus)) {
         (Status.running, 'checking') => 'diskImageChecking',
         (Status.done, 'verified') => 'diskImageVerified',
         (Status.done, 'unverified') => 'diskImageUnverified',
@@ -125,4 +151,25 @@ class Progress {
       _$ProgressFromJson(json);
 
   Map<String, dynamic> toJson() => _$ProgressToJson(this);
+}
+
+extension DriveTask on Task {
+  String? get driveKey {
+    final g = driveGroup;
+    return g == null ? null : '${g.dataset}/${g.batch}';
+  }
+
+  String get memberDirectory {
+    final files = meta.res?.files;
+    if (protocol != Protocol.netdisk) return '';
+    if (files != null && files.length == 1 && files.first.path.isNotEmpty)
+      return files.first.path;
+    final extra = meta.req.extra;
+    if (extra is Map && extra['file'] is Map && extra['file']['path'] is String)
+      return extra['file']['path'];
+    return '';
+  }
+
+  String get memberLabel =>
+      memberDirectory.isEmpty ? name : '$memberDirectory/$name';
 }

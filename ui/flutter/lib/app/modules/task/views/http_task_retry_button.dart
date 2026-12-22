@@ -192,7 +192,8 @@ class _HttpTaskRetryButtonState extends State<HttpTaskRetryButton> {
     _busy = false;
   }
 
-  bool get _supportsRetry => widget.task.protocol == Protocol.http ||
+  bool get _supportsRetry =>
+      widget.task.protocol == Protocol.http ||
       widget.task.protocol == Protocol.netdisk;
 
   bool _current(int epoch, api.ActiveApiSnapshot snapshot, String taskId) =>
@@ -257,8 +258,7 @@ class _HttpTaskRetryButtonState extends State<HttpTaskRetryButton> {
       return;
     }
     final taskId = widget.task.id;
-    if (!_supportsRetry ||
-        widget.task.handoff?.blocked == true) {
+    if (!_supportsRetry || widget.task.handoff?.blocked == true) {
       return;
     }
     // Capture intent at the click, not after a concurrent action's ACK arrives.
@@ -418,4 +418,67 @@ class _HttpTaskRetryButtonState extends State<HttpTaskRetryButton> {
               widget.feedback?.stage(widget.task) != RecoveryStage.queryRetry
           ? null
           : _run);
+}
+
+// Group retries share the row button's in-flight ledger. A lost reply can
+// only be queried. Legacy tasks use the same original-ID action as the row.
+Future<bool> retryDriveMember(Task task, TaskRecoveryFeedback feedback) async {
+  final snapshot = api.activeApiSnapshot;
+  final group = task.driveGroup;
+  if (snapshot == null || group == null || task.status != Status.error)
+    return false;
+  final session = _applicationRetrySession;
+  final previous = session._forTask(snapshot, task.id);
+  final attempt = feedback.begin(task, queryRetry: previous != null);
+  if (attempt == null) return false;
+  var outcome = RecoveryStage.rejected;
+  try {
+    final identity = await HttpRecoveryApi.readIdentity(snapshot);
+    if (!snapshot.isCurrent ||
+        identity == null ||
+        identity.datasetId != group.dataset) return false;
+    if (previous != null && !previous.acknowledged) {
+      outcome = RecoveryStage.queryRetry;
+      if (!identical(previous.api.snapshot, snapshot) ||
+          previous.api.identity.datasetId != identity.datasetId) return false;
+      session._acknowledge(
+          previous, await previous.api.query(action: previous.action));
+      if (previous.acknowledged) outcome = RecoveryStage.submitted;
+      return previous.acknowledged;
+    }
+    final client = HttpRecoveryApi(
+        snapshot: snapshot, identity: identity, taskId: task.id);
+    final state = (await client.query()).recovery;
+    if (!snapshot.isCurrent || state == null || state.status != 'error')
+      return false;
+    if (previous != null &&
+        (state.management != 'managed' ||
+            state.episode == previous.action.expectedEpisode)) return false;
+    if (state.management == 'legacy') {
+      outcome = RecoveryStage.unknown;
+      await api.continueTask(task.id, distinguishRejection: true);
+      outcome = RecoveryStage.submitted;
+      return true;
+    }
+    if (state.management != 'managed' ||
+        !state.retryAllowed ||
+        state.episode == null ||
+        state.sourceRevision == null) return false;
+    final random = Random.secure();
+    final id = List.generate(
+            16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+    final candidate = _Attempt(client,
+        HttpRetryAction('user-$id', state.episode!, state.sourceRevision!));
+    if (!identical(session._retain(candidate, previous: previous), candidate))
+      return false;
+    outcome = RecoveryStage.queryRetry;
+    final reply = await client.retry(candidate.action);
+    if (!snapshot.isCurrent) return false;
+    session._acknowledge(candidate, reply);
+    if (candidate.acknowledged) outcome = RecoveryStage.submitted;
+    return candidate.acknowledged;
+  } finally {
+    feedback.report(attempt, outcome);
+  }
 }

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 
+	cloud "github.com/GopeedLab/gopeed/internal/netdisk"
 	"github.com/GopeedLab/gopeed/pkg/base"
 	"github.com/GopeedLab/gopeed/pkg/download"
+	disk "github.com/GopeedLab/gopeed/pkg/protocol/netdisk"
 	"github.com/GopeedLab/gopeed/pkg/rest/model"
 	"github.com/gorilla/mux"
 )
@@ -28,9 +30,16 @@ func registerTaskReadRoutes(router *mux.Router, core taskCompletionCore) {
 type taskCompletionReader struct{ core taskCompletionCore }
 
 type taskCompletionResponse struct {
-	task    *download.Task
-	view    *completionView
-	effects *mcpTaskEffects
+	task       *download.Task
+	driveGroup *driveGroupView
+	view       *completionView
+	effects    *mcpTaskEffects
+}
+
+type driveGroupView struct {
+	Dataset string `json:"dataset"`
+	Batch   string `json:"batch"`
+	Count   int    `json:"count"`
 }
 
 type mcpTaskEffects struct {
@@ -40,7 +49,7 @@ type mcpTaskEffects struct {
 
 func (response taskCompletionResponse) MarshalJSON() ([]byte, error) {
 	raw, err := json.Marshal(response.task)
-	if err != nil || response.view == nil && response.effects == nil {
+	if err != nil || response.view == nil && response.effects == nil && response.driveGroup == nil {
 		return raw, err
 	}
 	// Task has its own MarshalJSON method. Keep its public fields and number
@@ -49,6 +58,12 @@ func (response taskCompletionResponse) MarshalJSON() ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
+	}
+	if response.driveGroup != nil {
+		fields["driveGroup"], err = json.Marshal(response.driveGroup)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if response.view != nil {
 		fields["completionView"], err = json.Marshal(response.view)
@@ -78,6 +93,7 @@ func (reader taskCompletionReader) read(ids []string) (map[string]taskCompletion
 		return nil, err
 	}
 	responses := make(map[string]taskCompletionResponse, len(snapshots))
+	driveRequests := make(map[string]*disk.ReqExtra)
 	for _, id := range ids {
 		snapshot, found := snapshots[id]
 		if !found {
@@ -110,7 +126,24 @@ func (reader taskCompletionReader) read(ids []string) (map[string]taskCompletion
 			view := unavailableCompletionView(identity.DatasetID, id)
 			response.view = &view
 		}
+		if t := snapshot.Task; t.Protocol == "netdisk" && t.Meta != nil && t.Meta.Req != nil {
+			req := *t.Meta.Req
+			if base.ParseReqExtra[disk.ReqExtra](&req) == nil {
+				if e, ok := req.Extra.(*disk.ReqExtra); ok && e != nil && e.Deferred {
+					driveRequests[id] = e
+				}
+			}
+		}
 		responses[id] = response
+	}
+	if owner, ok := reader.core.(interface{ NetdiskService() *cloud.Service }); ok && len(driveRequests) > 0 {
+		if service := owner.NetdiskService(); service != nil {
+			for id, n := range service.MemberCounts(driveRequests) {
+				value := responses[id]
+				value.driveGroup = &driveGroupView{identity.DatasetID, driveRequests[id].BatchID, n}
+				responses[id] = value
+			}
+		}
 	}
 	return responses, nil
 }

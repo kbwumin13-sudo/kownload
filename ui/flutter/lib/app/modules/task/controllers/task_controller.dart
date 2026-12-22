@@ -151,7 +151,7 @@ List<Task> filterMacTasks(Iterable<Task> tasks, int filter, String query) {
         (filter == 1 ? task.status == Status.done : task.status != Status.done);
     return inSegment &&
         (needle.isEmpty ||
-            task.name.toLowerCase().contains(needle) ||
+            task.memberLabel.toLowerCase().contains(needle) ||
             task.meta.req.url.toLowerCase().contains(needle));
   }).toList();
 }

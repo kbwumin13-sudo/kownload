@@ -600,7 +600,9 @@ Future<void> putConfig(DownloaderConfig config) async {
   return _parse(() => _client.dio.put("api/v1/config", data: config), null);
 }
 
-ActiveApiSnapshot? get activeMediaToolsSnapshot {
+ActiveApiSnapshot? get activeMediaToolsSnapshot => activeLocalSnapshot;
+
+ActiveApiSnapshot? get activeLocalSnapshot {
   final snapshot = activeApiSnapshot;
   if (!Util.isMacos() ||
       snapshot == null ||

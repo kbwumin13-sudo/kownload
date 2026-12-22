@@ -833,6 +833,28 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
         ?? contentView?.bounds.size ?? .zero
       result(["visible": visibleToUser, "mode": presentation.rawValue,
               "width": size.width, "height": size.height])
+    case "driveFileKind":
+      guard let path = args["path"] as? String, path.hasPrefix("/"), !path.utf8.contains(0) else {
+        invalid("invalid file path")
+        return
+      }
+      // Inspect the directory entry without opening or materializing a cloud file.
+      DispatchQueue.global(qos: .utility).async {
+        var info = stat()
+        let kind: String
+        if lstat(path, &info) != 0 {
+          kind = errno == ENOENT ? "missing" : "unavailable"
+        } else if info.st_flags & UInt32(SF_DATALESS) != 0 {
+          kind = "placeholder"
+        } else {
+          switch info.st_mode & S_IFMT {
+          case S_IFREG: kind = "file"
+          case S_IFDIR: kind = "directory"
+          default: kind = "unsupported"
+          }
+        }
+        DispatchQueue.main.async { result(kind) }
+      }
     case "chooseDirectory", "chooseFiles":
       let directories = call.method == "chooseDirectory"
       for key in ["title", "initialDirectory"] where args[key] != nil && !(args[key] is String) {
