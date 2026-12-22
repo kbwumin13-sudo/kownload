@@ -71,3 +71,18 @@ BT 按两个时段分别使用 AB、BA 顺序，order 从 0 开始。popular、w
 - 子进程退出后再由原内核独占文件目录。清单只可交给隔离实例的本地种子补充接口做二次校验。超时和失败回到原始输入。端到端计时包含进程启动、等待、交接和校验。分别记录辅助进程是否实际交回清单或节点，回退成功不算辅助内核成功。
 
 在此目录执行 `python3 -m unittest test_bt_scout` 可离线验证过滤、哈希复核、超时回退与无文件查询约束。
+
+### 全程 qBittorrent 候选
+
+`internal/protocol/qbtrial` 是单任务验证适配器。仅用 `qbtrial` 构建标签和临时 Go overlay 将隔离内核的 BT 管理器替换为该实现。常规编译、用户数据库和默认下载策略均不变。
+
+在 macOS 上准备独立的 qBittorrent 5.2.3 应用、项目固定的 Go 工具链、Python 3.12 和 libtorrent 2.1.3 绑定，并确保 cua-driver 已可用。从仓库根目录运行以下命令。
+
+```sh
+go test -tags nosqlite,qbtrial -race ./internal/protocol/qbtrial
+python3 scripts/speed-benchmark/qb_trial.py --app /path/to/qbittorrent.app
+```
+
+脚本构建临时桌面内核，启动一个独立的 qBittorrent profile，生成 12 MiB 的回环做种端和 Tracker。Python 绑定仅用于生成样本和供种。Kownload 的任务 API 创建任务，qBittorrent 负责下载清单、连接节点、写文件和分片校验。验证步骤包括中途暂停、观察引擎进度保持、继续、逐字节比对文件和移除测试任务。每次使用新的临时目录、随机口令和回环端口，不连接已运行的日用 profile。
+
+候选只支持批准的 v1 样本、空的临时保存目录和内存任务。可选恢复仅对已有有效进度的单文件尝试一次，停止后保留数据，重新加入原种子并校验。公开磁力的恢复仅使用匹配哈希的清单和原始 Tracker。隔离实例不接管旧任务，不支持跨进程续传、v2、混合种子或长期做种。该脚本不修改网络配置，也不包含公网直连逻辑。
