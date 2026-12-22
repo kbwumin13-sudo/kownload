@@ -1,14 +1,14 @@
 # kownload 使用指南
 
-[← 返回主页](../README.md) · [发行说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v1.9.3-kownload.48)
+[← 返回主页](../README.md) · [发行说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.0)
 
-本指南适用于正式版 **1.9.3-kownload.48（build 61）**。应用、助手、[完整源码包](https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.48/kownload-v1.9.3-kownload.48-source.tar.gz)和 [SHA-256 校验文件](https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.48/SHA256SUMS.txt)均由同一 Release 提供。
+本指南适用于正式版 **2.0.0**。应用、助手、[完整源码包](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-v2.0.0-source.tar.gz)和 [SHA-256 校验文件](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/SHA256SUMS.txt)均由同一 Release 提供。
 
 ## 安装与升级
 
 需要 macOS 12 或更新系统、Apple Silicon（M 系列芯片）。
 
-1. 下载 [macOS arm64 DMG](https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.48/kownload-v1.9.3-kownload.48-macos-arm64.dmg)，打开后将 `kownload.app` 拖入 `Applications`。
+1. 下载 [macOS arm64 DMG](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-v2.0.0-macos-arm64.dmg)，打开后将 `kownload.app` 拖入 `Applications`。
 2. 打开应用，跟随使用引导选择下载目录。
 3. 按 **⌃⌥D** 唤起面板，粘贴链接并回车。
 
@@ -22,11 +22,19 @@
 
 首次打开新版会把旧数据根 `~/Library/Application Support/com.gopeed.gopeed` 只读导入 `~/Library/Application Support/io.github.kbwumin13-sudo.kownload`。任务、设置和扩展继续沿用，旧目录保留。导入前退出旧版，之后重新连接浏览器助手。详细说明见 [身份迁移](IDENTITY_MIGRATION.md)。
 
+## 从轻面板到下载列表
+
+按 **⌃⌥D** 打开轻面板。粘贴链接后，左侧点阵会切换图案。先核对「保存到」，再按回车。种子文件可以从访达拖入，网页媒体可先预览画质。轻面板每个筛选项最多展示三条任务。
+
+点「全部下载」打开管理窗口，**⌘F** 搜索，**Esc** 关闭搜索。选择任务后按 **⌥⌘I** 切换检查器，指向进度条查看分段或分片。磁力迟迟拿不到清单时，可在详情里补充同一资源的原种子。BT 只在内核报告真实位置时显示已校验位置，否则标注比例估算。
+
+在任务行的「更多」里选择删除，核对是否保留本地文件，按住确认约一秒。提前松开会取消。网盘批次可核对本地文件、关联改名后的目录，按提示处理缺失项。
+
 ## 浏览器助手
 
 支持 Chrome 与 Edge，负责普通下载交接以及网页媒体、网盘文件选择。
 
-扩展版本为 0.6.1，请使用 build 61 配套的 [新版助手 ZIP](https://github.com/kbwumin13-sudo/kownload/releases/download/v1.9.3-kownload.48/kownload-browser-helper-0.6.1-1.9.3-kownload.48.zip)。解压后按 [浏览器助手安装与首次连接](../browser-media-extension/README.md#安装与首次连接) 加载助手，在弹窗检查连接，再按需同步设置、授权接管。Chrome 和 Edge 商店仍处于送审材料准备阶段。
+扩展版本为 0.6.1，请使用 kownload 2.0.0 配套的 [新版助手 ZIP](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-browser-helper-0.6.1-2.0.0.zip)。解压后按 [浏览器助手安装与首次连接](../browser-media-extension/README.md#安装与首次连接) 加载助手，在弹窗检查连接，再按需同步设置、授权接管。Chrome 和 Edge 商店仍处于送审材料准备阶段。
 
 在普通网页中选中链接后，可从助手弹窗打开「预览选中链接」。也可以在 App 内粘贴多行 HTTP(S) 地址。预览中可核对重复或无效项、选定目录，确认后才创建勾选的任务。
 
@@ -71,7 +79,7 @@ pipx install yt-dlp
 
 可粘贴分享链接，或在支持的网盘网页选择文件与目录后交给 App。百度、夸克已有真实账号文件与目录下载记录；其余平台的受控测试与真实账号状态详见 [能力矩阵](../NETDISK_PROVIDERS.md)。
 
-登录凭据仅在内存中保留。暂停或重启后，按应用提示打开对应网页并同步登录状态，再继续原任务。
+百度和夸克可选择在本机记住账号，凭据由 macOS 钥匙串保管。临时登录只在本次会话中有效。如果升级后钥匙串无法读取或登录过期，请在原网盘页面登录原账号，再同步浏览器。勾选「需要时临时转存」才授权本次转存；支持的已验证账号可另行选择以后默认勾选。
 
 ## MCP：先读取，再按需授权
 
