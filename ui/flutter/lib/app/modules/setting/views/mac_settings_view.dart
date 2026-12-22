@@ -15,6 +15,7 @@ import '../../../../macos/mac_onboarding.dart';
 import '../../../../macos/mac_panel.dart';
 import '../../../../macos/mac_widgets.dart';
 import '../../../../theme/apple_motion.dart';
+import '../../../../theme/liquid_glass.dart';
 import '../../../../util/locale_manager.dart';
 import '../../../../util/package_info.dart';
 import '../../../../util/release_updates.dart';
@@ -161,8 +162,9 @@ class _MacSettingsViewState extends State<MacSettingsView> {
 
   Future<void> _removeNetdiskAccount(NetdiskAccountConnection account) async {
     final providerName = netdiskProviders[account.provider] ?? account.provider;
-    final label =
-        account.displayName.isNotEmpty ? account.displayName : account.accountId;
+    final label = account.displayName.isNotEmpty
+        ? account.displayName
+        : account.accountId;
     final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -1173,7 +1175,8 @@ class _MacSettingsViewState extends State<MacSettingsView> {
             LayoutBuilder(builder: (context, constraints) {
               const label = Text('保存位置', style: TextStyle(fontSize: 13));
               final field = DirectorySelector(
-                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w400),
+                textStyle:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w400),
                 controller: _directory,
                 showLabel: false,
                 allowEdit: true,
@@ -1181,7 +1184,8 @@ class _MacSettingsViewState extends State<MacSettingsView> {
                 onEditComplete: _saveDirectory,
               );
               if (constraints.maxWidth < 420) {
-                return Column(crossAxisAlignment: CrossAxisAlignment.start,
+                return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [label, const SizedBox(height: 8), field]);
               }
               return Row(children: [
@@ -1251,7 +1255,8 @@ class _MacSettingsViewState extends State<MacSettingsView> {
                   const SizedBox(width: 6),
                   PopupMenuButton<String>(
                     key: ValueKey('settings-netdisk-actions-${account.id}'),
-                    tooltip: '管理${account.displayName.isEmpty ? '网盘账号' : account.displayName}',
+                    tooltip:
+                        '管理${account.displayName.isEmpty ? '网盘账号' : account.displayName}',
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 132),
                     iconSize: 18,
@@ -1267,7 +1272,8 @@ class _MacSettingsViewState extends State<MacSettingsView> {
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10)),
                     popUpAnimationStyle: AnimationStyle(
-                        duration: AppleMotion.duration(context, AppleMotion.fast,
+                        duration: AppleMotion.duration(
+                            context, AppleMotion.fast,
                             reducedDuration: Duration.zero)),
                     itemBuilder: (context) => [
                       if (!account.isDefault)
@@ -1429,13 +1435,14 @@ class _MacSettingsViewState extends State<MacSettingsView> {
             ),
           ),
           Container(
+            foregroundDecoration: glassRim(14, c.dark),
             decoration: BoxDecoration(
               color: c.cardGlass,
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: c.hairline, width: .5),
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(14),
               child: Column(
                 children: [
                   for (var i = 0; i < rows.length; i++) ...[
@@ -1529,21 +1536,23 @@ class _MacSettingsViewState extends State<MacSettingsView> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onChanged == null ? null : () => onChanged(!value),
-            child: OverflowBox(
-              minWidth: 60,
-              maxWidth: 60,
-              minHeight: 40,
-              maxHeight: 40,
-              child: Transform.scale(
-                scale: .64,
-                child: Switch.adaptive(
-                  activeTrackColor: MacColors.of(context).accent,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  value: value,
-                  onChanged: onChanged,
-                ),
-              ),
-            ),
+            child: _SwitchPress(
+                enabled: onChanged != null,
+                child: OverflowBox(
+                  minWidth: 60,
+                  maxWidth: 60,
+                  minHeight: 40,
+                  maxHeight: 40,
+                  child: Transform.scale(
+                    scale: .64,
+                    child: Switch.adaptive(
+                      activeTrackColor: MacColors.of(context).accent,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      value: value,
+                      onChanged: onChanged,
+                    ),
+                  ),
+                )),
           ),
         ),
       ),
@@ -1589,5 +1598,38 @@ class _MacSettingsViewState extends State<MacSettingsView> {
         },
       ),
     );
+  }
+}
+
+class _SwitchPress extends StatefulWidget {
+  final Widget child;
+  final bool enabled;
+  const _SwitchPress({required this.enabled, required this.child});
+  @override
+  State<_SwitchPress> createState() => _SwitchPressState();
+}
+
+class _SwitchPressState extends State<_SwitchPress> {
+  bool pressed = false;
+  void _set(bool down) {
+    if (down == pressed) return;
+    setState(() => pressed = down);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = pressed && widget.enabled && !AppleMotion.reduced(context);
+    return Listener(
+        onPointerDown: (_) => _set(true),
+        onPointerUp: (_) => _set(false),
+        onPointerCancel: (_) => _set(false),
+        child: AnimatedContainer(
+            duration: AppleMotion.duration(context, AppleMotion.fast,
+                reducedDuration: Duration.zero),
+            curve: AppleMotion.snappy,
+            transformAlignment: Alignment.center,
+            transform: Matrix4.diagonal3Values(
+                active ? 1.048 : 1, active ? .972 : 1, 1),
+            child: widget.child));
   }
 }

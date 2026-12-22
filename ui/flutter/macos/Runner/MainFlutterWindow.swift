@@ -141,6 +141,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   private var appearanceChannel: FlutterMethodChannel?
   static var pendingTorrentFiles = [String]()
   private var panelChannel: FlutterMethodChannel?
+  private var downloadStatus: DownloadStatusItem?
   private var browserProfileChannel: FlutterMethodChannel?
   private var identityChannel: FlutterMethodChannel?
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -892,6 +893,16 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
           result(selectedPaths)
         }
       }
+    case "installMenu":
+      guard let items = args["items"] as? [[String: Any]] else { invalid("Missing menu items"); return }
+      if downloadStatus == nil {
+        downloadStatus = DownloadStatusItem { [weak self] event, value in self?.sendPanelEvent?(event, value) }
+      }
+      downloadStatus?.install(items)
+      result(true)
+    case "downloadStatus":
+      downloadStatus?.update(args)
+      result(nil)
     case "getShowInDock": result(DockPreference.showInDock())
     case "setShowInDock":
       guard let show = boolean("show") else { invalid("show must be a bool"); return }
@@ -1308,4 +1319,150 @@ private final class LinkDropView: NSView {
     return true
   }
 
+}
+
+
+/// Single AppKit status item. Samples come from the existing task snapshots.
+final class DownloadStatusItem: NSObject {
+  private let item = NSStatusBar.system.statusItem(withLength: 30)
+  private let menu = NSMenu()
+  private let send: (String, Any?) -> Void
+  private var samples = [Double]()
+  private var speed = ""
+  private var progress: CGFloat = 0
+  private var complete = false
+  private var reset: Timer?
+  private var animation: Timer?
+  private var shown: CGFloat = 0
+  private var extent: CGFloat = 30
+
+  init(send: @escaping (String, Any?) -> Void) {
+    self.send = send
+    super.init()
+    guard let button = item.button else { return }
+    button.target = self
+    button.action = #selector(click)
+    button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    button.toolTip = "kownload"
+    button.imagePosition = .imageOnly
+    draw()
+  }
+
+  deinit {
+    reset?.invalidate()
+    animation?.invalidate()
+    NSStatusBar.system.removeStatusItem(item)
+  }
+
+  func install(_ commands: [[String: Any]]) {
+    menu.removeAllItems()
+    for command in commands {
+      if command["separator"] as? Bool == true { menu.addItem(.separator()); continue }
+      guard let id = command["id"] as? Int, let label = command["label"] as? String else { continue }
+      let entry = NSMenuItem(title: label, action: #selector(invoke(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.isEnabled = command["enabled"] as? Bool == true
+      entry.tag = id
+      menu.addItem(entry)
+    }
+    menu.autoenablesItems = false
+  }
+
+  @objc private func invoke(_ sender: NSMenuItem) { send("menuCommand", sender.tag) }
+  @objc private func click() {
+    if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+      guard let button = item.button else { return }
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 3), in: button)
+    } else { send("command", "togglePanel") }
+  }
+
+  func update(_ data: [String: Any]) {
+    if let live = data["live"] as? Bool {
+      speed = live ? (data["speed"] as? String ?? "") : ""
+      progress = min(1, max(0, (data["progress"] as? NSNumber)?.doubleValue ?? 0))
+      if live {
+        samples.append((data["bytesPerSecond"] as? NSNumber)?.doubleValue ?? 0)
+        samples = Array(samples.suffix(4))
+      } else { samples.removeAll() }
+    }
+    if data["completed"] as? Bool == true {
+      complete = true
+      reset?.invalidate()
+      reset = Timer.scheduledTimer(withTimeInterval: 1.45, repeats: false) { [weak self] _ in
+        self?.complete = false
+        self?.draw()
+      }
+    }
+    animation?.invalidate()
+    let start = ProcessInfo.processInfo.systemUptime
+    let initial = shown, oldWidth = extent
+    let goal: CGFloat = speed.isEmpty ? 30 : 132
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || (shown == progress && extent == goal) {
+      shown = progress
+      extent = goal
+      draw()
+      return
+    }
+    animation = Timer.scheduledTimer(withTimeInterval: 1.0/60, repeats: true) { [weak self] timer in
+      guard let self else { timer.invalidate(); return }
+      let t = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1.0 : min(1, (ProcessInfo.processInfo.systemUptime-start)/0.42)
+      let p = 1 - pow(1-t,3)
+      self.shown = initial + (self.progress - initial) * p
+      self.extent = oldWidth + (goal-oldWidth) * p
+      self.draw()
+      if t >= 1 { timer.invalidate() }
+    }
+  }
+
+  private func draw() {
+    guard let button = item.button else { return }
+    item.length = extent
+    button.image = Self.image(speed: speed, progress: shown, samples: samples, complete: complete, width: extent-12)
+    button.setAccessibilityLabel(speed.isEmpty ? "kownload" : "kownload " + speed)
+  }
+
+  static func image(speed: String, progress: CGFloat, samples: [Double], complete: Bool, width: CGFloat) -> NSImage {
+    let image = NSImage(size: NSSize(width: width, height: 18), flipped: true) { _ in
+      let ink: NSColor = complete ? .labelColor : .black
+      let tint = complete ? NSColor(srgbRed: 0.15, green: 0.714, blue: 0.486, alpha: 1) : ink
+      tint.setStroke()
+      let arrow = NSBezierPath()
+      arrow.lineWidth = 2
+      arrow.lineCapStyle = .round
+      arrow.lineJoinStyle = .round
+      if complete {
+        arrow.move(to: NSPoint(x:5.4,y:7.6))
+        arrow.line(to:NSPoint(x:7.8,y:10.1))
+        arrow.line(to:NSPoint(x:12.6,y:5))
+      } else {
+        arrow.move(to:NSPoint(x:9,y:2.8))
+        arrow.line(to:NSPoint(x:9,y:10.4))
+        arrow.move(to:NSPoint(x:5.7,y:7.3))
+        arrow.line(to:NSPoint(x:9,y:10.7))
+        arrow.line(to:NSPoint(x:12.3,y:7.3))
+      }
+      arrow.stroke()
+      let groove = NSRect(x:2.2,y:13.4,width:13.6,height:2.2)
+      ink.withAlphaComponent(0.24).setFill()
+      NSBezierPath(roundedRect:groove,xRadius:1.1,yRadius:1.1).fill()
+      tint.setFill()
+      var fill = groove
+      fill.size.width *= complete ? 1 : progress
+      if fill.width > 0 { NSBezierPath(roundedRect:fill,xRadius:1.1,yRadius:1.1).fill() }
+      if !speed.isEmpty {
+        (speed as NSString).draw(at:NSPoint(x:23,y:2),withAttributes:[
+          .foregroundColor:ink,.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.medium)])
+        let peak = max(1,samples.max() ?? 1)
+        for i in 0..<4 {
+          let index = i - (4 - samples.count)
+          let h = index < 0 ? 2 : 2 + 10 * samples[index] / peak
+          ink.withAlphaComponent(index < 0 ? 0.24 : 0.82).setFill()
+          NSBezierPath(roundedRect:NSRect(x:CGFloat(104+i*4),y:15-h,width:2.3,height:h),xRadius:1.1,yRadius:1.1).fill()
+        }
+      }
+      return true
+    }
+    image.isTemplate = !complete
+    return image
+  }
 }

@@ -288,6 +288,15 @@ struct PanelHostTest {
     }
     precondition(call("setPresentation", ["mode": "panel"]) == nil)
     geometry("initial panel", width: 620, height: 260)
+    for complete in [false, true] {
+      for active in [false, true] {
+        let image = DownloadStatusItem.image(speed: active ? "32.50 MiB/s" : "", progress: 0.42,
+          samples: [1, 2, 8, 4], complete: complete, width: active ? 120 : 18)
+        precondition(image.isTemplate == !complete)
+        precondition(image.tiffRepresentation != nil && image.size.height == 18)
+      }
+    }
+    print("PASS: idle, active and completed AppKit menu glyph rendering")
     precondition(window.styleMask == .borderless && window.level == .floating)
     precondition(window.canBecomeKey && !window.canBecomeMain)
     precondition(window.contentView!.bounds.size == NSSize(width: 620, height: 260))

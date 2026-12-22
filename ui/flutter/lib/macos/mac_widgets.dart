@@ -614,3 +614,43 @@ class _MacHoldDeleteState extends State<MacHoldDelete>
                         ]))))));
   }
 }
+
+OverlayEntry? _feedback;
+Timer? _feedbackDismiss;
+void macHud(BuildContext context, String message) {
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) return;
+  final c = MacColors.of(context);
+  _feedbackDismiss?.cancel();
+  _feedback?.remove();
+  _feedback = OverlayEntry(
+      builder: (context) => Positioned(
+          bottom: 24,
+          left: 16,
+          right: 16,
+          child: IgnorePointer(
+              child: Center(
+                  child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: AppleMotion.fast,
+                      builder: (_, value, child) =>
+                          Opacity(opacity: value, child: child),
+                      child: Material(
+                          color: Colors.transparent,
+                          child: LiquidGlassBox(
+                              radius: 999,
+                              fill: c.cardGlass,
+                              elevated: true,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 9),
+                              child: Text(message,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      color: c.text, fontSize: 12)))))))));
+  overlay.insert(_feedback!);
+  _feedbackDismiss = Timer(const Duration(milliseconds: 1450), () {
+    _feedback?.remove();
+    _feedback = null;
+  });
+}

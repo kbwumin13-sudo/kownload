@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../util/message.dart';
+import '../../macos/mac_widgets.dart';
+import '../../util/util.dart';
 
 class CopyButton extends StatefulWidget {
   final String? url;
@@ -15,15 +17,18 @@ class CopyButton extends StatefulWidget {
 class _CopyButtonState extends State<CopyButton> {
   bool success = false;
 
-  copy() {
+  Future<void> copy() async {
     final url = widget.url;
     if (url != null) {
       try {
-        Clipboard.setData(ClipboardData(text: url));
+        await Clipboard.setData(ClipboardData(text: url));
+        if (!mounted) return;
+        if (Util.isMacos()) macHud(context, "已复制");
         setState(() {
           success = true;
         });
         Future.delayed(const Duration(milliseconds: 300), () {
+          if (!mounted) return;
           setState(() {
             success = false;
           });

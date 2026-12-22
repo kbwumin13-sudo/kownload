@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:tray_manager/tray_manager.dart' show Menu, MenuItem;
 import '../api/model/create_task.dart';
 import '../api/model/request.dart';
 import '../app/routes/app_pages.dart';
@@ -21,6 +22,29 @@ class PanelTaskResult {
 
 /// One native window and one engine serve both the launcher and management UI.
 class MacPanel {
+  static Menu? _menu;
+  static Future<bool> installMenu(Menu menu) async {
+    final items = menu.items ?? const <MenuItem>[];
+    final installed = await _invoke('installMenu', {
+      'items': [
+        for (final item in items)
+          {
+            'id': item.id,
+            'label': item.label ?? '',
+            'separator': item.type == 'separator',
+            'enabled': !item.disabled && item.onClick != null,
+          },
+      ]
+    });
+    if (installed == true) _menu = menu;
+    return installed == true;
+  }
+
+  static bool get hasStatusItem => _menu != null;
+  static Future<void> publishStatus(Map<String, Object> values) async {
+    if (hasStatusItem) await _invoke('downloadStatus', values);
+  }
+
   static const channel = MethodChannel('gopeed/macos_panel');
   static final presentation = ValueNotifier<String>('panel');
   static final visible = ValueNotifier<bool>(false);
@@ -52,8 +76,10 @@ class MacPanel {
   static void _flashAccepted() {
     _feedback?.cancel();
     accepted.value = true;
-    _feedback = Timer(const Duration(milliseconds: 760), () => accepted.value = false);
+    _feedback =
+        Timer(const Duration(milliseconds: 760), () => accepted.value = false);
   }
+
   static Future<void>? _taskShow;
   static bool _initialized = false;
   static bool _settingsInitialized = false;
@@ -112,7 +138,10 @@ class MacPanel {
     if (_initialized) return;
     _initialized = true;
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'dragLink') {
+      if (call.method == 'menuCommand' && call.arguments is int) {
+        final item = _menu?.getMenuItemById(call.arguments as int);
+        if (item != null && !item.disabled) item.onClick?.call(item);
+      } else if (call.method == 'dragLink') {
         draggingLink.value = call.arguments == true;
       } else if (call.method == 'dropLink' && call.arguments is String) {
         draggingLink.value = false;

@@ -15,6 +15,8 @@ import '../../api/model/verified_completion_event.dart';
 import '../../api/verified_completion_events.dart';
 import '../../api/model/task.dart';
 import '../../util/util.dart';
+import '../../macos/mac_panel.dart';
+import '../modules/task/views/task_view.dart' show TaskEnhance;
 import '../modules/app/controllers/app_controller.dart';
 import '../modules/task/controllers/drive_groups.dart';
 
@@ -62,11 +64,18 @@ class NotificationService extends GetxService {
   }
 
   Future<void> _initNotifications() async {
-    const DarwinInitializationSettings initializationSettingsDarwin =
-        DarwinInitializationSettings(
-            requestAlertPermission: false,
-            requestBadgePermission: false,
-            requestSoundPermission: false);
+    final initializationSettingsDarwin = DarwinInitializationSettings(
+        notificationCategories: [
+          DarwinNotificationCategory('download.complete', actions: [
+            DarwinNotificationAction.plain('reveal', '显示',
+                options: {DarwinNotificationActionOption.foreground})
+          ])
+        ],
+        requestAlertPermission: Util.isMacos() &&
+            !Util.isIsolatedPreview &&
+            appController.downloaderConfig.value.extra.desktopNotification,
+        requestBadgePermission: false,
+        requestSoundPermission: false);
 
     final LinuxInitializationSettings initializationSettingsLinux =
         LinuxInitializationSettings(
@@ -105,7 +114,27 @@ class NotificationService extends GetxService {
 
     await flutterLocalNotificationsPlugin.initialize(
       settings: initializationSettings,
+      onDidReceiveNotificationResponse: _respond,
     );
+  }
+
+  final _revealTargets = <String, (String, DateTime)>{};
+  void _respond(NotificationResponse response) {
+    if (!Util.isMacos() ||
+        _closed ||
+        response.actionId != 'reveal' &&
+            response.notificationResponseType !=
+                NotificationResponseType.selectedNotification) return;
+    final target = _revealTargets[response.payload];
+    final task = _currentTasks[target?.$1];
+    if (task != null &&
+        task.createdAt == target?.$2 &&
+        task.supportsFileActions &&
+        identical(_snapshot, api.activeLocalSnapshot)) {
+      unawaited(task.explorer());
+    } else {
+      unawaited(MacPanel.showSettings(section: 'tasks'));
+    }
   }
 
   @override
@@ -121,7 +150,10 @@ class NotificationService extends GetxService {
   void _apiChanged() {
     _snapshot = api.activeApiSnapshot;
     _streamStopped = false;
+    _revealTargets.clear();
     _currentTasks.clear();
+    _statusPrevious.clear();
+    unawaited(MacPanel.publishStatus(const {'live': false}));
     _previousStatus.clear();
     _disconnect();
   }
@@ -299,9 +331,67 @@ class NotificationService extends GetxService {
     // Neither a failed plugin call nor a historical poll can regrant it.
     _pending.remove(key);
     _notified.add(key);
-    unawaited(
-        _showNotification(title: 'notificationTaskDone'.tr, body: task.name)
-            .catchError((Object _) {}));
+    unawaited(_completed(task, verified: true).catchError((Object _) {}));
+  }
+
+  final _statusPrevious = <String, Status>{};
+  void _publishStatus(List<Task> tasks) {
+    if (!MacPanel.hasStatusItem) return;
+    final completed = tasks.any((task) =>
+        task.status == Status.done &&
+        _statusPrevious.containsKey(task.id) &&
+        _statusPrevious[task.id] != Status.done &&
+        (task.completionView == null ||
+            (task.completionView!.available &&
+                task.completionView!.phase == 'committed' &&
+                task.completionView!.recordedMatch == true &&
+                task.completionView!.trustedErrorCategory == null)));
+    _statusPrevious
+      ..clear()
+      ..addEntries(tasks.map((t) => MapEntry(t.id, t.status)));
+    unawaited(MacPanel.publishStatus(
+        {...menuSnapshot(tasks), 'completed': completed}));
+  }
+
+  static Map<String, Object> menuSnapshot(Iterable<Task> tasks) {
+    var speed = 0, received = 0, total = 0;
+    bool live = false, known = true;
+    for (final task in tasks) {
+      if (task.status != Status.running || task.handoff?.blocked == true)
+        continue;
+      live = true;
+      speed += task.progress.speed;
+      final length = task.meta.res?.size ?? 0;
+      if (length <= 0) known = false;
+      total += length;
+      received += task.progress.downloaded;
+    }
+    return {
+      'live': live,
+      'speed': '${Util.fmtByte(speed)}/s',
+      'bytesPerSecond': speed,
+      if (known && total > 0) 'progress': (received / total).clamp(0.0, 1.0)
+    };
+  }
+
+  Future<void> _completed(Task task, {bool verified = false}) async {
+    final size = task.meta.res?.size ?? task.progress.downloaded;
+    final body = Util.isMacos()
+        ? [
+            task.name,
+            if (size > 0) Util.fmtByte(size),
+            if (verified) 'SHA-256 校验通过'
+          ].join(' · ')
+        : task.name;
+    String? key;
+    if (Util.isMacos()) {
+      key = 'download-$_notificationId';
+      if (_revealTargets.length >= _maximumPermissions)
+        _revealTargets.remove(_revealTargets.keys.first);
+      _revealTargets[key] = (task.id, task.createdAt);
+    }
+    await _showNotification(
+        title: 'notificationTaskDone'.tr, body: body, reveal: key);
   }
 
   void _startPolling() {
@@ -310,16 +400,19 @@ class NotificationService extends GetxService {
 
   Future<void> _poll() async {
     if (_closed || _polling) return;
-    if (!appController.downloaderConfig.value.extra.desktopNotification) {
+    final notifications =
+        appController.downloaderConfig.value.extra.desktopNotification;
+    if (!notifications) {
       _disconnect();
-      return;
+      if (!MacPanel.hasStatusItem) return;
     }
     _polling = true;
     final source = api.activeApiSnapshot;
     try {
       final tasks = await _loadTasks(Status.values);
-      if (_closed ||
-          !identical(source, api.activeApiSnapshot) ||
+      if (_closed || !identical(source, api.activeApiSnapshot)) return;
+      _publishStatus(tasks);
+      if (!notifications ||
           !appController.downloaderConfig.value.extra.desktopNotification) {
         return;
       }
@@ -335,8 +428,7 @@ class NotificationService extends GetxService {
             changed.add(task.driveKey!);
           } else if (task.status == Status.done &&
               task.completionView == null) {
-            _showNotification(
-                title: 'notificationTaskDone'.tr, body: task.name);
+            unawaited(_completed(task).catchError((Object _) {}));
           } else if (task.status == Status.error) {
             _showNotification(
                 title: 'notificationTaskError'.tr, body: task.name);
@@ -381,11 +473,14 @@ class NotificationService extends GetxService {
   int _notificationId = 0;
 
   Future<void> _showNotification(
-      {required String title, required String body}) async {
-    const NotificationDetails notificationDetails = NotificationDetails(
-      macOS: DarwinNotificationDetails(),
-      linux: LinuxNotificationDetails(),
-      windows: WindowsNotificationDetails(),
+      {required String title, required String body, String? reveal}) async {
+    final notificationDetails = NotificationDetails(
+      macOS: DarwinNotificationDetails(
+          presentBanner: true,
+          presentList: true,
+          categoryIdentifier: reveal == null ? null : 'download.complete'),
+      linux: const LinuxNotificationDetails(),
+      windows: const WindowsNotificationDetails(),
     );
 
     await flutterLocalNotificationsPlugin.show(
@@ -393,6 +488,7 @@ class NotificationService extends GetxService {
       title: title,
       body: body,
       notificationDetails: notificationDetails,
+      payload: reveal,
     );
   }
 }

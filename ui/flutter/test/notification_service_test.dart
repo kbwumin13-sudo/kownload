@@ -154,6 +154,17 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 
+  test('status excludes paused transfers and unknown totals stay unknown', () {
+    final task = sample(enrolled: false);
+    task.progress.speed = 2048;
+    final paused = sample(enrolled: false, status: Status.pause);
+    paused.progress.speed = 1024;
+    final live = NotificationService.menuSnapshot([task, paused]);
+    expect(live['live'], true);
+    expect(live['bytesPerSecond'], 2048);
+    expect(live.containsKey('progress'), false);
+    expect(NotificationService.menuSnapshot([paused])['live'], false);
+  });
   void start({CompletionEventsOpener? open}) {
     service = NotificationService(
         loadTasks: (_) async {
@@ -188,6 +199,11 @@ void main() {
     await t.pump();
     expect(shows.length, 1);
     expect(shows.single['title'], 'notificationTaskDone'.tr);
+    expect(shows.single['body'],
+        contains('fixture.bin · 32.00 KiB · SHA-256 校验通过'));
+    expect(shows.single['payload'], startsWith('download-'));
+    expect(shows.single['platformSpecifics']['categoryIdentifier'],
+        'download.complete');
     await tick(t);
     expect(shows.length, 1);
     expect(opens, 1);

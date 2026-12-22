@@ -467,8 +467,7 @@ class AppController extends GetxController with WindowListener, TrayListener {
     if (Util.isWindows()) {
       await trayManager.setIcon('assets/tray_icon/icon.ico');
     } else if (Util.isMacos()) {
-      await trayManager.setIcon('assets/tray_icon/icon_mac.png',
-          isTemplate: true);
+      // AppKit owns the single status item. Reuse the commands below.
     } else if (Platform.environment.containsKey('FLATPAK_ID') ||
         Platform.environment.containsKey('SNAP')) {
       await trayManager.setIcon('com.gopeed.Gopeed');
@@ -533,6 +532,10 @@ class AppController extends GetxController with WindowListener, TrayListener {
         },
       ),
     ]);
+    if (Util.isMacos()) {
+      if (await MacPanel.installMenu(menu)) return;
+      await trayManager.setIcon('assets/tray_icon/icon_mac.png', isTemplate: true);
+    }
     if (!Util.isLinux()) {
       // Linux seems not support setToolTip, refer to: https://github.com/GopeedLab/gopeed/issues/241
       await trayManager.setToolTip('kownload');

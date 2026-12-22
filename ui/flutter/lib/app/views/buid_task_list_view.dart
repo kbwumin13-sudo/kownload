@@ -972,6 +972,7 @@ class BuildTaskListView extends GetView {
                                             try {
                                               if (isRunning()) {
                                                 await pauseTask(task.id);
+                                                if (context.mounted) macHud(context, "已暂停");
                                               } else {
                                                 if (task.handoff?.blocked ==
                                                     true) {
