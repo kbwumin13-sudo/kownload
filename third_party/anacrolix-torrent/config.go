@@ -84,6 +84,7 @@ type ClientDhtConfig struct {
 	DhtStartingNodes func(network string) dht.StartingNodesGetter
 	// Called for each anacrolix/dht Server created for the Client.
 	ConfigureAnacrolixDhtServer       func(*dht.ServerConfig)
+	OnDHTResponder                    func(krpc.NodeAddr)
 	PeriodicallyAnnounceTorrentsToDht bool
 	// OnQuery hook func
 	DHTOnQuery func(query *krpc.Msg, source net.Addr) (propagate bool)

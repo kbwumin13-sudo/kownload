@@ -25,6 +25,7 @@ import (
 	"github.com/GopeedLab/gopeed/pkg/base"
 	"github.com/GopeedLab/gopeed/pkg/protocol/bt"
 	"github.com/GopeedLab/gopeed/pkg/util"
+	"github.com/anacrolix/dht/v2"
 	analog "github.com/anacrolix/log"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -81,6 +82,7 @@ type proxyClient struct {
 }
 
 type Fetcher struct {
+	hints  *routingHints
 	ctl    *controller.Controller
 	config *config
 
@@ -134,6 +136,11 @@ func (f *Fetcher) clientLocked(policy string, requestProxy *base.RequestProxy) (
 
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.ConfigureAnacrolixDhtServer = dhtBootstrap.configure
+	if policy == "" && f.hints != nil {
+		hints := f.hints
+		cfg.OnDHTResponder = hints.remember
+		cfg.ConfigureAnacrolixDhtServer = func(c *dht.ServerConfig) { dhtBootstrap.configureWithHints(c, hints) }
+	}
 	cfg.Seed = true
 	cfg.Bep20 = "-KW" + bep20Version(base.Version) + "-"
 	cfg.ExtendedHandshakeClientVersion = "kownload " + base.Version
@@ -1157,8 +1164,7 @@ func closeProxyClientLocked(client *proxyClient) error {
 	return errors.Join(client.Close()...)
 }
 
-type FetcherManager struct {
-}
+type FetcherManager struct{ hints *routingHints }
 
 func (fm *FetcherManager) Name() string {
 	return "bt"
@@ -1182,7 +1188,7 @@ func (fm *FetcherManager) Filters() []*fetcher.SchemeFilter {
 }
 
 func (fm *FetcherManager) Build() fetcher.Fetcher {
-	return &Fetcher{}
+	return &Fetcher{hints: fm.hints}
 }
 
 func (fm *FetcherManager) ParseName(u string) string {
@@ -1238,14 +1244,17 @@ func (fm *FetcherManager) Store(f fetcher.Fetcher) (data any, err error) {
 func (fm *FetcherManager) Restore() (v any, f func(meta *fetcher.FetcherMeta, v any) fetcher.Fetcher) {
 	return &fetcherData{}, func(meta *fetcher.FetcherMeta, v any) fetcher.Fetcher {
 		return &Fetcher{
-			meta: meta,
-			data: v.(*fetcherData),
+			hints: fm.hints,
+			meta:  meta,
+			data:  v.(*fetcherData),
 		}
 	}
 }
 
 func (fm *FetcherManager) Close() error {
-	return closeClient()
+	err := closeClient()
+	fm.hints.save()
+	return err
 }
 
 // BEP 20 reserves four bytes for the version, excluding the build suffix.

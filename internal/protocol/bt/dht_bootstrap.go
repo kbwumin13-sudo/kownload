@@ -47,6 +47,12 @@ type bootstrapDNS struct {
 }
 
 func (r *bootstrapDNS) nodes(network string, wait bool) ([]dht.Addr, error) {
+	return r.resolveSeeds(network, wait, false)
+}
+
+// After a restart an old routing hint may have vanished. Give DNS the same
+// short gathering window as a warm DNS result, never its full timeout.
+func (r *bootstrapDNS) resolveSeeds(network string, wait, haveHints bool) ([]dht.Addr, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
@@ -62,13 +68,16 @@ func (r *bootstrapDNS) nodes(network string, wait bool) ([]dht.Addr, error) {
 			cached = bootstrapAddresses(network, r.cached)
 		}
 		addresses := bootstrapAddresses(network, r.pending, cached)
-		if !wait || len(addresses) > 0 && (len(cached) > 0 || r.changed == nil || gathered) {
+		if !wait || (haveHints && gathered) || len(addresses) > 0 && (len(cached) > 0 || r.changed == nil || gathered) {
 			return addresses, nil
 		}
 		if r.changed == nil {
+			if haveHints {
+				return addresses, nil
+			}
 			return nil, errNoBootstrapAddresses
 		}
-		if len(addresses) > 0 && gather == nil {
+		if (haveHints || len(addresses) > 0) && gather == nil {
 			// Give other responsive hosts a brief chance to join the first traversal.
 			timer := time.NewTimer(bootstrapDNSGather)
 			defer timer.Stop()
@@ -217,6 +226,9 @@ func (b *recentDHTBootstrap) update(nodes []krpc.NodeInfo, now time.Time) {
 }
 
 func (b *recentDHTBootstrap) configure(config *dht.ServerConfig) {
+	b.configureWithHints(config, nil)
+}
+func (b *recentDHTBootstrap) configureWithHints(config *dht.ServerConfig, hints *routingHints) {
 	// UDPAddr.Network reports "udp" for both IPv4 and IPv6 sockets.
 	network := "udp"
 	if addr, ok := config.Conn.LocalAddr().(*net.UDPAddr); ok && len(addr.IP) > 0 {
@@ -225,17 +237,24 @@ func (b *recentDHTBootstrap) configure(config *dht.ServerConfig) {
 			network = "udp4"
 		}
 	}
-	config.StartingNodes = b.startingNodes(network, &bootstrapDomains)
+	config.StartingNodes = b.startingNodesWithHints(network, &bootstrapDomains, hints)
 }
 
 func (b *recentDHTBootstrap) startingNodes(network string, dns *bootstrapDNS) dht.StartingNodesGetter {
+	return b.startingNodesWithHints(network, dns, nil)
+}
+func (b *recentDHTBootstrap) startingNodesWithHints(network string, dns *bootstrapDNS, hints *routingHints) dht.StartingNodesGetter {
 	entries, expires := b.entries, b.until
 	return func() ([]dht.Addr, error) {
 		var recent []dht.Addr
 		if time.Now().Before(expires) {
 			recent = bootstrapAddresses(network, entries)
 		}
-		defaults, err := dns.nodes(network, len(recent) == 0)
+		warm := len(recent) > 0
+		if hints != nil {
+			recent = bootstrapAddresses(network, recent, hints.starting(network, time.Now()))
+		}
+		defaults, err := dns.resolveSeeds(network, !warm, len(recent) > 0)
 		return bootstrapAddresses(network, recent, defaults), err
 	}
 }

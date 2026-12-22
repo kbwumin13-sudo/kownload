@@ -2,6 +2,8 @@ package torrent
 
 import (
 	"time"
+
+	pp "github.com/anacrolix/torrent/peer_protocol"
 )
 
 // Lookups do not publish the client. Keep the regular announce_peer cadence,
@@ -18,12 +20,31 @@ func (s AnacrolixDhtServerWrapper) LookupTorrentPeers(hash [20]byte) (DhtAnnounc
 	return anacrolixDhtAnnounceWrapper{ann}, nil
 }
 
-// The caller holds the client lock. A live web seed or any peer already in
-// the connection pipeline makes the extra traversal unnecessary.
+// A live socket does not imply the peer can send BEP 9 metadata.
+// Keep every connection; only look for alternatives after a grace period.
+// The caller holds the client lock.
 func (t *Torrent) needsDHTLookup() bool {
-	return !t.closed.IsSet() && !t.isPrivate() && t.wantOutgoingConns() && t.needData() &&
-		(!t.haveInfo() || t.idlePayload || !t.dataDownloadDisallowed.Bool()) &&
-		len(t.conns) == 0 && len(t.halfOpen) == 0 && t.peers.Len() == 0 && !t.hasActiveWebseedRequests()
+	if t.closed.IsSet() || t.isPrivate() || !t.wantOutgoingConns() || !t.needData() ||
+		len(t.halfOpen) != 0 || t.peers.Len() != 0 || t.hasActiveWebseedRequests() {
+		return false
+	}
+	if t.haveInfo() {
+		return len(t.conns) == 0 && (t.idlePayload || !t.dataDownloadDisallowed.Bool())
+	}
+	now := time.Now()
+	if now.Sub(t.lastMetadataProgress) < 15*time.Second {
+		return false
+	}
+	for c := range t.conns {
+		grace := 5 * time.Second
+		if c.PeerExtensionIDs[pp.ExtensionNameMetadata] != 0 {
+			grace = 15 * time.Second
+		}
+		if c.completedHandshake.IsZero() || now.Sub(c.completedHandshake) < grace {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *Torrent) lookupAfterEmptyRound(s dhtPeerLookup, until <-chan time.Time) bool {

@@ -2,6 +2,7 @@ package torrent
 
 import (
 	"github.com/anacrolix/dht/v2"
+	pp "github.com/anacrolix/torrent/peer_protocol"
 	"testing"
 	"time"
 )
@@ -65,5 +66,32 @@ func TestSparseDHTPrivate(t *testing.T) {
 	tor.info.Private = &private
 	if tor.needsDHTLookup() {
 		t.Fatal("private lookup")
+	}
+}
+
+func TestSparseDHTSilentConnection(t *testing.T) {
+	tor, c := newNetworkBoundsTestConn(t, TestingConfig(t), false)
+	tor.conns[c] = struct{}{}
+	defer delete(tor.conns, c)
+	c.completedHandshake = time.Now().Add(-9 * time.Second)
+	if !tor.needsDHTLookup() {
+		t.Fatal("a non-metadata peer blocked rediscovery")
+	}
+	c.PeerExtensionIDs = map[pp.ExtensionName]pp.ExtensionNumber{pp.ExtensionNameMetadata: 1}
+	if tor.needsDHTLookup() {
+		t.Fatal("did not respect metadata negotiation")
+	}
+	c.completedHandshake = time.Now().Add(-time.Minute)
+	if !tor.needsDHTLookup() {
+		t.Fatal("silent peer stalled metadata")
+	}
+	tor.lastMetadataProgress = time.Now()
+	if tor.needsDHTLookup() {
+		t.Fatal("metadata is arriving")
+	}
+	tor.lastMetadataProgress = time.Time{}
+	tor.metadataDialingPaused = true
+	if tor.needsDHTLookup() {
+		t.Fatal("queued magnet bypassed turn")
 	}
 }

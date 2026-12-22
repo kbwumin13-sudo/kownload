@@ -174,6 +174,7 @@ type Torrent struct {
 	// Each element corresponds to the 16KiB metadata pieces. If true, we have
 	// received that piece.
 	metadataCompletedChunks []bool
+	lastMetadataProgress    time.Time
 	metadataChanged         sync.Cond
 
 	// Closed when .Info is obtained. This could be chansync.SetOnce but we already have sync around
@@ -428,6 +429,9 @@ func (t *Torrent) saveMetadataPiece(index int, data []byte) {
 		return
 	}
 	copy(t.metadataBytes[(1<<14)*index:], data)
+	if !t.metadataCompletedChunks[index] {
+		t.lastMetadataProgress = time.Now()
+	}
 	t.metadataCompletedChunks[index] = true
 }
 
@@ -2495,6 +2499,9 @@ func (t *Torrent) announceRequest(
 func (t *Torrent) consumeDhtAnnouncePeers(pvs <-chan dht.PeersValues) {
 	cl := t.cl
 	for v := range pvs {
+		if remember := cl.config.OnDHTResponder; remember != nil {
+			remember(v.NodeInfo.Addr)
+		}
 		peerInfos := make([]PeerInfo, 0, len(v.Peers))
 		for _, cp := range v.Peers {
 			if cp.Port == 0 {
@@ -2579,7 +2586,7 @@ func (t *Torrent) timeboxedAnnounceToDht(s DhtServer) error {
 		return err
 	}
 	defer stop()
-	t.waitDHTRound(s, done, 15*time.Minute, []time.Duration{20 * time.Second, time.Minute, 3 * time.Minute})
+	t.waitDHTRound(s, done, 15*time.Minute, []time.Duration{8 * time.Second, 20 * time.Second, time.Minute, 3 * time.Minute})
 	return nil
 }
 
