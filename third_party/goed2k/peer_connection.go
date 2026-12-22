@@ -134,14 +134,16 @@ func NewPendingBlock(block data.PieceBlock, totalSize int64) PendingBlock {
 }
 
 type PeerConnection struct {
-	exchange        peerExchange
-	inboundSocket   bool
-	callbackServer  *ServerConnection
-	announcedLogin  *ServerConnection
-	waitingSlot     bool
-	expectedPeer    protocol.Hash
-	remoteQueueRank int
-	lastPayload     int64
+	exchange          peerExchange
+	inboundSocket     bool
+	callbackServer    *ServerConnection
+	announcedLogin    *ServerConnection
+	waitingSlot       bool
+	expectedPeer      protocol.Hash
+	remoteQueueRank   int
+	lastPayload       int64
+	lastBlockDuration int64
+	tailWaitUntil     int64
 	Connection
 	remotePeerInfo    RemotePeerInfo
 	remoteHash        protocol.Hash
@@ -254,6 +256,10 @@ func (p *PeerConnection) SecondTick(tickIntervalMS int64) {
 	}
 	if now-p.lastReceive > timeout {
 		p.Close(ConnectionTimeout)
+		return
+	}
+	if p.tailWaitUntil != 0 && !p.transferringData {
+		p.RequestBlocks()
 		return
 	}
 	if p.hasStalledDownloadRequest(now) {
@@ -1089,6 +1095,20 @@ func (p *PeerConnection) RequestBlocks() {
 	}
 	blocks := make([]data.PieceBlock, 0)
 	p.transfer.picker.PickPiecesWithAvailability(&blocks, RequestQueueSize-len(p.downloadQueue), p.GetPeer(), p.Speed(), &p.remotePieces)
+	if len(blocks) == 0 && len(p.downloadQueue) == 0 && p.receivedBlock {
+		now := CurrentTime()
+		if b, ok := p.pickLateBlock(now); ok {
+			blocks = append(blocks, b)
+		} else if p.transfer.picker.IsEndGame() && now-p.lastPayload < Seconds(6) {
+			if p.tailWaitUntil == 0 {
+				p.tailWaitUntil = now + Seconds(3)
+			}
+			if now < p.tailWaitUntil {
+				return
+			}
+		}
+	}
+	p.tailWaitUntil = 0
 	use32 := p.transfer.Size() <= math.MaxUint32
 	req32 := &clientproto.RequestParts32{Hash: p.transfer.GetHash()}
 	req64 := &clientproto.RequestParts64{Hash: p.transfer.GetHash()}
@@ -1209,12 +1229,18 @@ func (p *PeerConnection) ReceivePendingData() {
 	}
 	if p.CompleteBlock(pb) {
 		p.receivedBlock = true
+		p.lastBlockDuration = max(1, CurrentTime()-pb.CreateTime)
 		block := pb.Block
 		buffer := pb.Buffer
 		wasFinished := p.transfer.picker.IsPieceFinished(p.recvReq.Piece)
 		wasDownloading := p.transfer.picker.MarkAsWriting(block)
 		p.removePending(block)
 		if wasDownloading {
+			for _, other := range p.transfer.connections {
+				if other != nil && other != p && other.GetDownloading(block) != nil {
+					other.removePending(block)
+				}
+			}
 			p.asyncWrite(block, buffer, p.transfer)
 			if p.transfer.picker.IsPieceFinished(p.recvReq.Piece) && !wasFinished {
 				p.transfer.QueuePieceHash(block.PieceIndex)

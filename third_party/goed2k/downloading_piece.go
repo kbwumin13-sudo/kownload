@@ -15,6 +15,8 @@ type DownloadingBlock struct {
 	state            BlockState
 	downloadersCount int16
 	lastDownloader   *Peer
+	previous         *Peer
+	previousSpeed    PeerSpeed
 	speed            PeerSpeed
 }
 
@@ -24,6 +26,7 @@ func (b DownloadingBlock) IsWriting() bool   { return b.state == StateWriting }
 func (b DownloadingBlock) IsFree() bool      { return b.state == StateNone }
 
 func (b *DownloadingBlock) Request(p *Peer, speed PeerSpeed) {
+	b.previous, b.previousSpeed = b.lastDownloader, b.speed
 	b.downloadersCount++
 	b.lastDownloader = p
 	b.state = StateRequested
@@ -32,7 +35,7 @@ func (b *DownloadingBlock) Request(p *Peer, speed PeerSpeed) {
 
 func (b *DownloadingBlock) Write() {
 	b.downloadersCount = 0
-	b.lastDownloader = nil
+	b.lastDownloader, b.previous = nil, nil
 	b.state = StateWriting
 }
 
@@ -41,14 +44,27 @@ func (b *DownloadingBlock) Finish() {
 }
 
 func (b *DownloadingBlock) Abort(p *Peer) {
-	if b.downloadersCount > 0 {
-		b.downloadersCount--
+	// A nil owner is the disk-error rollback, never a late peer disconnect.
+	if p == nil {
+		if b.IsWriting() {
+			*b = DownloadingBlock{}
+		}
+		return
 	}
-	if b.lastDownloader == p {
-		b.lastDownloader = nil
+	if !b.IsRequested() {
+		return
 	}
+	switch p {
+	case b.lastDownloader:
+		b.lastDownloader, b.speed = b.previous, b.previousSpeed
+	case b.previous:
+	default:
+		return
+	}
+	b.previous = nil
+	b.downloadersCount--
 	if b.downloadersCount == 0 {
-		b.state = StateNone
+		*b = DownloadingBlock{}
 	}
 }
 
