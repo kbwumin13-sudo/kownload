@@ -438,6 +438,12 @@ func (w *pauseResumeBodyWriter) Write(p []byte) (int, error) {
 }
 
 func TestDownloader_StoreAndRestore(t *testing.T) {
+	testSinglePauseResume(t, true)
+}
+
+// Synchronize on a real in-flight response and the completed pause, not a
+// sleep. Both the in-place and reopened downloader must return the same bytes.
+func testSinglePauseResume(t *testing.T, reopen bool) {
 	payload := bytes.Repeat([]byte("store-and-resume!"), 32768)
 	gate, bodyEntered := make(chan struct{}), make(chan struct{})
 	var releaseOnce, enteredOnce sync.Once
@@ -451,7 +457,11 @@ func TestDownloader_StoreAndRestore(t *testing.T) {
 	defer source.Close()
 	defer release()
 	storageDir, outputDir := t.TempDir(), t.TempDir()
-	downloader := NewDownloader(&DownloaderConfig{Storage: NewBoltStorage(storageDir)})
+	var cfg *DownloaderConfig
+	if reopen {
+		cfg = &DownloaderConfig{Storage: NewBoltStorage(storageDir)}
+	}
+	downloader := NewDownloader(cfg)
 	defer func() { _ = downloader.Clear() }()
 	if err := downloader.Setup(); err != nil {
 		t.Fatal(err)
@@ -489,9 +499,13 @@ func TestDownloader_StoreAndRestore(t *testing.T) {
 	}
 	waitEvent := func(key EventKey) {
 		t.Helper()
+		deadline := time.NewTimer(45 * time.Second)
+		defer deadline.Stop()
 		for {
 			var event fixtureEvent
 			select {
+			case <-deadline.C:
+				t.Fatalf("timed out waiting for %v, task status %v", key, downloader.GetTask(id).Status)
 			case event = <-events:
 			case <-overflow:
 				t.Fatal("fixture event diagnostics overflowed")
@@ -508,7 +522,11 @@ func TestDownloader_StoreAndRestore(t *testing.T) {
 		}
 	}
 	waitEvent(EventKeyStart)
-	<-bodyEntered
+	select {
+	case <-bodyEntered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no response body")
+	}
 	if err := downloader.Pause(&TaskFilter{IDs: []string{id}}); err != nil {
 		t.Fatal(err)
 	}
@@ -516,24 +534,26 @@ func TestDownloader_StoreAndRestore(t *testing.T) {
 	if task := downloader.GetTask(id); task == nil || task.Status != base.DownloadStatusPause {
 		t.Fatal("task did not enter persisted Pause")
 	}
-	if err := downloader.Close(); err != nil {
-		t.Fatal(err)
+	if reopen {
+		if err := downloader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		downloader = NewDownloader(&DownloaderConfig{Storage: NewBoltStorage(storageDir)})
+		if err := downloader.Setup(); err != nil {
+			t.Fatal(err)
+		}
+		task := downloader.GetTask(id)
+		if task == nil || task.Status != base.DownloadStatusPause || task.Meta.SingleFilepath() != filepath.Join(outputDir, "stored.bin") {
+			t.Fatal("stored task identity/status/path did not survive Bolt reopen")
+		}
+		listen(downloader)
 	}
-	downloader = NewDownloader(&DownloaderConfig{Storage: NewBoltStorage(storageDir)})
-	if err := downloader.Setup(); err != nil {
-		t.Fatal(err)
-	}
-	task := downloader.GetTask(id)
-	if task == nil || task.Status != base.DownloadStatusPause || task.Meta.SingleFilepath() != filepath.Join(outputDir, "stored.bin") {
-		t.Fatal("stored task identity/status/path did not survive Bolt reopen")
-	}
-	listen(downloader)
 	if err := downloader.Continue(&TaskFilter{IDs: []string{id}}); err != nil {
 		t.Fatal(err)
 	}
 	release()
 	waitEvent(EventKeyDone)
-	task = downloader.GetTask(id)
+	task := downloader.GetTask(id)
 	if task == nil || task.Status != base.DownloadStatusDone {
 		t.Fatal("restored task did not complete")
 	}
@@ -870,70 +890,7 @@ func TestDownloader_Delete(t *testing.T) {
 }
 
 func TestDownloader_PauseAndContinue(t *testing.T) {
-	listener := test.StartTestSlowFileServer(time.Millisecond * 2000)
-	defer listener.Close()
-
-	downloader := NewDownloader(nil)
-	if err := downloader.Setup(); err != nil {
-		t.Fatal(err)
-	}
-	defer downloader.Clear()
-
-	// Create a single task
-	req := &base.Request{
-		URL: "http://" + listener.Addr().String() + "/" + test.BuildName,
-	}
-	rr, err := downloader.Resolve(req, testDownloadOpt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskId, err := downloader.Create(rr.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Wait for task to start
-	time.Sleep(time.Millisecond * 100)
-
-	// Pause with specific taskId
-	err = downloader.Pause(&TaskFilter{IDs: []string{taskId}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	time.Sleep(time.Millisecond * 100)
-
-	// Verify task is paused
-	task := downloader.GetTask(taskId)
-	if task.Status != base.DownloadStatusPause {
-		t.Errorf("Task should be paused, got %s", task.Status)
-	}
-
-	// Continue with specific taskId
-	var wg sync.WaitGroup
-	wg.Add(1)
-	downloader.Listener(func(event *Event) {
-		if event.Key == EventKeyDone {
-			wg.Done()
-		}
-	})
-
-	err = downloader.Continue(&TaskFilter{IDs: []string{taskId}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Wait for task to complete
-	wg.Wait()
-
-	// Verify task is done
-	task = downloader.GetTask(taskId)
-	if task.Status != base.DownloadStatusDone {
-		t.Errorf("Task should be done, got %s", task.Status)
-	}
-
-	// Clean up
-	downloader.Delete(nil, true)
+	testSinglePauseResume(t, false)
 }
 
 func TestDownloader_PauseAllAndContinueAll(t *testing.T) {

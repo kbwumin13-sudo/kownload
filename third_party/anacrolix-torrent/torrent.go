@@ -140,6 +140,8 @@ type Torrent struct {
 	conns                 map[*PeerConn]struct{}
 	maxEstablishedConns   int
 	metadataDialingPaused bool
+	lastPayload           time.Time
+	redundantBytes         int64
 	trackerGeneration     uint64
 	lastSourceRetry       *time.Timer
 	lastSourceRetryAt     time.Time

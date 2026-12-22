@@ -73,7 +73,14 @@ func TestBTSegmentMapUsesVerifiedPiecePositions(t *testing.T) {
 	if err := native.VerifyDataContext(ctx); err != nil {
 		t.Fatal(err)
 	}
+	native.DownloadAll()
+	if got := native.PayloadActivity(); got.Uncovered != 3 || got.Available != 0 || !got.LastPayload.IsZero() {
+		t.Fatalf("pending piece coverage: %+v", got)
+	}
 	stats := f.Stats().(*btstats.Stats)
+	if stats.RecentPeers == nil || *stats.RecentPeers != 0 || stats.LastPayloadSeconds != nil || stats.UncoveredPieces != nil {
+		t.Fatalf("unexpected attribution without an exclusive task: %+v", stats)
+	}
 	want := &protocol.SegmentMap{Length: 6, Segments: []protocol.StatsSegment{
 		{Start: 1, End: 2, Downloaded: 1},
 		{Start: 3, End: 5, Downloaded: 2},

@@ -129,6 +129,14 @@ class TaskStats {
               metadataReady: json['metadataReady'] is bool
                   ? json['metadataReady'] as bool
                   : null,
+              recentPeers: _int(json['recentPeers']),
+              lastPayloadSeconds: _int(json['lastPayloadSeconds']),
+              redundantBytes: _int(json['redundantBytes']),
+              uncoveredPieces: _int(json['uncoveredPieces']),
+              trackerPeers: _int(json['trackerPeers']),
+              dhtPeers: _int(json['dhtPeers']),
+              pexPeers: _int(json['pexPeers']),
+              retryingSource: json['retryingSource'] == true,
               usefulBytes: _int(json['usefulBytes']),
               wastedChunks: _int(json['wastedChunks']),
               waitingForSlot: json['waitingForSlot'] == true,
@@ -149,8 +157,10 @@ class TaskStats {
                   ? BtPeerAttempts(
                       dialFailed: _int(peerAttempts['dialFailed']) ?? 0,
                       lastDialFailure: _string(peerAttempts['lastDialFailure']),
-                      handshakeFailed: _int(peerAttempts['handshakeFailed']) ?? 0,
-                      lastHandshakeFailure: _string(peerAttempts['lastHandshakeFailure']),
+                      handshakeFailed:
+                          _int(peerAttempts['handshakeFailed']) ?? 0,
+                      lastHandshakeFailure:
+                          _string(peerAttempts['lastHandshakeFailure']),
                       limited: peerAttempts['limited'] == true,
                     )
                   : null,
@@ -337,6 +347,32 @@ class MediaTaskStats {
 }
 
 class BtTaskStats {
+  final int? recentPeers,
+      lastPayloadSeconds,
+      redundantBytes,
+      uncoveredPieces,
+      trackerPeers,
+      dhtPeers,
+      pexPeers;
+  final bool retryingSource;
+
+  String? get activityLabel {
+    if (discoveryQueued ||
+        waitingForSlot ||
+        metadataReady != true ||
+        recentPeers == null) return null;
+    if (retryingSource && activePeers == 0) return '正在重连原供数节点';
+    if ((lastPayloadSeconds ?? 15) < 15 || recentPeers! > 0) return null;
+    if (activePeers == 0) {
+      if ((connectingPeers ?? 0) > 0) return '正在连接候选节点';
+      if (totalPeers == 0 && (trackerFailed ?? 0) > 0 && trackerSucceeded == 0)
+        return 'Tracker 未响应，仍在搜源';
+      return totalPeers == 0 ? '尚未发现节点，继续搜源' : '等待可用节点';
+    }
+    if ((uncoveredPieces ?? 0) > 0) return '当前节点缺少部分分片';
+    return '已连接，等待有效数据';
+  }
+
   final bool? metadataReady;
   final int? usefulBytes;
   final int? wastedChunks;
@@ -355,6 +391,14 @@ class BtTaskStats {
   final BtPeerAttempts? peerAttempts;
 
   const BtTaskStats({
+    this.retryingSource = false,
+    this.recentPeers,
+    this.lastPayloadSeconds,
+    this.redundantBytes,
+    this.uncoveredPieces,
+    this.trackerPeers,
+    this.dhtPeers,
+    this.pexPeers,
     required this.metadataReady,
     this.usefulBytes,
     this.wastedChunks,

@@ -174,6 +174,7 @@ class MacTaskProgressSummary extends StatelessWidget {
       if (bt == null) return const [];
       return [
         '已连 ${bt.activePeers} 个节点',
+        if (bt.recentPeers case final n?) '近 15 秒供数 $n',
         if (bt.connectedSeeders case final seeders?) '做种 $seeders',
         if (bt.verifiedPieces != null && bt.totalPieces != null)
           '已校验 ${bt.verifiedPieces} / ${bt.totalPieces} 块',

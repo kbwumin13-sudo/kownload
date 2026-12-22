@@ -1005,7 +1005,9 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
               _ when bt.discoveryQueued => '正在排队搜源，已有连接仍可接收种子信息',
               false => '等待种子元数据',
               true when bt.waitingForSlot => '种子信息已就绪，等待下载名额',
-              true when bt.activePeers == 0 => '等待可用节点',
+              true when bt.activityLabel != null => bt.activityLabel,
+              true when bt.activePeers == 0 && bt.recentPeers == null =>
+                '等待可用节点',
               _ => null,
             }
           : null;
@@ -1025,6 +1027,18 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                   '已连接 ${bt.activePeers}',
                 ].join('，')),
             row('做种节点', bt.connectedSeeders?.toString()),
+            if (bt.recentPeers case final n?) row('近 15 秒供数', '$n 个当前节点'),
+            if (bt.lastPayloadSeconds case final n?)
+              row('最近有效数据', n == 0 ? '刚刚' : '$n 秒前'),
+            if (bt.trackerPeers != null &&
+                bt.dhtPeers != null &&
+                bt.pexPeers != null)
+              row('连接来源',
+                  'Tracker ${bt.trackerPeers} · DHT ${bt.dhtPeers} · PEX ${bt.pexPeers}'),
+            if (bt.uncoveredPieces case final n? when n > 0)
+              row('所选分片', '$n 块暂未在已连节点发现'),
+            if (bt.redundantBytes case final n? when n > 0)
+              row('重复数据', Util.fmtByte(n)),
             if (bt.usefulBytes case final bytes?)
               row('本次有效数据', Util.fmtByte(bytes)),
             if (bt.wastedChunks case final chunks? when chunks > 0)

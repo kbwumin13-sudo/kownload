@@ -27,7 +27,7 @@ bool canRepair(Task t) {
   return f['hash'] is String &&
       (f['hash'] as String).length == 32 &&
       f['name'] == t.name &&
-      f['path'] == t.memberDirectory &&
+      (f['path'] ?? '') == t.memberDirectory &&
       f['size'] == t.meta.res?.size &&
       f['isDir'] == false &&
       drivePath(t, t.meta.opts.path) != null &&
@@ -96,7 +96,7 @@ Future<int> repairDriveMembers(List<Task> tasks, bool Function() active) async {
         selected['hash'] != file.hash ||
         selected['size'] != file.size ||
         selected['name'] != file.name ||
-        selected['path'] != file.path ||
+        (selected['path'] ?? '') != file.path ||
         item['opts']['path'] != now.meta.opts.path ||
         item['opts']['name'] != file.name) continue;
     if (!await core.stillSameDataset() ||

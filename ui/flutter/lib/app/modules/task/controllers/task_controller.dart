@@ -48,7 +48,7 @@ class MacTaskListController extends TaskListController {
   String? selectionAnchor;
   String? selectionCursor;
 
-  /// Diagnostics of running HTTP and netdisk downloads, refreshed with the list.
+  /// Bounded diagnostics for running transfers, refreshed with the list.
   final stats = <String, TaskStats>{}.obs;
 
   @override
@@ -69,6 +69,7 @@ class MacTaskListController extends TaskListController {
             t.status == Status.running &&
             (t.protocol == null ||
                 t.protocol == Protocol.http ||
+                t.protocol == Protocol.bt ||
                 t.protocol == Protocol.netdisk))
         .take(8)
         .toList();

@@ -204,6 +204,7 @@ func (f *Fetcher) BindRunWait(ctx context.Context) func() error {
 				return transfer.ErrLayoutStorageHeld
 			}
 		}
+		complete := t.Complete().On()
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		for {
@@ -214,22 +215,31 @@ func (f *Fetcher) BindRunWait(ctx context.Context) func() error {
 				return context.Canceled
 			case <-t.Closed():
 				return context.Canceled
+			case <-complete:
+				complete = nil
 			case <-tick.C:
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if !selectedPiecesComplete(files, selection) {
-					continue
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				err := output.Sync()
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
+			}
+			select {
+			case <-drop.Done():
+				return context.Canceled
+			case <-t.Closed():
+				return context.Canceled
+			default:
+			}
+			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if !selectedPiecesComplete(files, selection) {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			err := output.Sync()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
 		}
 	}
 }

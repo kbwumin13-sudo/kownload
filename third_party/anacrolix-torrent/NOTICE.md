@@ -15,4 +15,6 @@ Kownload adds a metadata-only outbound dial pause in `torrent.go` for fair rotat
 
 Kownload also adjusts the initial request window for sparse swarms in `peerconn.go` and schedules one bounded retry after a productive last source disconnects in `client.go`, `last-source.go` and `torrent.go`.
 
+Payload timing and connected source counts in `peer.go`, `torrent.go` and `payload-activity.go` support local diagnostics.
+
 The module ships under the upstream [Mozilla Public License 2.0](LICENSE). The [webtorrent subdirectory license](webtorrent/LICENSE) preserves its separate MIT notice. This directory in the Kownload Corresponding Source archive contains the exact local module used by the native build. Upstream CI, Git and workspace configuration were omitted.

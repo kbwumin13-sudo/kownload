@@ -23,6 +23,15 @@ type PeerAttempts struct {
 
 // Stats for torrent
 type Stats struct {
+	RecentPeers        *int   `json:"recentPeers,omitempty"`
+	LastPayloadSeconds *int64 `json:"lastPayloadSeconds,omitempty"`
+	RedundantBytes     *int64 `json:"redundantBytes,omitempty"`
+	UncoveredPieces    *int   `json:"uncoveredPieces,omitempty"`
+	TrackerPeers       *int   `json:"trackerPeers,omitempty"`
+	DHTPeers           *int   `json:"dhtPeers,omitempty"`
+	PEXPeers           *int   `json:"pexPeers,omitempty"`
+	RetryingSource     bool   `json:"retryingSource,omitempty"`
+
 	// Counters cover the current native session. Absent before acquisition.
 	UsefulBytes     *int64 `json:"usefulBytes,omitempty"`
 	WastedChunks    *int64 `json:"wastedChunks,omitempty"`

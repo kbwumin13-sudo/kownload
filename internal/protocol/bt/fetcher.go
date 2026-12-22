@@ -449,6 +449,17 @@ func (f *Fetcher) Stats() any {
 	default:
 	}
 	stats := native.Stats()
+	activity := native.PayloadActivity()
+	result.RecentPeers = &activity.RecentPeers
+	result.TrackerPeers = &activity.Trackers
+	result.DHTPeers = &activity.DHT
+	result.PEXPeers = &activity.PEX
+	result.RetryingSource = activity.Retrying
+	result.RedundantBytes = &activity.RedundantBytes
+	if !activity.LastPayload.IsZero() {
+		seconds := int64(time.Since(activity.LastPayload) / time.Second)
+		result.LastPayloadSeconds = &seconds
+	}
 	useful, wasted := stats.BytesReadUsefulData.Int64(), stats.ChunksReadWasted.Int64()
 	result.UsefulBytes, result.WastedChunks = &useful, &wasted
 	result.TotalPeers = stats.TotalPeers
@@ -458,7 +469,15 @@ func (f *Fetcher) Stats() any {
 	result.ConnectingPeers = stats.HalfOpenPeers
 	if result.MetadataReady {
 		total := int(native.NumPieces())
-		available := connectedPieceAvailability(native, total)
+		available := activity.Available
+		// The pending bitmap combines the selections of all references.
+		lock.Lock()
+		ref := torrentRefs[native]
+		exclusive := ref != nil && ref.count == 1
+		lock.Unlock()
+		if exclusive && f.torrentReady.Load() && activity.Uncovered > 0 {
+			result.UncoveredPieces = &activity.Uncovered
+		}
 		result.SegmentMap = torrentSegmentMap(native, total, stats.PiecesComplete)
 		verified := stats.PiecesComplete
 		if result.SegmentMap != nil {
@@ -471,18 +490,6 @@ func (f *Fetcher) Stats() any {
 		result.TotalPieces, result.VerifiedPieces, result.AvailablePieces = &total, &verified, &available
 	}
 	return result
-}
-
-func connectedPieceAvailability(native *torrent.Torrent, total int) int {
-	peers := native.PeerConns()
-	if len(peers) == 0 || total == 0 {
-		return 0
-	}
-	pieces := peers[0].PeerPieces()
-	for _, peer := range peers[1:] {
-		pieces.Or(peer.PeerPieces())
-	}
-	return int(pieces.Rank(uint32(total - 1)))
 }
 
 func (f *Fetcher) Progress() fetcher.Progress {
@@ -504,17 +511,26 @@ func (f *Fetcher) Wait() (err error) {
 	if f.pathStorage != nil {
 		return f.BindRunWait(context.Background())()
 	}
+	// A complete torrent can wake immediately. Partial selections and
+	// stores still finishing their hash transition retain the periodic check.
+	var complete <-chan struct{}
+	f.opMu.Lock()
+	if f.torrent != nil {
+		complete = f.torrent.Complete().On()
+	}
+	f.opMu.Unlock()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-f.torrentDropCtx.Done():
 			return nil
+		case <-complete:
+			complete = nil
 		case <-tick.C:
-			done, err := f.finishLegacyDownload()
-			if done || err != nil {
-				return err
-			}
+		}
+		if done, err := f.finishLegacyDownload(); done || err != nil {
+			return err
 		}
 	}
 }

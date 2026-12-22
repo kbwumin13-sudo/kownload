@@ -43,6 +43,7 @@ type (
 		closedCtx               context.Context
 		closedCtxCancel         context.CancelFunc
 		lastUsefulChunkReceived time.Time
+		lastPayload             time.Time
 
 		lastStartedExpectingToReceiveChunks time.Time
 		cumulativeExpectedToReceiveChunks   time.Duration
@@ -419,6 +420,7 @@ func (c *Peer) receiveChunkPrologue(msg *pp.Message) (_ *pendingChunkWrite, err 
 	if t.haveChunk(ppReq) {
 		// panic(fmt.Sprintf("%+v", ppReq))
 		ChunksReceived.Add("redundant", 1)
+		t.redundantBytes += int64(len(msg.Piece))
 		c.modifyRelevantConnStats(add(1, func(cs *ConnStats) *Count { return &cs.ChunksReadWasted }))
 		recordBlockForSmartBan()
 		return
@@ -435,6 +437,8 @@ func (c *Peer) receiveChunkPrologue(msg *pp.Message) (_ *pendingChunkWrite, err 
 		f(ReceivedUsefulDataEvent{c, msg})
 	}
 	c.lastUsefulChunkReceived = time.Now()
+	c.lastPayload = c.lastUsefulChunkReceived
+	t.lastPayload = c.lastPayload
 
 	// Record that the chunk hasn't been written yet before we do anything with it.
 	pw := piece.incrementPendingWrites()

@@ -61,6 +61,11 @@ class MacTaskTransfer {
       Status.running when _merging => _chinese ? '合并中' : 'Merging',
       Status.running when _waitingForTorrent =>
         _chinese ? '正在获取种子信息' : 'Fetching torrent info',
+      Status.running
+          when _chinese &&
+              task.protocol == Protocol.bt &&
+              stats?.bt?.activityLabel != null =>
+        stats!.bt!.activityLabel!,
       Status.running when stats?.coolingDown == true =>
         stats?.phaseLabel ?? 'downloading'.tr,
       Status.running => 'downloading'.tr,
@@ -75,7 +80,8 @@ class MacTaskTransfer {
       !_waitingForTorrent &&
       !_merging &&
       stats?.coolingDown != true &&
-      stats?.bt?.activePeers != 0 &&
+      (stats?.bt?.activePeers != 0 ||
+          (stats?.bt?.lastPayloadSeconds ?? 15) < 15) &&
       !const {'resolving', 'waiting', 'connecting'}.contains(stats?.phase) &&
       task.diskImageStatusKey == null &&
       (completion == null ||
