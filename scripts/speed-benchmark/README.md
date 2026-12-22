@@ -43,3 +43,19 @@ python3 -I scripts/speed-benchmark/bench.py --scenario app-small \
 ```
 
 `KOWNLOAD_SPEEDBENCH_TRACE` 由测速脚本为每次试验设置。探针只在 `speedbench` 构建中启用。CPU 和峰值 RSS 指标来自装载内核的测试进程。独立 App 的结果只包含端到端时间、请求和状态。
+
+## 公网配对和网盘整批计分
+
+用 `python3 scripts/speed-benchmark/acceptance.py manifest.json runs.jsonl` 核对执行计划 M1 和 M3 的数量、完成、启动、耗时和完整性要求。只读脱敏记录，不启动网络请求。每份清单对应一个固定路由、一组客户端版本。采样之前冻结清单，保留失败，不以补跑替换原行。
+
+```json
+{"kind":"bt","route":"route-a","variants":["baseline","candidate"],"cases":[{"caseId":"case01","group":"weak","bytes":1048576,"deadlineMs":150000,"windows":["morning","evening"],"input":"torrent"}]}
+```
+
+```json
+{"caseId":"case01","window":"morning","variant":"baseline","route":"route-a","order":0,"elapsedMs":3240,"firstMs":150,"outcome":"done","verifiedBytes":1048576,"integrity":true}
+```
+
+BT 按两个时段分别使用 AB、BA 顺序，order 从 0 开始。popular、weak、multi 各四份，包含 magnet 和 torrent 两种输入。没有首字节时 firstMs 为 null。elapsedMs 从提交计至独立校验或终止，未在时限内通过的记录按该样本的截止时间计入全样本耗时。中位降幅只使用两端均完成的样本，按资源整体重采样估算区间。少于 20 对或缺失记录返回 insufficient。重复记录和路由、顺序不符会报错。CPU、内存、网络成本和资源授权须在原始实验记录单独核验，统计通过不能代替上线审查。
+
+网盘用 baidu 或 quark，各自单独一份清单、一个版本、每个用例一个时段。small、medium、large、folder、authorization 各四个意图。实际记录补 date、manualActions、allMembers 和 unexpectedWrites，分别为本地日历日期、首次正常确认以外的干预次数、成员是否逐项通过、意外写操作次数。一批只记一行。样本覆盖、跨日和大文件门槛未满足时不报通过。不要把分享链接、账户、文件名或凭据写入计分文件。
