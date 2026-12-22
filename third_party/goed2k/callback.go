@@ -80,7 +80,7 @@ func (sc *ServerConnection) offerCallback(t *Transfer, low protocol.Endpoint, no
 	}
 	sc.expireCallback(now, false)
 	state := &sc.callback
-	if state.pending != nil || now.Before(state.next) || now.Before(state.retry[low.IP()]) || t.ActiveConnections() >= 4 {
+	if state.pending != nil || now.Before(state.next) || now.Before(state.retry[low.IP()]) || !t.hasCallbackCapacity(now) {
 		return
 	}
 	if state.retry == nil {
@@ -229,4 +229,38 @@ func (sc *ServerConnection) reverseCallback(msg *sp.CallbackRequestIncoming, now
 	s.mu.Lock()
 	s.connections = append(s.connections, c)
 	s.mu.Unlock()
+}
+
+// A queue acknowledgement does not grant a download slot. Reserve the four
+// useful-source opportunities for peers that can still supply data and for
+// outstanding server/Kad callbacks. All sockets still count against the
+// session limit, including those that are waiting in a remote queue.
+func (t *Transfer) hasCallbackCapacity(now time.Time) bool {
+	s := t.session
+	if len(s.snapshotConnections()) >= s.settings.SessionConnectionsLimit {
+		return false
+	}
+	busy := 0
+	for _, p := range t.connections {
+		if p != nil && p.dial == nil && !p.IsDisconnecting() && !p.waitingSlot && p.remoteQueueRank == 0 {
+			busy++
+		}
+	}
+	if busy >= 4 {
+		return false
+	}
+	for _, sc := range s.activeServerConnections() {
+		if sc == nil {
+			continue
+		}
+		if a := sc.callback.pending; a != nil && a.transfer == t && a.generation == t.callback.generation && now.Before(a.expires) {
+			busy++
+		}
+	}
+	for _, a := range s.kadCallbacks.active {
+		if a.transfer == t && a.generation == t.callback.generation && now.Before(a.expires) {
+			busy++
+		}
+	}
+	return busy < 4
 }

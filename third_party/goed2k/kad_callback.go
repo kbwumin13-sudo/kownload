@@ -120,7 +120,7 @@ func (s *Session) offerKadCallback(t *Transfer, h kadCallbackHint, now time.Time
 		return
 	}
 	state := &s.kadCallbacks
-	if now.Before(state.next) || now.Before(state.cooldown[h.user]) || len(state.active) >= 4 || t.ActiveConnections() >= 4 {
+	if now.Before(state.next) || now.Before(state.cooldown[h.user]) || len(state.active) >= 4 || !t.hasCallbackCapacity(now) {
 		return
 	}
 	tracker := s.dhtTracker

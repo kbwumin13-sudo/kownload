@@ -225,3 +225,51 @@ func TestExchangeReplyOnlyIncludesActiveFileSources(t *testing.T) {
 		t.Fatal("unexpected reply", got, err)
 	}
 }
+
+func TestQueuedPeersStillAllowAnAlternateCallback(t *testing.T) {
+	s, tr := testDownload(t)
+	sc := stubLogin(s, 1<<25)
+	now := time.Now()
+	for i := 0; i < 4; i++ {
+		c := NewPeerConnection(s, protocol.NewEndpoint(1<<26, 4662+i), tr, nil)
+		c.waitingSlot = true
+		c.remoteQueueRank = i + 1
+		tr.connections = append(tr.connections, c)
+	}
+	sc.offerCallback(tr, protocol.NewEndpoint(71, 4662), now)
+	if sc.callback.pending == nil {
+		t.Fatal("four queued peers prevented the only low ID source from calling back")
+	}
+	sc.expireCallback(now, true)
+	for _, c := range tr.connections {
+		c.waitingSlot = false
+		c.remoteQueueRank = 0
+		c.lastPayload = CurrentTime()
+	}
+	sc.offerCallback(tr, protocol.NewEndpoint(72, 4662), now.Add(time.Minute))
+	if sc.callback.pending != nil {
+		t.Fatal("additional callback while four peers supply payload")
+	}
+}
+
+func TestCallbackCapacityCountsCurrentRequestsAndSessionLimit(t *testing.T) {
+	s, tr := testDownload(t)
+	sc := stubLogin(s, 1<<25)
+	now := time.Now()
+	sc.offerCallback(tr, protocol.NewEndpoint(71, 4662), now)
+	s.kadCallbacks.active = map[protocol.Hash]kadCallbackAttempt{}
+	for _, user := range []protocol.Hash{protocol.EMule, protocol.LibED2K, protocol.Terminal} {
+		s.kadCallbacks.active[user] = kadCallbackAttempt{transfer: tr, expires: now.Add(time.Minute)}
+	}
+	if tr.hasCallbackCapacity(now) {
+		t.Fatal("server and Kad callbacks exceeded joint limit")
+	}
+	if !tr.hasCallbackCapacity(now.Add(2 * time.Minute)) {
+		t.Fatal("expired requests consumed a slot")
+	}
+	s.settings.SessionConnectionsLimit = 1
+	s.connections = append(s.connections, NewPeerConnection(s, protocol.NewEndpoint(1<<26, 4662), tr, nil))
+	if tr.hasCallbackCapacity(now.Add(2 * time.Minute)) {
+		t.Fatal("session limit ignored")
+	}
+}
