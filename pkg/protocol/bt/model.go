@@ -23,6 +23,7 @@ type PeerAttempts struct {
 
 // Stats for torrent
 type Stats struct {
+	ExtraDHTLookups    int    `json:"extraDhtLookups,omitempty"`
 	RecentPeers        *int   `json:"recentPeers,omitempty"`
 	LastPayloadSeconds *int64 `json:"lastPayloadSeconds,omitempty"`
 	RedundantBytes     *int64 `json:"redundantBytes,omitempty"`

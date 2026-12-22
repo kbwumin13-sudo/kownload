@@ -426,7 +426,7 @@ func (p *PeerConn) applyRequestState(next desiredRequestState) {
 	originalRequestCount := current.Requests.GetCardinality()
 	for requestHeap.Len() > 0 {
 		numPending := maxRequests(current.Requests.GetCardinality() + current.Cancelled.GetCardinality())
-		if numPending >= p.nominalMaxRequests() {
+		if numPending >= p.nominalMaxRequests() || current.Requests.GetCardinality()-originalRequestCount >= uint64(maxLocalToRemoteRequests) {
 			break
 		}
 		req := heap.Pop(requestHeap)
@@ -483,6 +483,13 @@ func (p *PeerConn) applyRequestState(next desiredRequestState) {
 	// log.Printf(
 	// 	"requests %v->%v (peak %v->%v) reason %q (peer %v)",
 	// 	originalRequestCount, current.Requests.GetCardinality(), p.peakRequests, newPeakRequests, p.needRequestUpdate, p)
+	// A refill counts the entire outstanding queue, not only the latest
+	// increment. A drain, rejection or a competing peer restores normal growth.
+	p.refillAt = 0
+	if newPeakRequests > 0 && len(t.conns) == 1 && current.Requests.GetCardinality() >= 512 {
+		p.refillAt = current.Requests.GetCardinality() * 3 / 4
+		newPeakRequests = int(current.Requests.GetCardinality())
+	}
 	p.peakRequests = newPeakRequests
 }
 

@@ -18,3 +18,7 @@ Kownload also adjusts the initial request window for sparse swarms in `peerconn.
 Payload timing and connected source counts in `peer.go`, `torrent.go` and `payload-activity.go` support local diagnostics.
 
 The module ships under the upstream [Mozilla Public License 2.0](LICENSE). The [webtorrent subdirectory license](webtorrent/LICENSE) preserves its separate MIT notice. This directory in the Kownload Corresponding Source archive contains the exact local module used by the native build. Upstream CI, Git and workspace configuration were omitted.
+
+Kownload's sparse-swarm changes also cover the bounded read-only DHT
+lookups in `sparse-dht.go`, pipelined requests in `requesting.go` and
+`peerconn.go`, and the quiet-source timer in `last-source.go`.

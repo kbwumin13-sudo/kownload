@@ -91,3 +91,30 @@ func TestLastSourceBoundedRetry(t *testing.T) {
 	}
 	tor.announceList = nil
 }
+
+func TestProductiveSolePeerQueueBounds(t *testing.T) {
+	tor := &Torrent{conns: make(map[*PeerConn]struct{})}
+	c := new(PeerConn)
+	c.t = tor
+	tor.conns[c] = struct{}{}
+	tor.chunkSize = 16 << 10
+	c.PeerMaxRequests = 4096
+	c.peakRequests = 3000
+	if got := c.nominalMaxRequests(); got != 2*maxLocalToRemoteRequests {
+		t.Fatal(got)
+	}
+	c.PeerMaxRequests = 512
+	if got := c.nominalMaxRequests(); got != 512 {
+		t.Fatal(got)
+	}
+	c.PeerMaxRequests = 4096
+	tor.chunkSize = 32 << 10
+	if got := c.nominalMaxRequests(); got != maxLocalToRemoteRequests {
+		t.Fatal(got)
+	}
+	tor.chunkSize = 16 << 10
+	tor.conns[new(PeerConn)] = struct{}{}
+	if got := c.nominalMaxRequests(); got != maxLocalToRemoteRequests {
+		t.Fatal(got)
+	}
+}

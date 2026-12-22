@@ -10,6 +10,7 @@ import (
 // leave the client. Counters cover this torrent lifetime, including web seeds.
 type PayloadActivity struct {
 	RecentPeers          int
+	ExtraDHTLookups      int
 	Trackers, DHT, PEX   int
 	Available, Uncovered int
 	Retrying             bool
@@ -20,6 +21,7 @@ type PayloadActivity struct {
 func (t *Torrent) PayloadActivity() (out PayloadActivity) {
 	t.cl.rLock()
 	defer t.cl.rUnlock()
+	out.ExtraDHTLookups = t.extraDHTLookups
 	out.Retrying = t.lastSourceRetry != nil
 	out.LastPayload = t.lastPayload
 	out.RedundantBytes = t.redundantBytes

@@ -450,6 +450,7 @@ func (f *Fetcher) Stats() any {
 	}
 	stats := native.Stats()
 	activity := native.PayloadActivity()
+	result.ExtraDHTLookups = activity.ExtraDHTLookups
 	result.RecentPeers = &activity.RecentPeers
 	result.TrackerPeers = &activity.Trackers
 	result.DHTPeers = &activity.DHT

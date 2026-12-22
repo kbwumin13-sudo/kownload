@@ -56,7 +56,12 @@ type PeerConn struct {
 	// and implementation differences, we may receive chunks that are no longer in the set of
 	// requests actually want. This could use a roaring.BSI if the memory use becomes noticeable.
 	validReceiveChunks map[RequestIndex]int
-	PeerMaxRequests    maxRequests // Maximum pending requests the peer allows.
+	// Set only after a single source has filled a large queue.
+	refillAt         uint64
+	quietTimer       *time.Timer
+	retryable        bool
+	sourceGeneration uint64
+	PeerMaxRequests  maxRequests // Maximum pending requests the peer allows.
 
 	// Move to PeerConn?
 	protocolLogger log.Logger
@@ -266,6 +271,10 @@ func (cn *PeerConn) utp() bool {
 }
 
 func (cn *PeerConn) onClose() {
+	if cn.quietTimer != nil {
+		cn.quietTimer.Stop()
+		cn.quietTimer = nil
+	}
 	cn.deleteAllPeerRequests()
 	if cn.pex.IsEnabled() {
 		cn.pex.Close()
@@ -1813,7 +1822,13 @@ func (cn *PeerConn) nominalMaxRequests() maxRequests {
 	if cn.t != nil && len(cn.t.conns) <= 2 {
 		window = max(window, 16)
 	}
-	return max(1, min(cn.PeerMaxRequests, window, maxLocalToRemoteRequests))
+	// Two batches in flight are sufficient on high-delay links. Every
+	// individual fill still fits the original writer buffer and reqq.
+	limit := maxLocalToRemoteRequests
+	if cn.t != nil && len(cn.t.conns) == 1 && cn.peakRequests >= 512 && cn.t.chunkSize <= 16384 {
+		limit *= 2
+	}
+	return max(1, min(cn.PeerMaxRequests, window, limit))
 }
 
 // Set the Peer loggers. This is given Client loggers, and later Torrent loggers when the Torrent is
@@ -2157,6 +2172,8 @@ func (c *PeerConn) checkReceivedChunk(req RequestIndex, msg *pp.Message, ppReq R
 			intended = true
 			if c.isLowOnRequests() {
 				c.onNeedUpdateRequests("Peer.receiveChunk deleted request")
+			} else if len(c.t.conns) == 1 && !c.peerChoking && c.requestState.Cancelled.IsEmpty() && c.refillAt != 0 && c.requestState.Requests.GetCardinality() == c.refillAt {
+				c.onNeedUpdateRequests("sole peer refill")
 			}
 		} else {
 			ChunksReceived.Add("unintended", 1)

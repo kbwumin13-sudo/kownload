@@ -85,7 +85,7 @@ func TestRequestCandidateLimitSkipsRequestsHeldByOtherPeers(t *testing.T) {
 	qt.Assert(t, qt.IsTrue(new))
 	const (
 		pieceLength = 256 << 10
-		numPieces   = 4
+		numPieces   = 8 // Two full candidate windows at the sparse-peer startup floor.
 	)
 	qt.Assert(t, qt.IsNil(tor.setInfoUnlocked(&metainfo.Info{
 		Pieces:      make([]byte, numPieces*metainfo.HashSize),
@@ -108,7 +108,7 @@ func TestRequestCandidateLimitSkipsRequestsHeldByOtherPeers(t *testing.T) {
 	tor.cl.unlock()
 
 	limit := requestingPeer.requestCandidateLimit()
-	qt.Assert(t, qt.Equals(limit, 32))
+	qt.Assert(t, qt.Equals(limit, 64))
 	for req := range RequestIndex(limit) {
 		holdingPeer.requestState.Requests.Add(req)
 		tor.requestState[req] = requestState{peer: weak.Make(holdingPeer)}

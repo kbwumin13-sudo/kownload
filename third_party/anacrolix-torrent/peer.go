@@ -439,6 +439,9 @@ func (c *Peer) receiveChunkPrologue(msg *pp.Message) (_ *pendingChunkWrite, err 
 	c.lastUsefulChunkReceived = time.Now()
 	c.lastPayload = c.lastUsefulChunkReceived
 	t.lastPayload = c.lastPayload
+	if pc, ok := c.peerImpl.(*PeerConn); ok && pc.retryable && pc.quietTimer == nil && len(t.conns) == 1 {
+		pc.watchQuietSource()
+	}
 
 	// Record that the chunk hasn't been written yet before we do anything with it.
 	pw := piece.incrementPendingWrites()

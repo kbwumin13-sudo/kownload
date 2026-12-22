@@ -159,6 +159,7 @@ type Torrent struct {
 	regularTrackerAnnounceState map[torrentTrackerAnnouncerKey]*announceState
 	// How many times we've initiated a DHT announce. TODO: Move into stats.
 	numDHTAnnounces int
+	extraDHTLookups int
 
 	// Name used if the info name isn't available. Should be cleared when the
 	// Info does become available.
@@ -2506,7 +2507,9 @@ func (t *Torrent) consumeDhtAnnouncePeers(pvs <-chan dht.PeersValues) {
 		}
 		if len(peerInfos) > 0 {
 			cl.lock()
-			t.addPeers(peerInfos)
+			if !t.closed.IsSet() && !t.isPrivate() {
+				t.addPeers(peerInfos)
+			}
 			cl.unlock()
 
 		}
@@ -2570,22 +2573,17 @@ func (t *Torrent) dhtAnnounceConsumer(
 }
 
 func (t *Torrent) timeboxedAnnounceToDht(s DhtServer) error {
-	_, stop, err := t.AnnounceToDht(s)
+	done, stop, err := t.AnnounceToDht(s)
 	if err != nil {
 		return err
 	}
-	select {
-	case <-t.closed.Done():
-		// Arbitrary, but reported in
-		// https://github.com/anacrolix/torrent/issues/1005#issuecomment-2856881633. Should able to
-		// remove timeboxing entirely at some point.
-	case <-time.After(15 * time.Minute):
-	}
-	stop()
+	defer stop()
+	t.waitDHTRound(s, done, 15*time.Minute, []time.Duration{20*time.Second, time.Minute, 3*time.Minute})
 	return nil
 }
 
 func (t *Torrent) dhtAnnouncer(s DhtServer) {
+	backoff := 20 * time.Second
 	cl := t.cl
 	cl.lock()
 	defer cl.unlock()
@@ -2620,10 +2618,13 @@ func (t *Torrent) dhtAnnouncer(s DhtServer) {
 			err := t.timeboxedAnnounceToDht(s)
 			if err != nil {
 				t.logger.WithDefaultLevel(log.Warning).Printf("error announcing %q to DHT: %s", t, err)
-				// Assume DNS issues. This is hacky, but DHT announcing needs be overhauled and
-				// managed at a client level without unnecessary goroutines, just like with regular
-				// trackers. Works around https://github.com/anacrolix/torrent/issues/1029.
-				time.Sleep(5 * time.Minute)
+				select {
+				case <-t.closed.Done():
+				case <-time.After(backoff):
+				}
+				backoff = min(5*time.Minute, 3*backoff)
+			} else {
+				backoff = 20 * time.Second
 			}
 		}()
 	}

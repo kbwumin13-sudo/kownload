@@ -1057,8 +1057,10 @@ func (cl *Client) outgoingConnection(
 	c.Discovery = opts.peerInfo.Source
 	c.trusted = opts.peerInfo.Trusted
 	generation := opts.t.trackerGeneration
+	c.sourceGeneration = generation
+	c.retryable = !opts.requireRendezvous && !opts.receivedHolepunchConnect
 	opts.t.runHandshookConnLoggingErr(c)
-	if generation == opts.t.trackerGeneration && !opts.requireRendezvous && !opts.receivedHolepunchConnect &&
+	if generation == opts.t.trackerGeneration && c.retryable &&
 		c._stats.BytesReadUsefulData.Int64() > 0 && c._stats.PiecesDirtiedBad.Int64() == 0 {
 		opts.t.retryLastSource(opts.peerInfo)
 	}
