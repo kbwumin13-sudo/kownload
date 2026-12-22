@@ -71,16 +71,15 @@ const (
 	retryCooldown       = 30 * time.Second
 )
 
-// Only a sufficiently fast source with multiple unanswered requests can use
-// the shorter silence window. Measure before the gap, not across the outage.
+// Classify the source by its measured rate before the gap. Outstanding
+// requests drain as the last blocks arrive, so their count at the moment
+// of silence is a poor indicator of speed. The stall check separately
+// requires a pending request and complete silence in both directions.
 func (c *PeerConn) quietWindow() time.Duration {
-	if !c.completedHandshake.IsZero() && c.requestState.Requests != nil &&
-		c.requestState.Requests.GetCardinality() >= 2 {
-		useful := c._stats.BytesReadUsefulData.Int64()
-		elapsed := c.lastPayload.Sub(c.completedHandshake)
-		if useful >= 512<<10 && elapsed > 0 && float64(useful)/elapsed.Seconds() >= 128<<10 {
-			return fastSourceInterval
-		}
+	useful := c._stats.BytesReadUsefulData.Int64()
+	elapsed := c.lastPayload.Sub(c.completedHandshake)
+	if useful >= 512<<10 && elapsed > 0 && float64(useful)/elapsed.Seconds() >= 128<<10 {
+		return fastSourceInterval
 	}
 	return quietSourceInterval
 }
