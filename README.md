@@ -8,15 +8,17 @@
 
 <div align="center">
 
-# kownload 2.0.0
+# kownload 2.0.5
 
 **Mac 菜单栏里的下载管理器。按 ⌃⌥D，粘贴链接，回车开始。**
 
-[**下载 macOS 版**](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-v2.0.0-macos-arm64.dmg)　·　[**看 21 秒演示**](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-2.0.0.mp4)　·　[安装指南](#安装)　·　[更新说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.0)　·　[English](README.en.md)
+[**下载 macOS 版**](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-macos-arm64.dmg)　·　[**看 21 秒演示**](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-2.0.0.mp4)　·　[安装指南](#安装)　·　[更新说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.5)　·　[English](README.en.md)
 
 macOS 12+　 /　 Apple Silicon　 /　 [GPL-3.0](LICENSE)
 
 </div>
+
+**2.0.5 改进了 BT 单源断流恢复。** 在同一组 32–64 MiB 的受控测试中，从提交到校验通过的中位用时由 4.12 秒降至 2.05 秒。纯磁力仍默认使用内置引擎，公开 v1 纯磁力可按任务选择已安装的 qBittorrent。[查看各类下载实测和失败样本](docs/performance-2.0.5.md) · [使用条件](docs/GETTING_STARTED.md#qb)
 
 <a id="界面演示"></a>
 
@@ -57,19 +59,19 @@ macOS 12+　 /　 Apple Silicon　 /　 [GPL-3.0](LICENSE)
 
 ## 安装与升级
 
-1. 下载 [kownload 2.0.0 · macOS arm64](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-v2.0.0-macos-arm64.dmg)。升级时先退出旧版，再把应用拖进「应用程序」，保留原数据目录。
+1. 下载 [kownload 2.0.5 · macOS arm64](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-macos-arm64.dmg)。升级时先退出旧版，再把应用拖进「应用程序」，保留原数据目录。
 2. 打开 kownload，选择保存位置。默认常驻菜单栏。想在程序坞和 ⌘Tab 中看到它，可在「通用」里开启。
 3. 按 **⌃⌥D** 唤起轻面板。这个快捷键可以重新录制。**⌘N** 新建下载，**⌘,** 打开设置。
 
 应用采用 ad-hoc 签名，尚未经过 Apple 公证。首次打开可能需要在「系统设置 → 隐私与安全性」中确认。升级后若原有网盘登录无法从钥匙串读取，请用原账号同步浏览器登录。
 
-[使用指南](docs/GETTING_STARTED.md)　·　[校验文件](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/SHA256SUMS.txt)　·　[对应源码与依赖](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-v2.0.0-source.tar.gz)
+[使用指南](docs/GETTING_STARTED.md)　·　[校验文件](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/SHA256SUMS.txt)　·　[对应源码与依赖](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-source.tar.gz)
 
 <a id="浏览器助手"></a>
 
 ### 从 Chrome 和 Edge 接管下载
 
-[下载配套助手 0.6.1](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-browser-helper-0.6.1-2.0.0.zip) 并按 [连接指南](browser-media-extension/README.md#安装与首次连接) 加载。可以预览选中的链接，或授权接管可识别的普通 HTTP(S) GET 下载。其余下载继续由浏览器处理。
+[下载配套助手 0.6.1](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-browser-helper-0.6.1-2.0.5.zip) 并按 [连接指南](browser-media-extension/README.md#安装与首次连接) 加载。可以预览选中的链接，或授权接管可识别的普通 HTTP(S) GET 下载。其余下载继续由浏览器处理。
 
 <a id="支持范围"></a>
 

@@ -2,6 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:gopeed/app/modules/app/controllers/app_controller.dart';
+import 'package:gopeed/app/modules/create/controllers/create_controller.dart';
+import 'package:gopeed/app/modules/create/views/create_view.dart';
+import 'package:gopeed/app/modules/task/controllers/task_controller.dart';
+import 'package:gopeed/database/database.dart';
+import 'package:gopeed/macos/mac_theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gopeed/api/api.dart' as api;
 import 'package:gopeed/app/modules/task/views/bt_metadata_button.dart';
@@ -9,7 +16,8 @@ import 'package:gopeed/identity/app_identity.dart';
 import 'package:gopeed/macos/mac_panel.dart';
 import 'package:gopeed/util/util.dart';
 
-import 'manual_task_batch_submission_test.dart' show spin;
+import 'manual_task_batch_submission_test.dart'
+    show spin, App, SettingsBox, Tasks;
 import 'support/scoped_task_batch_fixture.dart';
 
 void main() {
@@ -40,7 +48,10 @@ void main() {
       bodies.add(await request
           .fold<List<int>>([], (bytes, part) => bytes..addAll(part)));
       request.response.headers.contentType = ContentType.json;
-      request.response.write(jsonEncode({'code': 0, if (request.uri.path.endsWith('/public-qb')) 'data': 'external'}));
+      request.response.write(jsonEncode({
+        'code': 0,
+        if (request.uri.path.endsWith('/public-qb')) 'data': 'external'
+      }));
       await request.response.close();
     });
     api.init('unix', path, 'test',
@@ -56,18 +67,80 @@ void main() {
     await server.close(force: true);
     await root.delete(recursive: true);
   });
-  test('only submit a single explicitly confirmed hash to the local socket', () async {
+  test('only submit a single explicitly confirmed hash to the local socket',
+      () async {
     const url = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567';
     expect(api.isPublicQBInput('$url&dn=Linux'), isTrue);
-    for (final suffix in ['&tr=http://example.test', '&xt=extra', '&x.pe=a', '\n$url']) {
+    for (final suffix in [
+      '&tr=http://example.test',
+      '&xt=extra',
+      '&x.pe=a',
+      '\n$url'
+    ]) {
       expect(api.isPublicQBInput('$url$suffix'), isFalse);
     }
-    final id = await api.createPublicQB(api.activeLocalSnapshot!, url, root.path);
+    final id =
+        await api.createPublicQB(api.activeLocalSnapshot!, url, root.path);
     expect(id, 'external');
     expect(requests.single, 'POST /api/v1/bt/public-qb application/json');
     expect(confirmations.single, 'direct-qb');
-    expect(jsonDecode(utf8.decode(bodies.single)), {'url': url, 'path': root.path});
+    expect(jsonDecode(utf8.decode(bodies.single)),
+        {'url': url, 'path': root.path});
   });
+  testWidgets('the local public magnet action preserves a cancelled draft',
+      (t) async {
+    Database.instance.box = SettingsBox();
+    Get.put<AppController>(App()).downloaderConfig.value.downloadDir =
+        root.path;
+    Get.put(CreateController());
+    Get.put<MacTaskListController>(Tasks());
+    MacPanel.presentation.value = 'panel';
+    MacPanel.visible.value = false;
+    MacPanel.incoming.value = null;
+    MacPanel.taskResult.value = null;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(MacPanel.channel, (_) async => null);
+    await t.binding.setSurfaceSize(const Size(620, 330));
+    addTearDown(() async {
+      await t.pumpWidget(const SizedBox.shrink());
+      MacPanel.cancelAutoHide();
+      messenger.setMockMethodCallHandler(MacPanel.channel, null);
+      Get.reset();
+      Get.routerDelegate = null;
+      Get.routeInformationParser = null;
+      await t.binding.setSurfaceSize(null);
+    });
+    // The panel beacon keeps animating while the dialog is open.
+    Future<void> animatePanel() async {
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 450));
+    }
+
+    await t.pumpWidget(GetMaterialApp.router(
+        theme: macTheme(Brightness.light),
+        getPages: [GetPage(name: '/', page: () => CreateView())]));
+    await animatePanel();
+    final field = find.byKey(const ValueKey('panel-download-input'));
+    final action = find.text('用 qBittorrent…');
+    const magnet =
+        'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567';
+    await t.enterText(field, '$magnet&tr=https://fixture.invalid');
+    await animatePanel();
+    expect(action, findsNothing);
+    await t.enterText(field, magnet);
+    await animatePanel();
+    expect(action, findsOneWidget);
+    await t.tap(action);
+    await animatePanel();
+    expect(find.text('确认公开并下载'), findsOneWidget);
+    await t.tap(find.text('取消').last);
+    await animatePanel();
+    expect(t.widget<TextFormField>(field).controller?.text, magnet);
+    expect(requests, isEmpty);
+    expect(find.text('确认公开并下载'), findsNothing);
+  });
+
   testWidgets('cancel or supply one binary torrent to its original task',
       (t) async {
     final file = File('${root.path}/普通 % #.torrent')
