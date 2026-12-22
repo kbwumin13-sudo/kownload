@@ -182,7 +182,7 @@ void main() {
       expect(panel, findsOneWidget);
       expect(inspectorStates.last, {'visible': true, 'enabled': true});
       expect(find.text('https://example.com/one'), findsNothing);
-      await tester.tap(find.text('任务信息'));
+      await tester.tap(find.text('信息'));
       await tester.pumpAndSettle();
       expect(find.text('https://example.com/one'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -245,11 +245,13 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(panel, findsOneWidget);
-      await tester.tap(find.text('任务信息'));
+      await tester.tap(find.text('信息'));
       await tester.pumpAndSettle();
       expect(find.text('https://example.com/three'), findsOneWidget);
 
       list.selectedTaskIds([]);
+      await tester.tap(find.byTooltip('搜索下载 (⌘F)'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(CupertinoTextField));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
@@ -357,7 +359,7 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.text('任务信息'));
+      await tester.tap(find.text('信息'));
       await finishDetailsTransition();
       expect(inPanel(first.meta.req.url), findsOneWidget);
       await tester.tap(secondRow);
@@ -366,7 +368,7 @@ void main() {
       expect(inPanel('50%'), findsOneWidget);
       expect(inPanel(first.meta.req.url), findsNothing);
       expect(inPanel(second.meta.req.url), findsNothing);
-      await tester.tap(find.text('任务信息'));
+      await tester.tap(find.text('信息'));
       await finishDetailsTransition();
       expect(inPanel(second.meta.req.url), findsOneWidget);
       await tester.tap(close);

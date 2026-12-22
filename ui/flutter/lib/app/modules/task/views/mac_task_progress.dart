@@ -263,6 +263,8 @@ class _MacTaskProgressBarState extends State<MacTaskProgressBar>
               target: _target,
               fill: fill,
               track: colors.hairline,
+              dark: colors.dark,
+              status: transfer.task.status,
               growth: _growth,
               wave: _canWave ? _wave : null,
               repaint: _repaint,
@@ -279,6 +281,8 @@ class _MacTaskProgressPainter extends CustomPainter {
   final double target;
   final Color fill;
   final Color track;
+  final bool dark;
+  final Status status;
   final Animation<double> growth;
   final Animation<double>? wave;
 
@@ -287,6 +291,8 @@ class _MacTaskProgressPainter extends CustomPainter {
     required this.target,
     required this.fill,
     required this.track,
+    required this.dark,
+    required this.status,
     required this.growth,
     required this.wave,
     required Listenable repaint,
@@ -302,17 +308,20 @@ class _MacTaskProgressPainter extends CustomPainter {
     if (fraction <= 0) return;
     final fillRect = Rect.fromLTWH(0, 0, size.width * fraction, size.height);
     final fillShape = RRect.fromRectAndRadius(fillRect, radius);
-    canvas.drawRRect(fillShape, Paint()..color = fill);
+    canvas.drawRRect(fillShape, opticalFill(Offset.zero & size, status, dark));
     if (wave case final moving?) {
       canvas.save();
       canvas.clipRRect(fillShape);
-      paintMacTransferWave(canvas, fillRect, moving.value, fill: fill);
+      paintOpticalSweep(canvas, Offset.zero & size, moving.value);
+      paintFrontier(canvas, fillRect, 1);
       canvas.restore();
     }
   }
 
   @override
   bool shouldRepaint(_MacTaskProgressPainter oldDelegate) =>
+      status != oldDelegate.status ||
+      dark != oldDelegate.dark ||
       from != oldDelegate.from ||
       target != oldDelegate.target ||
       fill != oldDelegate.fill ||
@@ -363,32 +372,14 @@ class MacTaskFileIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final resource = task.meta.res;
-    final color = fallbackColor ?? MacColors.of(context).secondary;
     final isFolder = resource?.name.isNotEmpty ?? false;
     final name = path.extension(task.name).isEmpty &&
             !isFolder &&
             resource?.files.length == 1
         ? resource!.files.first.name
         : task.name;
-    final Widget? fallback = switch (task.protocol) {
-      Protocol.bt when resource == null => MacSymbol('link',
-          fallback: CupertinoIcons.link, size: size * .68, color: color),
-      Protocol.media when path.extension(name).isEmpty => MacSymbol(
-          'play.rectangle',
-          fallback: CupertinoIcons.film,
-          size: size * .68,
-          color: color),
-      _ => null,
-    };
-    return ExcludeSemantics(
-      child: fallback == null
-          ? MacFileIcon(
-              name: name,
-              isFolder: isFolder,
-              size: size,
-              fallbackColor: fallbackColor,
-            )
-          : SizedBox.square(dimension: size, child: Center(child: fallback)),
-    );
+    return ExcludeSemantics(child: MacFileIcon(
+      name: resource == null && task.protocol == Protocol.bt ? 'download.torrent' : name,
+      isFolder: isFolder, size: size, fallbackColor: fallbackColor));
   }
 }

@@ -212,71 +212,26 @@ class MacFileIcon extends StatelessWidget {
 
   static void clearCache() => _cache.clear();
 
-  static IconData _fallbackGlyph(String ext, bool isFolder) {
-    if (isFolder) return CupertinoIcons.folder;
-    switch (ext) {
-      case 'mp4':
-      case 'mkv':
-      case 'mov':
-      case 'webm':
-      case 'avi':
-        return CupertinoIcons.film;
-      case 'mp3':
-      case 'flac':
-      case 'wav':
-      case 'aac':
-      case 'm4a':
-        return CupertinoIcons.music_note;
-      case 'zip':
-      case 'rar':
-      case '7z':
-      case 'gz':
-      case 'tar':
-      case 'dmg':
-      case 'pkg':
-      case 'iso':
-        return CupertinoIcons.archivebox;
-      case 'jpg':
-      case 'jpeg':
-      case 'png':
-      case 'heic':
-      case 'gif':
-      case 'webp':
-        return CupertinoIcons.photo;
-      default:
-        return CupertinoIcons.doc;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final rawExt = p.extension(name).toLowerCase();
     final ext = rawExt.startsWith('.') ? rawExt.substring(1) : rawExt;
     final pixelSize = (size * 2).roundToDouble();
-    final key = '${isFolder ? 'folder' : ext}/$pixelSize';
-    final request = _cache.putIfAbsent(
-        key, () => MacAppearance.fileIcon(ext, folder: isFolder, size: pixelSize));
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final tint = fallbackColor ??
-        (dark
-            ? Colors.white.withValues(alpha: .64)
-            : Colors.black.withValues(alpha: .50));
-
+    final key = '$isFolder/$ext/$pixelSize';
+    if (_cache.length >= 256 && !_cache.containsKey(key))
+      _cache.remove(_cache.keys.first);
+    final request = _cache.putIfAbsent(key,
+        () => MacAppearance.fileIcon(ext, folder: isFolder, size: pixelSize));
     return SizedBox(
       width: size,
       height: size,
       child: FutureBuilder<Uint8List?>(
+        key: ValueKey(key),
         future: request,
         builder: (context, result) {
           final bytes = result.data;
           if (bytes == null || bytes.isEmpty) {
-            return Center(
-              child: Icon(
-                _fallbackGlyph(ext, isFolder),
-                size: size * 0.64,
-                color: tint,
-              ),
-            );
+            return const SizedBox.shrink();
           }
           return Image.memory(
             bytes,

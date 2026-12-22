@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../icon/gopeed_icons.dart';
+import '../../macos/mac_glass.dart';
+import '../../util/util.dart';
 
 final Map<IconData, List<String>> iconConfigMap = {
   Gopeed.install: ['exe', 'msi', 'dmg', 'deb', 'rpm'],
@@ -73,4 +75,19 @@ IconData fileIcon(String? name,
 
   final ext = fileExt(name);
   return _iconCache[ext] ?? Gopeed.file;
+}
+
+// checkable_treeview requires Icon while keeping sortable labels as Text.
+Icon treeFileIcon(String name, {bool folder = false}) => Util.isMacos()
+    ? _FinderIcon(name, folder)
+    : Icon(fileIcon(name, isFolder: folder), size: 18);
+
+class _FinderIcon extends Icon {
+  final String name;
+  final bool folder;
+  const _FinderIcon(this.name, this.folder) : super(null, size: 20);
+
+  @override
+  Widget build(BuildContext context) =>
+      MacFileIcon(name: name, isFolder: folder, size: 20);
 }

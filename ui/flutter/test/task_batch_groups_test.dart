@@ -112,11 +112,11 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(GetMaterialApp(
         theme: macTheme(Brightness.light), home: const TaskView()));
+    await t.tap(find.text('批次 ⌄'));
     await spin(t, () => find.textContaining('2 项待创建').evaluate().isNotEmpty);
     expect(find.text('暂无任务'), findsOneWidget);
-    expect(batch('pending-op'), findsNothing);
-    expect(t.getSize(groups).height, lessThanOrEqualTo(48));
-    await openHistory(t);
+    await t.pumpAndSettle();
+    expect(batch('pending-op'), findsOneWidget);
     expect(find.text('已创建 0 · 失败 0 · 待创建 2'), findsOneWidget);
     expect(find.textContaining('pending-op'), findsNothing);
     await t.tap(batch('pending-op'));

@@ -16,8 +16,10 @@ import 'mac_task_segment_bar.dart';
 
 class MacTaskProgressSummary extends StatelessWidget {
   final MacTaskTransfer transfer;
+  final List<int> history;
 
-  const MacTaskProgressSummary({super.key, required this.transfer});
+  const MacTaskProgressSummary(
+      {super.key, required this.transfer, this.history = const []});
 
   @override
   Widget build(BuildContext context) {
@@ -40,10 +42,29 @@ class MacTaskProgressSummary extends StatelessWidget {
     );
     final metadataStyle = TextStyle(color: colors.secondary, fontSize: 11);
     final status = transfer.statusLabel;
-    final percent = transfer.percent;
-    final torrentPieces =
-        transfer.task.protocol == Protocol.bt && segments != null;
     final bt = transfer.stats?.bt;
+    final torrentPieces = transfer.task.protocol == Protocol.bt;
+    final done = transfer.task.status == Status.done &&
+        transfer.task.handoff?.blocked != true;
+    final verified = torrentPieces &&
+            transfer.canShowSegments &&
+            (bt?.totalPieces ?? 0) > 0 &&
+            bt?.verifiedPieces != null
+        ? (bt!.verifiedPieces! / bt.totalPieces!).clamp(0.0, 1.0)
+        : null;
+    final ratio = done
+        ? 1.0
+        : segments != null
+            ? segments.segments.fold<int>(0, (sum, s) => sum + s.downloaded) /
+                segments.length
+            : verified ?? transfer.fraction;
+    final percent = ratio == null
+        ? null
+        : segments == null && !done && verified == null
+            ? transfer.percent
+            : '${(ratio * 100).floor()}%';
+    final map = segments ??
+        (ratio == null ? null : projectedProgress(ratio, bt: torrentPieces));
     final secondary = _protocolDetails();
     final metrics = [
       ('已下载 / 总大小', transfer.sizeReadout),
@@ -55,68 +76,54 @@ class MacTaskProgressSummary extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 9,
-          runSpacing: 3,
-          children: [
-            TweenAnimationBuilder<double>(
-              key: ValueKey(status),
-              tween: Tween(begin: .62, end: 1),
-              duration: AppleMotion.duration(context, AppleMotion.fast,
-                  reducedDuration: Duration.zero),
-              curve: AppleMotion.easeOut,
-              builder: (context, opacity, child) =>
-                  Opacity(opacity: opacity, child: child),
-              child: Text(status, style: statusStyle),
-            ),
-            if (protocol != null) Text(protocol, style: metadataStyle),
-          ],
-        ),
-        if (segments != null || percent != null) ...[
+        SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final label in [
+                if (protocol != null) protocol,
+                status,
+                ...secondary
+              ])
+                Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: Text(label,
+                        maxLines: 1,
+                        style: label == status ? statusStyle : metadataStyle)),
+            ])),
+        if (map != null) ...[
           const SizedBox(height: 7),
-          Row(
-            children: [
-              Expanded(
-                child: segments == null
-                    ? MacTaskProgressBar(transfer: transfer, height: 9)
-                    : Semantics(
-                        label: torrentPieces ? 'BitTorrent 分片进度' : '分段进度',
-                        value: torrentPieces
-                            ? bt?.verifiedPieces != null &&
-                                    bt?.totalPieces != null
-                                ? '${bt!.verifiedPieces} / ${bt.totalPieces} 块'
-                                : null
-                            : percent,
-                        child: MacTaskSegmentBar(
-                          key: const ValueKey('mac-task-position-progress'),
-                          segmentMap: segments,
-                          fill: colors.accent,
-                          height: 9,
-                          animates: transfer.canAnimateSegments,
-                        ),
-                      ),
-              ),
-              if (percent != null) ...[
-                const SizedBox(width: 10),
-                ExcludeSemantics(
-                  excluding: !torrentPieces,
-                  child: Text(percent,
-                      style: statusStyle, semanticsLabel: '下载任务 $percent'),
-                ),
-              ],
+          Row(children: [
+            Expanded(
+                child: Semantics(
+                    label: torrentPieces
+                        ? (segments == null
+                            ? 'BitTorrent 比例估算'
+                            : 'BitTorrent 分片进度')
+                        : '分段进度',
+                    value: percent,
+                    child: MacTaskSegmentBar(
+                      key: const ValueKey('mac-task-position-progress'),
+                      segmentMap: map,
+                      fill: colors.accent,
+                      status: transfer.task.status,
+                      bt: torrentPieces,
+                      estimated: segments == null,
+                      animates: transfer.canAnimateSegments,
+                    ))),
+            if (percent != null) ...[
+              const SizedBox(width: 10),
+              Text(percent, style: statusStyle),
             ],
-          ),
+          ]),
         ],
         const SizedBox(height: 9),
         LayoutBuilder(builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 570 ? 4 : 2;
+          const columns = 4;
           const spacing = 14.0;
           final columnWidth =
               (constraints.maxWidth - spacing * (columns - 1)) / columns;
-          return Wrap(
+          return Row(
             spacing: spacing,
-            runSpacing: 7,
             children: [
               for (final (label, value) in metrics)
                 SizedBox(
@@ -148,20 +155,10 @@ class MacTaskProgressSummary extends StatelessWidget {
             ],
           );
         }),
-        if (secondary.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 12,
-            runSpacing: 3,
-            children: [
-              for (final text in secondary)
-                Text(text,
-                    style: metadataStyle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-            ],
-          ),
-        ],
+        if (history.length >= 2)
+          Align(
+              alignment: Alignment.centerRight,
+              child: _SpeedChart(history, transfer.canAnimateSegments)),
       ],
     );
   }
@@ -478,4 +475,101 @@ class _MacTaskDetailList extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SpeedChart extends StatefulWidget {
+  final List<int> samples;
+  final bool running;
+  const _SpeedChart(this.samples, this.running);
+  @override
+  State<_SpeedChart> createState() => _SpeedChartState();
+}
+
+class _SpeedChartState extends State<_SpeedChart>
+    with SingleTickerProviderStateMixin {
+  late final pulse = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1700));
+  @override
+  void dispose() {
+    pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.running &&
+        !AppleMotion.reduced(context) &&
+        TickerMode.of(context)) {
+      if (!pulse.isAnimating) pulse.repeat();
+    } else {
+      pulse.stop();
+    }
+    final c = MacColors.of(context);
+    return RepaintBoundary(
+        child: CustomPaint(
+            size: const Size(88, 26),
+            painter: _SpeedPainter(
+                widget.samples,
+                widget.running ? c.accent : c.secondary,
+                widget.running,
+                pulse)));
+  }
+}
+
+class _SpeedPainter extends CustomPainter {
+  final List<int> samples;
+  final Color color;
+  final bool running;
+  final Animation<double> pulse;
+  _SpeedPainter(this.samples, this.color, this.running, this.pulse)
+      : super(repaint: pulse);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final peak = math.max(1, samples.reduce(math.max)) * 1.18;
+    final points = [
+      for (int i = 0; i < samples.length; i++)
+        Offset(2 + (size.width - 6) * i / (samples.length - 1),
+            size.height - 4 - samples[i] / peak * (size.height - 8))
+    ];
+    final line = Path()..moveTo(points.first.dx, points.first.dy);
+    for (int i = 1; i < points.length; i++) {
+      final a = points[i - 1], mid = (a + points[i]) * .5;
+      line.quadraticBezierTo(a.dx, a.dy, mid.dx, mid.dy);
+    }
+    final last = points.last;
+    line.lineTo(last.dx, last.dy);
+    canvas.drawPath(
+        line,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = color);
+    line
+      ..lineTo(last.dx, size.height)
+      ..lineTo(2, size.height)
+      ..close();
+    canvas.drawPath(
+        line,
+        Paint()
+          ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                color.withValues(alpha: .24),
+                color.withValues(alpha: 0)
+              ]).createShader(Offset.zero & size));
+    if (running) {
+      canvas.drawCircle(
+          last,
+          4.6,
+          Paint()
+            ..color = color.withValues(
+                alpha: .18 + .06 * math.sin(2 * math.pi * pulse.value)));
+      canvas.drawCircle(last, 2.2, Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SpeedPainter old) =>
+      old.samples != samples || old.color != color || old.running != running;
 }

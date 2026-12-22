@@ -1,3 +1,4 @@
+import '../../../../macos/mac_glass.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -118,8 +119,7 @@ class _DriveGroupRowState extends State<DriveGroupRow> {
                             size: 13,
                             color: c.secondary),
                         const SizedBox(width: 10),
-                        Icon(CupertinoIcons.folder_fill,
-                            size: 26, color: c.accent),
+                        const MacFileIcon(name: '', isFolder: true, size: 26),
                         const SizedBox(width: 10),
                         Expanded(
                             child: Column(

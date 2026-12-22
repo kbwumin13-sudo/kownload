@@ -38,8 +38,8 @@ void main() {
     task.meta.opts.path = '/tmp/downloads';
     for (final folder in ['课程/讲义', '课程/习题', '../escape', '/external']) {
       task.meta.res!.files = [FileInfo(name: 'file.pdf', path: folder)];
-      expect(task.explorerUrl, folder.startsWith('课程')
-          ? '/tmp/downloads/$folder/renamed.pdf' : '');
+      expect(task.explorerUrl,
+          folder.startsWith('课程') ? '/tmp/downloads/$folder/renamed.pdf' : '');
     }
   });
 
@@ -157,7 +157,8 @@ void main() {
     }
   });
 
-  testWidgets('resolved BT shows a position map only when the core has one',
+  testWidgets(
+      'BT prefers actual positions and identifies a proportional fallback',
       (tester) async {
     final task = _task(Protocol.bt, size: 4096);
     final map = TaskSegmentMap.fromJson({
@@ -190,16 +191,26 @@ void main() {
     expect(find.text('已连 2 个节点'), findsOneWidget);
     expect(find.text('做种 1'), findsOneWidget);
     expect(find.text('已校验 4 / 8 块'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
+    expect(
+        tester
+            .widget<MacTaskSegmentBar>(find.byType(MacTaskSegmentBar))
+            .estimated,
+        isFalse);
     await show(metadata: true);
-    expect(find.byType(MacTaskSegmentBar), findsNothing);
-    expect(find.byType(MacTaskProgressBar), findsOneWidget);
+    final projected =
+        tester.widget<MacTaskSegmentBar>(find.byType(MacTaskSegmentBar));
+    expect(projected.estimated, isTrue);
+    expect(projected.height, 10);
+    expect(btSlotCoverage(projected.segmentMap).reduce((a, b) => a + b), 32);
+    expect(projected.inflight, isEmpty);
     await show(metadata: false, segments: map);
     expect(find.byType(MacTaskSegmentBar), findsNothing);
     expect(find.byType(MacTaskProgressBar), findsNothing);
   });
 
   testWidgets(
-      'ordinary wave stays within actual fill and stops for inactive stages',
+      'ordinary optical sweep stays within actual fill and stops for inactive stages',
       (tester) async {
     final task = _task(Protocol.http, size: 4096);
     const barKey = ValueKey('test-transfer-bar');
@@ -238,11 +249,11 @@ void main() {
             .positionalArguments
             .first as RRect)
         .right;
-    double? crestY(Iterable<Invocation> calls) {
-      final paths = calls.where((call) => call.memberName == #drawPath);
-      if (paths.isEmpty) return null;
-      final path = paths.last.positionalArguments.first as Path;
-      return path.computeMetrics().first.getTangentForOffset(0)?.position.dy;
+    double? sheen(Iterable<Invocation> calls) {
+      expect(calls.where((call) => call.memberName == #drawPath), isEmpty);
+      final bands = calls.where((call) => call.memberName == #drawRect);
+      if (bands.isEmpty) return null;
+      return (bands.first.positionalArguments.first as Rect).left;
     }
 
     String? percent() => tester
@@ -254,19 +265,19 @@ void main() {
 
     await show();
     final before = paint();
-    final firstCrest = crestY(before);
-    expect(firstCrest, isNotNull);
+    final firstBand = sheen(before);
+    expect(firstBand, isNotNull);
     expect(endpoint(before), 25);
     expect(percent(), '25%');
     await tester.pump(const Duration(milliseconds: 270));
     final shifted = paint();
-    expect(crestY(shifted), isNot(firstCrest));
+    expect(sheen(shifted), isNot(firstBand));
     expect(endpoint(shifted), 25);
     expect(percent(), '25%');
 
     task.progress.speed = 0;
     await show();
-    expect(crestY(paint()), isNotNull);
+    expect(sheen(paint()), isNotNull);
 
     task.progress.downloaded = 2048;
     await show();
@@ -282,21 +293,21 @@ void main() {
     expect(endpoint(paint()), 25);
     task.status = Status.pause;
     await show();
-    expect(crestY(paint()), isNull);
+    expect(sheen(paint()), isNull);
     expect(tester.hasRunningAnimations, isFalse);
     task.status = Status.running;
     await show(stats: const TaskStats(phase: 'cooldown'));
-    expect(crestY(paint()), isNull);
+    expect(sheen(paint()), isNull);
     await show(reduced: true);
-    expect(crestY(paint()), isNull);
+    expect(sheen(paint()), isNull);
     await show(visible: false);
-    expect(crestY(paint()), isNull);
+    expect(sheen(paint()), isNull);
     await show();
-    expect(crestY(paint()), isNotNull);
+    expect(sheen(paint()), isNotNull);
     task.protocol = Protocol.media;
     task.progress.mediaPhase = 'merge';
     await show();
-    expect(crestY(paint()), isNull);
+    expect(sheen(paint()), isNull);
     task.protocol = Protocol.bt;
     task.meta.res = null;
     await show();

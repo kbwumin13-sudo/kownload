@@ -69,10 +69,6 @@ class _MacShellState extends State<MacShell> {
     // Get navigation futures complete when the destination is later popped.
     // Dispatch focus after the task view has mounted without waiting for that.
     MacPanel.showSettings(section: 'tasks');
-    if (MacAppearance.state.value.nativeToolbar) {
-      MacAppearance.focusToolbarSearch();
-      return;
-    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       MacAppearance.searchRequests.value++;
     });
@@ -117,7 +113,7 @@ class _MacShellState extends State<MacShell> {
           child: Focus(
             autofocus: true,
             child: Material(
-              color: c.background,
+              color: c.panelTint,
               child: MacAppearance.state.value.nativeToolbar
                   ? widget.child
                   : Column(children: [
@@ -187,7 +183,19 @@ class _MacShellState extends State<MacShell> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 64),
+                          if (selected == 'tasks') ...[
+                            IconButton(
+                                tooltip: '检查器',
+                                icon: const Icon(
+                                    CupertinoIcons.rectangle_split_3x1),
+                                onPressed: () =>
+                                    MacAppearance.inspectorRequests.value++),
+                            IconButton(
+                                tooltip: '新建下载',
+                                icon: const Icon(CupertinoIcons.add),
+                                onPressed: _newTask),
+                          ] else
+                            const SizedBox(width: 64),
                         ]),
                       ),
                       Expanded(child: widget.child),

@@ -303,7 +303,7 @@ struct PanelHostTest {
       window.rebuildSurface(reduceTransparency: false)
       let glass = root.subviews.first as! NSGlassEffectView
       precondition(root.subviews.count == 1 && glass.contentView === input.view)
-      precondition(input.view.isDescendant(of: glass) && glass.style == .regular && glass.cornerRadius == 22)
+      precondition(input.view.isDescendant(of: glass) && glass.style == .regular && glass.cornerRadius == 24)
       geometry("glass panel", width: 640, height: 260)
     }
     window.rebuildSurface(reduceTransparency: false, supportsGlass: false)
@@ -313,7 +313,7 @@ struct PanelHostTest {
     window.rebuildSurface(reduceTransparency: true)
     let solid = root.subviews.first!
     precondition(!(solid is NSVisualEffectView) && solid.layer?.backgroundColor?.alpha == 1)
-    precondition(solid.layer?.cornerRadius == 22 && input.view.superview === solid)
+    precondition(solid.layer?.cornerRadius == 24 && input.view.superview === solid)
     geometry("fallback to solid", width: 640, height: 260)
     window.rebuildSurface(reduceTransparency: false)
     geometry("solid to glass", width: 640, height: 260)
@@ -366,7 +366,7 @@ struct PanelHostTest {
     precondition(identifiers().contains("kownload.sections"))
     precondition(!identifiers().contains("kownload.search"))
     appearance("toolbar", ["section": "tasks", "dark": true, "modal": false])
-    precondition(identifiers().contains("kownload.search") && identifiers().contains("kownload.newTask"))
+    precondition(!identifiers().contains("kownload.search") && identifiers().contains("kownload.inspector") && identifiers().contains("kownload.newTask"))
     let nav = toolbar.items.first { $0.itemIdentifier.rawValue == "kownload.sections" }!.view as! NSSegmentedControl
     precondition(nav.selectedSegment == 0)
     appearance("toolbar", ["section": "download", "dark": true, "modal": false])

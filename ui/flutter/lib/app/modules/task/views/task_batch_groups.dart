@@ -29,7 +29,8 @@ class TaskBatchGroups extends StatefulWidget {
 
   final List<Task> tasks;
   final TaskBatchJournalStore? journal;
-  const TaskBatchGroups({super.key, required this.tasks, this.journal});
+  final bool initiallyExpanded;
+  const TaskBatchGroups({super.key, required this.tasks, this.journal, this.initiallyExpanded = false});
   @override
   State<TaskBatchGroups> createState() => _TaskBatchGroupsState();
 }
@@ -56,6 +57,7 @@ class _TaskBatchGroupsState extends State<TaskBatchGroups> {
   @override
   void initState() {
     super.initState();
+    _expanded = widget.initiallyExpanded;
     TaskBatchGroups._changes.addListener(_requestRefresh);
     _refresh();
   }

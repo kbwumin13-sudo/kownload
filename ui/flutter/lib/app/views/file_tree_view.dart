@@ -244,10 +244,7 @@ class _FileTreeViewState extends State<FileTreeView> {
         if (!dirNodes.containsKey(currentPath)) {
           final node = TreeNode<int>(
             label: Text(part),
-            icon: Icon(
-              fileIcon(part, isFolder: true),
-              size: 18,
-            ),
+            icon: treeFileIcon(part, folder: true),
             trailing: (context, node) {
               final size = calcSelectedSize(node);
               return size > 0
@@ -272,7 +269,7 @@ class _FileTreeViewState extends State<FileTreeView> {
       final fileNode = TreeNode<int>(
         label: Text(file.name),
         value: i,
-        icon: Icon(fileIcon(file.name, isFolder: false), size: 18),
+        icon: treeFileIcon(file.name),
         trailing: (context, node) {
           return file.size > 0
               ? Text(Util.fmtByte(file.size),

@@ -115,7 +115,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   private enum ManagementToolbar {
     static let back = NSToolbarItem.Identifier("kownload.back")
     static let sections = NSToolbarItem.Identifier("kownload.sections")
-    static let search = NSToolbarItem.Identifier("kownload.search")
+    static let inspector = NSToolbarItem.Identifier("kownload.inspector")
     static let newTask = NSToolbarItem.Identifier("kownload.newTask")
     static let destinations = ["tasks", "general", "download"]
     static let labels = ["下载列表", "通用", "下载"]
@@ -132,10 +132,9 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   private var lastVisibility: Bool?
   private var toolbarSection = "general"
   private var toolbarModal = false
-  private var toolbarSearchText = ""
-  private var toolbarSearchRequested = false
-  private weak var sectionControl: NSSegmentedControl?
-  private weak var searchItem: NSSearchToolbarItem?
+  private weak var sectionControl: NavigationLens?
+  private var inspectorVisible = false
+  private var inspectorEnabled = false
   private let pointerRouter = MouseEventRouter()
   private weak var pointerController: NSViewController?
   private var containerController: NSViewController?
@@ -271,10 +270,6 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   }
 
   func observePresentationEvents() {
-    observe(.default, NSControl.textDidChangeNotification) { [weak self] notification in
-      guard let field = notification.object as? NSSearchField else { return }
-      self?.changeToolbarQuery(field)
-    }
     observe(.default, NSMenu.didBeginTrackingNotification) { [weak self] notification in
       if let menu = notification.object as? NSMenu { self?.trackingMenus.insert(ObjectIdentifier(menu)) }
     }
@@ -323,8 +318,8 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     container.view.subviews.forEach { $0.removeFromSuperview() }
     let reduced = reduceTransparency ?? NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     let surface: NSView
-    if presentation == .panel, !reduced {
-      if #available(macOS 26.0, *), supportsGlass != false {
+    if !reduced {
+      if #available(macOS 26.0, *), supportsGlass != false, presentation == .panel {
         let glass = PanelGlassEffectView(frame: container.view.bounds)
         glass.style = .regular
         glass.cornerRadius = 24
@@ -333,7 +328,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
         surface = glass
       } else {
         let effect = NSVisualEffectView(frame: container.view.bounds)
-        effect.material = .popover
+        effect.material = presentation == .panel ? .popover : .underWindowBackground
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.addSubview(flutterView)
@@ -392,19 +387,17 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     contentMaxSize = maxSize
     if mode == .panel {
       toolbar = nil
-      searchItem = nil
       sectionControl = nil
       toolbarModal = false
-      toolbarSearchRequested = false
     }
     toolbarStyle = mode == .settings ? .unified : .automatic
-    titlebarAppearsTransparent = false
+    titlebarAppearsTransparent = mode == .settings
     titleVisibility = .hidden
     title = mode == .panel ? "kownload" : "kownload — 设置"
     isMovableByWindowBackground = false
     isOpaque = false
     hasShadow = true
-    backgroundColor = mode == .panel ? .clear : .windowBackgroundColor
+    backgroundColor = .clear
     hidesOnDeactivate = false
     isExcludedFromWindowsMenu = mode == .panel
     animationBehavior = .none
@@ -524,14 +517,13 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
 
   private func updateManagementToolbar() {
     guard presentation == .settings, let toolbar else { return }
-    sectionControl?.selectedSegment = ManagementToolbar.destinations.firstIndex(of: toolbarSection) ?? 1
-    let taskItems = [ManagementToolbar.search, ManagementToolbar.newTask]
+    sectionControl?.select(ManagementToolbar.destinations.firstIndex(of: toolbarSection) ?? 1)
+    let taskItems = [ManagementToolbar.inspector, ManagementToolbar.newTask]
     if toolbarSection == "tasks" {
       for id in taskItems where !toolbar.items.contains(where: { $0.itemIdentifier == id }) {
         toolbar.insertItem(withItemIdentifier: id, at: toolbar.items.count)
       }
     } else {
-      searchItem?.endSearchInteraction()
       for (index, item) in toolbar.items.enumerated().reversed()
           where taskItems.contains(item.itemIdentifier) {
         toolbar.removeItem(at: index)
@@ -540,14 +532,16 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     sectionControl?.isEnabled = !toolbarModal
     for item in toolbar.items where item.itemIdentifier != .flexibleSpace {
       item.autovalidates = false
-      item.isEnabled = !toolbarModal
+      item.isEnabled = !toolbarModal && (item.itemIdentifier != ManagementToolbar.inspector || inspectorEnabled)
+      if item.itemIdentifier == ManagementToolbar.inspector {
+        item.image = NSImage(systemSymbolName: inspectorVisible ? "sidebar.right.fill" : "sidebar.right", accessibilityDescription: "检查器")
+      }
     }
-    focusToolbarSearchIfReady()
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
     [ManagementToolbar.back, .flexibleSpace, ManagementToolbar.sections,
-     ManagementToolbar.search, ManagementToolbar.newTask]
+     ManagementToolbar.inspector, ManagementToolbar.newTask]
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -567,31 +561,32 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
                            accessibilityDescription: label)
       item.target = self
       item.action = isBack ? #selector(returnToPanel) : #selector(newTask)
+      if isBack {
+        let button = NSButton(title: "轻面板", image: item.image!, target: self, action: #selector(returnToPanel))
+        button.bezelStyle = .texturedRounded
+        button.imagePosition = .imageLeading
+        button.sizeToFit()
+        item.view = button
+      }
       return item
     case ManagementToolbar.sections:
-      let control = NSSegmentedControl(labels: ManagementToolbar.labels, trackingMode: .selectOne,
+      let control = NavigationLens(labels: ManagementToolbar.labels, trackingMode: .selectOne,
                                        target: self, action: #selector(selectToolbarSection(_:)))
       control.setAccessibilityLabel("主导航")
-      control.selectedSegment = ManagementToolbar.destinations.firstIndex(of: toolbarSection) ?? 1
+      for i in ManagementToolbar.labels.indices { control.setWidth(82, forSegment: i) }
+      control.select(ManagementToolbar.destinations.firstIndex(of: toolbarSection) ?? 1)
       let item = NSToolbarItem(itemIdentifier: id)
       item.label = "主导航"
       item.view = control
       sectionControl = control
       return item
-    case ManagementToolbar.search:
-      let item = NSSearchToolbarItem(itemIdentifier: id)
-      item.label = "搜索下载"
-      item.toolTip = "搜索下载"
-      item.preferredWidthForSearchField = 190
-      let field = NSSearchField()
-      field.placeholderString = "搜索下载"
-      field.setAccessibilityLabel("搜索下载")
-      field.stringValue = toolbarSearchText
-      field.target = self
-      field.action = #selector(changeToolbarQuery(_:))
-      field.sendsSearchStringImmediately = true
-      item.searchField = field
-      searchItem = item
+    case ManagementToolbar.inspector:
+      let item = NSToolbarItem(itemIdentifier: id)
+      item.label = "检查器"
+      item.toolTip = "显示／隐藏检查器 (⌘I)"
+      item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: item.label)
+      item.target = self
+      item.action = #selector(toggleInspector)
       return item
     default:
       return nil
@@ -604,19 +599,6 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     let index = control.selectedSegment
     guard !toolbarModal, ManagementToolbar.destinations.indices.contains(index) else { return }
     appearanceChannel?.invokeMethod("command", arguments: "section:" + ManagementToolbar.destinations[index])
-  }
-
-  @objc private func changeToolbarQuery(_ field: NSSearchField) {
-    guard field === searchItem?.searchField, field.stringValue != toolbarSearchText else { return }
-    toolbarSearchText = field.stringValue
-    appearanceChannel?.invokeMethod("toolbarSearch", arguments: toolbarSearchText)
-  }
-
-  private func focusToolbarSearchIfReady() {
-    guard toolbarSearchRequested, toolbarSection == "tasks", !toolbarModal,
-          let searchItem, searchItem.toolbar === toolbar else { return }
-    toolbarSearchRequested = false
-    searchItem.beginSearchInteraction()
   }
 
   private func positionPanel() {
@@ -991,12 +973,16 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
       updateManagementToolbar()
       result(nil)
     case "focusToolbarSearch":
-      toolbarSearchRequested = true
-      focusToolbarSearchIfReady()
+      searchTasks()
+      result(nil)
+    case "inspector":
+      inspectorEnabled = args["enabled"] as? Bool == true
+      inspectorVisible = args["visible"] as? Bool == true
+      updateManagementToolbar()
       result(nil)
     // The panel channel exclusively owns presentation. Legacy Dart layout
     // messages cannot recreate old overlapping materials or constraints.
-    case "windowMinimum", "inspector", "sidebar", "glassRegions", "windowTint": result(nil)
+    case "windowMinimum", "sidebar", "glassRegions", "windowTint": result(nil)
     case "symbol":
       let name = args["name"] as? String ?? ""
       let size = (args["size"] as? NSNumber)?.doubleValue ?? 36
@@ -1021,7 +1007,8 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
       let icon: NSImage
       if #available(macOS 11.0, *) {
         let type: UTType = folder ? .folder : (ext.isEmpty ? .data : (UTType(filenameExtension: ext) ?? .data))
-        icon = NSWorkspace.shared.icon(for: type)
+        let video = type.conforms(to: .movie) || ["mp4", "mov", "mkv", "webm", "avi", "m4v", "flv", "wmv", "ts"].contains(ext)
+        icon = NSWorkspace.shared.icon(for: !folder && video ? .movie : type)
       } else {
         icon = NSWorkspace.shared.icon(forFileType: folder ? NSFileTypeForHFSTypeCode(OSType(kGenericFolderIcon)) : ext)
       }
@@ -1114,10 +1101,6 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   @objc private func toggleSidebar() { appearanceChannel?.invokeMethod("command", arguments: "sidebar") }
   @objc private func searchTasks() { focusFlutter(); appearanceChannel?.invokeMethod("command", arguments: "search") }
   @objc private func selectAllItems() {
-    if let editor = searchItem?.searchField.currentEditor(), firstResponder === editor {
-      editor.selectAll(nil)
-      return
-    }
     appearanceChannel?.invokeMethod("command", arguments: "selectAll")
   }
 
@@ -1220,6 +1203,80 @@ extension MainFlutterWindow {
           }
         }
       }
+    }
+  }
+}
+
+
+/// Let AppKit keep menu focus, hit testing and accessibility. Paint the same
+/// equal-width spring lens used by the Flutter filter over the native track.
+private final class NavigationLens: NSSegmentedControl {
+  private var x: CGFloat = 0, velocity: CGFloat = 0, destination: CGFloat = -1
+  private var timer: Timer?
+  private var last = 0.0
+  override var intrinsicContentSize: NSSize { NSSize(width: 252, height: 32) }
+
+  func select(_ index: Int) {
+    selectedSegment = index
+    let target = CGFloat(index) * 82
+    let initial = destination < 0
+    destination = target
+    if initial || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      settle()
+    } else if x != target && timer == nil {
+      last = ProcessInfo.processInfo.systemUptime
+      let clock = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] clock in
+        guard let self else { clock.invalidate(); return }
+        self.step()
+      }
+      timer = clock
+      RunLoop.main.add(clock, forMode: .common)
+    }
+  }
+
+  private func settle() {
+    timer?.invalidate()
+    timer = nil
+    x = destination
+    velocity = 0
+    needsDisplay = true
+  }
+
+  private func step() {
+    let now = ProcessInfo.processInfo.systemUptime
+    let dt = min(now - last, 0.032) / 2
+    last = now
+    let omega = 2 * CGFloat.pi / 0.28
+    for _ in 0..<2 {
+      velocity += (omega * omega * (destination - x) - 1.8 * omega * velocity) * dt
+      x += velocity * dt
+    }
+    if window == nil || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ||
+      (abs(x - destination) < 0.04 && abs(velocity) < 0.08) { settle() }
+    needsDisplay = true
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let speed = min(1, abs(velocity) / 1400)
+    let unit = (bounds.width - 6) / 3
+    (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.06).setFill()
+    NSBezierPath(roundedRect: bounds, xRadius: bounds.midY, yRadius: bounds.midY).fill()
+    let rect = NSRect(x: 3 + x / 82 * unit, y: 3, width: unit, height: bounds.height - 6)
+      .insetBy(dx: -unit * speed * 0.024, dy: bounds.height * speed * 0.014)
+    let lens = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+    NSColor.white.withAlphaComponent(dark ? 0.165 : 0.90).setFill()
+    lens.fill()
+    NSColor.white.withAlphaComponent(dark ? 0.24 : 0.96).setStroke()
+    lens.lineWidth = 0.5
+    lens.stroke()
+    for i in 0..<segmentCount {
+      let text = (label(forSegment: i) ?? "") as NSString
+      let style: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: isEnabled ? (selectedSegment == i ? NSColor.labelColor : NSColor.secondaryLabelColor) : NSColor.disabledControlTextColor]
+      let size = text.size(withAttributes: style)
+      text.draw(at: NSPoint(x: 3 + CGFloat(i) * unit + (unit - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: style)
     }
   }
 }

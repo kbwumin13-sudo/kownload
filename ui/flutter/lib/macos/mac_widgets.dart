@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/apple_motion.dart';
 import '../theme/liquid_glass.dart';
 import 'mac_appearance.dart';
@@ -15,16 +17,17 @@ class MacColors {
 
   bool get reduceTransparency => MacAppearance.state.value.reduceTransparency;
 
-  LiquidPalette get palette => LiquidPalette(dark: dark, highContrast: highContrast, reduceTransparency: reduceTransparency);
+  LiquidPalette get palette => LiquidPalette(
+      dark: dark,
+      highContrast: highContrast,
+      reduceTransparency: reduceTransparency);
   Color get background => palette.solid;
   Color get surface => dark ? const Color(0xff1e2026) : Colors.white;
   Color get cardGlass => palette.cardGlass;
   Color get inspectorSurface => palette.cardGlass;
   Color get surfaceGlass => palette.surface;
-  Color get sidebar =>
-      dark ? const Color(0xff1a1b1e) : const Color(0xffeceef2);
-  Color get text =>
-      dark ? const Color(0xfff3f3f6) : const Color(0xff1d1d1f);
+  Color get sidebar => dark ? const Color(0xff1a1b1e) : const Color(0xffeceef2);
+  Color get text => dark ? const Color(0xfff3f3f6) : const Color(0xff1d1d1f);
   Color get secondary =>
       dark ? const Color(0xffa7a8b2) : const Color(0xff52535a);
   Color get border => (dark ? Colors.white : Colors.black)
@@ -34,8 +37,8 @@ class MacColors {
   Color get specular => dark
       ? Colors.white.withValues(alpha: highContrast ? .34 : .16)
       : Colors.white.withValues(alpha: highContrast ? .92 : .54);
-  Color get hoverFill => (dark ? Colors.white : Colors.black)
-      .withValues(alpha: dark ? .07 : .05);
+  Color get hoverFill =>
+      (dark ? Colors.white : Colors.black).withValues(alpha: dark ? .07 : .05);
   Color get accent => palette.accent;
   Color get success => palette.success;
   Color get warning => palette.warning;
@@ -43,6 +46,7 @@ class MacColors {
   Color get primaryFill => accent;
   Color get primaryText => Colors.white;
   Color get selection => accent.withValues(alpha: dark ? .20 : .10);
+
   /// Sheer tint layered over AppKit's native `NSGlassEffectView` so the
   /// underlying desktop refracts cleanly like Spotlight / Miji.
   Color get panelTint => palette.glassFill;
@@ -250,7 +254,8 @@ class _MacButtonState extends State<MacButton> {
                 shadowColor: Colors.transparent,
                 minimumSize: Size(28, widget.height),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: EdgeInsets.symmetric(horizontal: widget.pill ? 14 : 11),
+                padding:
+                    EdgeInsets.symmetric(horizontal: widget.pill ? 14 : 11),
                 textStyle: const TextStyle(
                     fontFamily: '.AppleSystemUIFont',
                     fontSize: 12,
@@ -407,9 +412,7 @@ class _MacSearchFieldState extends State<MacSearchField> {
       curve: AppleMotion.snappy,
       height: prominent ? 34 : MacMetrics.controlHeight,
       decoration: BoxDecoration(
-        color: prominent
-            ? (_focused ? c.cardGlass : c.field)
-            : c.cardGlass,
+        color: prominent ? (_focused ? c.cardGlass : c.field) : c.cardGlass,
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: _focused ? c.accent.withValues(alpha: .65) : c.border,
@@ -502,5 +505,112 @@ class MacEmptyState extends StatelessWidget {
       return 'puzzlepiece.extension';
     }
     return 'tray.and.arrow.down';
+  }
+}
+
+class MacHoldDelete extends StatefulWidget {
+  final Future<void> Function() onConfirm;
+  const MacHoldDelete({super.key, required this.onConfirm});
+  @override
+  State<MacHoldDelete> createState() => _MacHoldDeleteState();
+}
+
+class _MacHoldDeleteState extends State<MacHoldDelete>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController progress = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 950),
+      animationBehavior: AnimationBehavior.preserve,
+      reverseDuration: AppleMotion.fast);
+  bool busy = false;
+  int? pointer;
+  Timer? deadline;
+  void _cancel() {
+    if (busy) return;
+    pointer = null;
+    deadline?.cancel();
+    deadline = null;
+    progress.reverse();
+  }
+
+  void _start() {
+    if (busy || deadline != null) return;
+    progress.forward(from: 0);
+    deadline = Timer(progress.duration!, _confirm);
+  }
+
+  Future<void> _confirm() async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    busy = true;
+    try {
+      await widget.onConfirm();
+    } finally {
+      if (mounted) {
+        busy = false;
+        _cancel();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    deadline?.cancel();
+    progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final danger = MacColors.of(context).danger;
+    return Focus(
+        onFocusChange: (focused) {
+          if (!focused) _cancel();
+        },
+        onKeyEvent: (_, event) {
+          if (event.logicalKey != LogicalKeyboardKey.space)
+            return KeyEventResult.ignored;
+          if (event is KeyDownEvent) _start();
+          if (event is KeyUpEvent) _cancel();
+          return KeyEventResult.handled;
+        },
+        child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onExit: (_) => _cancel(),
+            child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) {
+                  if (e.buttons == 1 && pointer == null) {
+                    pointer = e.pointer;
+                    _start();
+                  }
+                },
+                onPointerUp: (e) {
+                  if (pointer == e.pointer) _cancel();
+                },
+                onPointerCancel: (_) => _cancel(),
+                child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: SizedBox(
+                        width: 118,
+                        height: 32,
+                        child: Stack(fit: StackFit.expand, children: [
+                          ColoredBox(color: danger.withValues(alpha: .08)),
+                          Align(
+                              alignment: Alignment.centerLeft,
+                              child: SizeTransition(
+                                  axis: Axis.horizontal,
+                                  sizeFactor: progress,
+                                  child: SizedBox(
+                                      width: 118,
+                                      height: 32,
+                                      child: ColoredBox(
+                                          color:
+                                              danger.withValues(alpha: .28))))),
+                          Center(
+                              child: Text('按住删除',
+                                  style: TextStyle(
+                                      color: danger,
+                                      fontWeight: FontWeight.w600))),
+                        ]))))));
   }
 }

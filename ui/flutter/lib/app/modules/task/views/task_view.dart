@@ -325,6 +325,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
   final _expandedGroups = <String>{};
   List<Task> visibleTasks = const [];
   int filter = 0;
+  bool _searchOpen = false;
   bool? _detailsPreference;
   bool _detailsVisible = false;
   String? _automaticTaskId;
@@ -336,6 +337,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
   void initState() {
     super.initState();
     taskList = Get.put(MacTaskListController());
+    searchFocus.addListener(_searchBlur);
     if (MacAppearance.state.value.nativeToolbar) {
       search.text = MacAppearance.toolbarSearchQuery.value;
     }
@@ -366,7 +368,14 @@ class _MacTaskViewState extends State<_MacTaskView> {
 
   void _focusSearch() {
     if (mounted) {
+      setState(() => _searchOpen = true);
       searchFocus.requestFocus();
+    }
+  }
+
+  void _searchBlur() {
+    if (mounted && !searchFocus.hasFocus && search.text.isEmpty) {
+      setState(() => _searchOpen = false);
     }
   }
 
@@ -431,8 +440,10 @@ class _MacTaskViewState extends State<_MacTaskView> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.space && node.hasPrimaryFocus &&
-        !keyboard.isShiftPressed && taskList.selectedTaskIds.length == 1) {
+    if (key == LogicalKeyboardKey.space &&
+        node.hasPrimaryFocus &&
+        !keyboard.isShiftPressed &&
+        taskList.selectedTaskIds.length == 1) {
       final selected = taskList.selectedTaskIds.single;
       for (final item in visibleTasks) {
         if (item.id == selected && item.supportsFileActions) {
@@ -478,6 +489,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
     MacAppearance.inspectorRequests.removeListener(_toggleInspector);
     activeApiSnapshotChanges.removeListener(_updateDetailsScope);
     search.dispose();
+    searchFocus.removeListener(_searchBlur);
     searchFocus.dispose();
     listFocus.dispose();
     MacAppearance.setInspectorState(visible: false, enabled: false);
@@ -488,11 +500,22 @@ class _MacTaskViewState extends State<_MacTaskView> {
   @override
   Widget build(BuildContext context) {
     final colors = MacColors.of(context);
-    final nativeToolbar = MacAppearance.state.value.nativeToolbar;
+
     final selection = Get.find<TaskController>().selectTask;
     return Focus(
       autofocus: true,
       onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape &&
+            _searchOpen &&
+            searchFocus.hasFocus) {
+          setState(() {
+            search.clear();
+            _searchOpen = false;
+          });
+          listFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape &&
             _detailsVisible &&
@@ -505,11 +528,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
           return KeyEventResult.ignored;
         }
         if (event.logicalKey == LogicalKeyboardKey.keyF) {
-          if (nativeToolbar) {
-            MacAppearance.focusToolbarSearch();
-          } else {
-            searchFocus.requestFocus();
-          }
+          _focusSearch();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
@@ -527,24 +546,36 @@ class _MacTaskViewState extends State<_MacTaskView> {
           title: '',
           headerHeight: 46,
           leading: _segments(context, compact),
-          bottom: !nativeToolbar && separateSearch ? searchField : null,
+          bottom: separateSearch && _searchOpen ? searchField : null,
           actions: [
-            if (!nativeToolbar) ...[
-              if (!separateSearch)
-                SizedBox(
-                  width: compact ? 156 : 216,
-                  child: searchField,
-                ),
-              Tooltip(
-                message: 'create'.tr,
-                child: MacButton(
-                  pill: true,
-                  height: MacMetrics.controlHeight,
-                  onPressed: () => MacPanel.showPanel(),
-                  child: const Text('新建'),
-                ),
-              ),
-            ],
+            if (activeApiSnapshot?.taskBatchRoute?.supported == true)
+              MenuAnchor(
+                  style: MenuStyle(
+                      backgroundColor: WidgetStatePropertyAll(colors.cardGlass),
+                      shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14)))),
+                  menuChildren: [
+                    SizedBox(
+                        width: 420,
+                        height: 288,
+                        child: Obx(() => TaskBatchGroups(
+                            tasks: taskList.tasks.toList(),
+                            initiallyExpanded: true))),
+                  ],
+                  builder: (context, menu, _) => MacButton(
+                      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                      child: const Text('批次 ⌄'))),
+            AnimatedSize(
+              duration: AppleMotion.duration(context, AppleMotion.fast),
+              alignment: Alignment.centerRight,
+              curve: AppleMotion.easeOut,
+              child: _searchOpen && !separateSearch
+                  ? SizedBox(width: compact ? 156 : 216, child: searchField)
+                  : IconButton(
+                      tooltip: '搜索下载 (⌘F)',
+                      icon: const Icon(CupertinoIcons.search),
+                      onPressed: _focusSearch),
+            ),
           ],
           child: Obx(() {
             final all = taskList.tasks.toList();
@@ -595,7 +626,6 @@ class _MacTaskViewState extends State<_MacTaskView> {
             _detailsVisible = showDetails;
             _syncInspectorState(showDetails, detailsTask != null);
             return Column(children: [
-              TaskBatchGroups(tasks: all),
               Expanded(
                 child: LayoutBuilder(builder: (context, constraints) {
                   return Column(
@@ -731,7 +761,7 @@ class _MacTaskViewState extends State<_MacTaskView> {
       },
       items: const [
         AppleSegmentItem<int>(value: 2, child: Text('全部')),
-        AppleSegmentItem<int>(value: 0, child: Text('未完成')),
+        AppleSegmentItem<int>(value: 0, child: Text('进行中')),
         AppleSegmentItem<int>(value: 1, child: Text('已完成')),
       ],
     );
@@ -758,6 +788,7 @@ class _MacTaskDetailsPanel extends StatefulWidget {
 
 class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
   TaskStats? stats;
+  final _history = <int>[];
   _MacTaskDetailSection? section;
   Timer? timer;
   bool _loading = false;
@@ -812,7 +843,13 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
     try {
       final next = await getTaskStats(requested.id);
       if (mounted && scope.isCurrent && !changed()) {
-        setState(() => stats = next);
+        setState(() {
+          stats = next;
+          if (requested.status == Status.running) {
+            _history.add(requested.progress.speed);
+            if (_history.length > 32) _history.removeAt(0);
+          }
+        });
       }
     } catch (_) {
       // Older cores or removed tasks have no diagnostics to show.
@@ -856,9 +893,18 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
       _ => null,
     };
     return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      foregroundDecoration: glassRim(14, colors.dark),
       decoration: BoxDecoration(
         color: colors.cardGlass,
-        border: Border(bottom: BorderSide(color: colors.hairline, width: .5)),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withValues(alpha: colors.dark ? .16 : .05),
+              blurRadius: 12,
+              offset: const Offset(0, 3))
+        ],
+        border: Border.all(color: colors.hairline, width: .5),
       ),
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: .8, end: 1),
@@ -909,6 +955,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
             ),
             const SizedBox(height: 6),
             MacTaskProgressSummary(
+              history: List.unmodifiable(_history),
               transfer: MacTaskTransfer(task,
                   completion: widget.completion, stats: stats),
             ),
@@ -917,18 +964,20 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
               spacing: 8,
               runSpacing: 2,
               children: [
-                disclosure(_MacTaskDetailSection.source, '任务信息'),
+                disclosure(_MacTaskDetailSection.source, '信息'),
                 if (task.status == Status.running &&
                     task.protocol == Protocol.bt &&
                     task.meta.req.url.toLowerCase().startsWith('magnet:?') &&
                     stats?.bt?.metadataReady == false &&
-                    _scope != null && _scope == activeLocalSnapshot)
-                  BtMetadataButton(key: ValueKey(task.id), taskId: task.id, scope: _scope!),
+                    _scope != null &&
+                    _scope == activeLocalSnapshot)
+                  BtMetadataButton(
+                      key: ValueKey(task.id), taskId: task.id, scope: _scope!),
                 if (hasFiles)
                   disclosure(
                       _MacTaskDetailSection.files, '文件 · ${files.length}'),
                 disclosure(_MacTaskDetailSection.network,
-                    task.protocol == Protocol.media ? '媒体详情' : '网络细节'),
+                    task.protocol == Protocol.media ? '媒体详情' : '分段'),
               ],
             ),
             MacTaskDetailsReveal(
