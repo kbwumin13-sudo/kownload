@@ -486,7 +486,7 @@ func (p *PeerConn) applyRequestState(next desiredRequestState) {
 	// A refill counts the entire outstanding queue, not only the latest
 	// increment. A drain, rejection or a competing peer restores normal growth.
 	p.refillAt = 0
-	if newPeakRequests > 0 && len(t.conns) == 1 && current.Requests.GetCardinality() >= 512 {
+	if newPeakRequests > 0 && p.soleSource() && current.Requests.GetCardinality() >= soleSourceBatch {
 		p.refillAt = current.Requests.GetCardinality() * 3 / 4
 		newPeakRequests = int(current.Requests.GetCardinality())
 	}

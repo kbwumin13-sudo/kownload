@@ -71,18 +71,3 @@ BT 按两个时段分别使用 AB、BA 顺序，order 从 0 开始。popular、w
 - 子进程退出后再由原内核独占文件目录。清单只可交给隔离实例的本地种子补充接口做二次校验。超时和失败回到原始输入。端到端计时包含进程启动、等待、交接和校验。分别记录辅助进程是否实际交回清单或节点，回退成功不算辅助内核成功。
 
 在此目录执行 `python3 -m unittest test_bt_scout` 可离线验证过滤、哈希复核、超时回退与无文件查询约束。
-
-### 全程 qBittorrent 候选
-
-`internal/protocol/qbtrial` 是单任务验证适配器。独立基准使用 `qbtrial` 构建标签和临时 Go overlay 替换 BT 管理器。日用版不编译外部会话读取逻辑。普通磁力和旧任务仍走原内核。macOS 端仅在手动确认公开 v1 纯磁力时创建独立任务。
-
-在 macOS 上准备独立的 qBittorrent 5.2.3 应用、项目固定的 Go 工具链、Python 3.12 和 libtorrent 2.1.3 绑定，并确保 cua-driver 已可用。从仓库根目录运行以下命令。
-
-```sh
-go test -tags nosqlite,qbtrial -race ./internal/protocol/qbtrial
-python3 scripts/speed-benchmark/qb_trial.py --app /path/to/qbittorrent.app
-```
-
-脚本构建临时桌面内核，启动一个独立的 qBittorrent profile，生成 12 MiB 的回环做种端和 Tracker。Python 绑定仅用于生成样本和供种。Kownload 的任务 API 创建任务，qBittorrent 负责下载清单、连接节点、写文件和分片校验。验证步骤包括中途暂停、观察引擎进度保持、继续、逐字节比对文件和移除测试任务。每次使用新的临时目录、随机口令和回环端口，不连接已运行的日用 profile。
-
-回环脚本只使用临时目录和内存任务，不修改系统网络配置。日用版为每个独立任务保存目录绑定与已核验的元信息，暂停时退出进程，再次启动时校验原文件。单文件出现断流后，每个运行周期最多重载两次，两次之间至少新增 512 KiB 进度。重载保留原数据，不跳过校验。该入口不接管旧任务，也不支持 v2、混合种子、私有站或长期做种。

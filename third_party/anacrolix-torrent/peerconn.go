@@ -1814,19 +1814,25 @@ func (me *PeerConn) peerPtr() *Peer {
 }
 
 // The actual value to use as the maximum outbound requests.
+// A sole source can otherwise spend several RTTs growing its request
+// window. Cap the initial batch at 1 MiB for standard 16 KiB chunks.
+// Both the remote queue limit and the writer's per-fill bound still apply.
+const soleSourceBatch = 64
+
+func (cn *PeerConn) soleSource() bool {
+	return cn.t != nil && len(cn.t.conns) == 1 && cn.t.chunkSize > 0 && cn.t.chunkSize <= 16<<10
+}
+
 func (cn *PeerConn) nominalMaxRequests() maxRequests {
-	// Starting at one block makes a high-latency sole seed spend
-	// several round trips waiting for the request window to grow. Keep
-	// this floor small and only use it when there is little competition.
 	window := cn.peakRequests * 2
-	if cn.t != nil && len(cn.t.conns) <= 2 {
-		window = max(window, 16)
-	}
-	// Two batches in flight are sufficient on high-delay links. Every
-	// individual fill still fits the original writer buffer and reqq.
 	limit := maxLocalToRemoteRequests
-	if cn.t != nil && len(cn.t.conns) == 1 && cn.peakRequests >= 512 && cn.t.chunkSize <= 16384 {
-		limit *= 2
+	if cn.soleSource() {
+		window = max(window, soleSourceBatch)
+		if cn.peakRequests >= 512 {
+			limit *= 2
+		}
+	} else if cn.t != nil && len(cn.t.conns) <= 2 {
+		window = max(window, 16)
 	}
 	return max(1, min(cn.PeerMaxRequests, window, limit))
 }

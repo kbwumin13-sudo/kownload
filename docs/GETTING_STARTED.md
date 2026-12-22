@@ -1,14 +1,14 @@
 # kownload 使用指南
 
-[← 返回主页](../README.md) · [发行说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.5)
+[← 返回主页](../README.md) · [发行说明](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.6)
 
-本指南适用于正式版 **2.0.5**。应用、助手、[完整源码包](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-source.tar.gz)和 [SHA-256 校验文件](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/SHA256SUMS.txt)均由同一 Release 提供。
+本指南适用于正式版 **2.0.6**。应用、助手、[完整源码包](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/kownload-v2.0.6-source.tar.gz)和 [SHA-256 校验文件](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/SHA256SUMS.txt)均由同一 Release 提供。
 
 ## 安装与升级
 
 需要 macOS 12 或更新系统、Apple Silicon（M 系列芯片）。
 
-1. 下载 [macOS arm64 DMG](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-macos-arm64.dmg)，打开后将 `kownload.app` 拖入 `Applications`。
+1. 下载 [macOS arm64 DMG](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/kownload-v2.0.6-macos-arm64.dmg)，打开后将 `kownload.app` 拖入 `Applications`。
 2. 打开应用，跟随使用引导选择下载目录。
 3. 按 **⌃⌥D** 唤起面板，粘贴链接并回车。
 
@@ -30,24 +30,17 @@
 
 在任务行的「更多」里选择删除，核对是否保留本地文件，按住确认约一秒。提前松开会取消。网盘批次可核对本地文件、关联改名后的目录，按提示处理缺失项。
 
-<a id="qb"></a>
+## 磁力和种子
 
-## 用 qBittorrent 下载公开磁力
+在轻面板中粘贴磁力，点击“下载”或按回车即创建任务。清单在任务列表中继续获取，不用等待解析，也不用选择下载引擎。要下载其中一部分，先点“选择文件”，在清单中勾选需要的文件。展开更多选项时沿用已设置的下载方式。
 
-直接按回车仍使用内置引擎。已有任务保留原来的引擎和保存路径。2.0.5 的可选入口只适用于 macOS 本机连接，以及只含一个 v1 哈希的公开磁力，可附显示名。
-
-1. 将 [qBittorrent 5.2.3 的官方 Mac 版](https://downloads.sourceforge.net/qbittorrent/qbittorrent-mac/qbittorrent-5.2.3/qbittorrent-5.2.3.dmg) 安装到“应用程序”。kownload 的 DMG 不包含 qBittorrent。该版本只识别经过签名和可执行文件摘要核验的构建。
-2. 按 **⌃⌥D**，在轻面板手动粘贴一条纯磁力。选好保存目录，点“用 qBittorrent…”。如果需要使用应用代理、筛选文件、长期做种或访问私有站，请继续使用内置引擎。保留原链接中的 Tracker 或其他参数，避免丢失来源。
-3. 确认资源公开后再提交。独立进程不使用应用内代理，节点可以看到当前网络出口 IP。下载期间会向其他节点上传。kownload 会在选定位置新建子目录，下载全部文件。
-4. 独立任务逐个运行。暂停会退出对应进程，继续时重新校验已有分片。请保留原目录和文件名。下载完成后停止做种。已打开的个人 qBittorrent 会话不受控制。
-
-若提示引擎未通过核验，请检查单独安装的版本和系统打开权限。带填充文件的种子可能无法通过独立模式的清单检查，建议用内置引擎。也可以保留旧记录，使用内置引擎另建任务。切换引擎不会迁移断点。[查看实测](performance-2.0.5.md)
+暂时找不到来源时可以保留任务继续等待，或从检查器补充匹配的原种子。公开 Tracker 操作仍会单独说明公开范围。代理、文件名和保存目录沿用当前配置，日常使用无需另装其他下载器。
 
 ## 浏览器助手
 
 支持 Chrome 与 Edge，负责普通下载交接以及网页媒体、网盘文件选择。
 
-扩展版本为 0.6.1，请使用 kownload 2.0.5 配套的 [新版助手 ZIP](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-browser-helper-0.6.1-2.0.5.zip)。解压后按 [浏览器助手安装与首次连接](../browser-media-extension/README.md#安装与首次连接) 加载助手，在弹窗检查连接，再按需同步设置、授权接管。Chrome 和 Edge 商店仍处于送审材料准备阶段。
+扩展版本为 0.6.1，请使用 kownload 2.0.6 配套的 [新版助手 ZIP](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/kownload-browser-helper-0.6.1-2.0.6.zip)。解压后按 [浏览器助手安装与首次连接](../browser-media-extension/README.md#安装与首次连接) 加载助手，在弹窗检查连接，再按需同步设置、授权接管。Chrome 和 Edge 商店仍处于送审材料准备阶段。
 
 在普通网页中选中链接后，可从助手弹窗打开「预览选中链接」。也可以在 App 内粘贴多行 HTTP(S) 地址。预览中可核对重复或无效项、选定目录，确认后才创建勾选的任务。
 

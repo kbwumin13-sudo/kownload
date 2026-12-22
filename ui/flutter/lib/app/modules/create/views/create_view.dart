@@ -15,7 +15,6 @@ import 'package:path/path.dart' as path;
 import 'package:rounded_loading_button_plus/rounded_loading_button.dart';
 
 import '../../../../api/api.dart';
-import 'public_qb_dialog.dart';
 import '../../../../api/model/create_task.dart';
 import '../../../../api/model/create_task_batch.dart';
 import '../../../../api/model/downloader_config.dart';
@@ -2743,17 +2742,18 @@ class CreateViewState extends State<CreateView> {
                                   border:Border.all(color:c.hairline,width:.5)),
                                 child: Column(mainAxisAlignment:MainAxisAlignment.center,children:[Row(children:[
                                   Expanded(child:Text(switch(mode){
-                                    BeaconMode.bt => 'BitTorrent · 解析后选择文件',
+                                    BeaconMode.bt => 'BT · 下载全部文件',
                                     BeaconMode.media => '媒体 · 解析可用清晰度',
                                     BeaconMode.netdisk => shares.isNotEmpty ? '${netdiskProviders[shares.first.source.provider] ?? "网盘"} · 确认账号与文件' : '网盘 · 确认账号与文件',
                                     _ => Uri.tryParse(draft)?.host ?? 'HTTP',
                                   },style: TextStyle(fontSize:12,color:c.text), maxLines:1,overflow:TextOverflow.ellipsis)),
                                   if(mode==BeaconMode.media || mode==BeaconMode.http) _webMediaPreviewAction(colors:c),
-                                  if (mode == BeaconMode.bt && _canUseQB(draft))
-                                    _panelTextAction(c, '用 qBittorrent…',
-                                        onPressed: controller.isConfirming.value ? null : _confirmQB),
-                                  if(magnetMessage==null && (mode==BeaconMode.bt || mode==BeaconMode.netdisk))
-                                    _panelTextAction(c,'选择文件',onPressed:controller.isConfirming.value?null:()=>_doConfirm()),
+                                  if ((magnetMessage == null || (_magnetResult == null && _magnetWait == null)) &&
+                                      (mode == BeaconMode.bt || mode == BeaconMode.netdisk))
+                                    _panelTextAction(c, magnetMessage == null ? '选择文件' : '重新解析',
+                                        onPressed: controller.isConfirming.value
+                                            ? null
+                                            : () => _doConfirm(selectBTFiles: mode == BeaconMode.bt)),
                                 ]),
                                 Row(children:[
                                   Text('保存到',style:TextStyle(fontSize:11,color:c.secondary)),
@@ -2840,7 +2840,7 @@ class CreateViewState extends State<CreateView> {
                                               : '选择文件',
                                           onPressed: _magnetResult == null
                                               ? _continueMagnetPreview
-                                              : () => _doConfirm()),
+                                              : () => _doConfirm(selectBTFiles: true)),
                                     _panelTextAction(c, '取消',
                                         onPressed: _clearMagnetPreview)
                                   ])),
@@ -3697,65 +3697,23 @@ class CreateViewState extends State<CreateView> {
     }
   }
 
-  bool _canUseQB(String draft) =>
-      isPublicQBInput(draft) &&
-      activeLocalSnapshot != null &&
-      _panelRequest == null &&
-      _originalRequest == null &&
-      _manualBatch == null &&
-      _magnetWait == null &&
-      _magnetResult == null &&
-      !_pathPolicyOptIn &&
-      !_netdiskOpen.value &&
-      _netdiskRequest.value == null &&
-      _renameController.text.isEmpty &&
-      _btTrackerController.text.isEmpty &&
-      controller.proxyConfig.value == null &&
-      Get.find<AppController>().pendingUpdateTask.value == null;
-
-  Future<void> _confirmQB() async {
-    final scope = activeLocalSnapshot;
-    final draft = _urlController.text.trim();
-    final folder = _pathController.text;
-    if (scope == null || !_canUseQB(draft) || controller.isConfirming.value) {
-      return;
-    }
-    final epoch = ++_confirmationEpoch;
-    controller.isConfirming.value = true;
-    _panelError.value = null;
-    try {
-      final confirmed = await confirmPublicQB(context);
-      if (confirmed != true || !mounted || epoch != _confirmationEpoch) return;
-      if (!_canUseQB(draft) || !scope.isCurrent ||
-          _urlController.text.trim() != draft || _pathController.text != folder) {
-        _panelError.value = '下载内容或连接已变化，请重新确认。';
-        return;
-      }
-      final id = await createPublicQB(scope, draft, folder);
-      if (!mounted || epoch != _confirmationEpoch || !scope.isCurrent) return;
-      if (_urlController.text.trim() != draft || _pathController.text != folder) {
-        _panelError.value = '原磁力已提交，当前草稿已保留。';
-        return;
-      }
-      _createdIds..clear()..add(id);
-      await _completeCreate();
-    } catch (e) {
-      if (mounted && epoch == _confirmationEpoch) _panelError.value = e.toString();
-    } finally {
-      if (mounted && epoch == _confirmationEpoch) _releaseConfirmation();
-    }
-  }
-
-  Future<void> _doConfirm({bool previewWebMedia = false}) async {
+  Future<void> _doConfirm({
+    bool previewWebMedia = false,
+    bool selectBTFiles = false,
+  }) async {
     if (controller.isConfirming.value ||
         _openingPastedShare ||
         _netdiskOpen.value) {
       return;
     }
+    if (!selectBTFiles && !controller.showAdvanced.value && !_pathPolicyOptIn &&
+        (_magnetDraft != null || _magnetResult != null)) {
+      _clearMagnetPreview();
+    }
     if (_magnetWait != null) return;
     final initialInput = _urlController.text.trim();
     if (_magnetResult != null &&
-        (controller.directDownload.value ||
+        ((!selectBTFiles && controller.directDownload.value) ||
             _magnetSignature != _pathPreviewFingerprint() ||
             _magnetOwner?.isCurrent != true)) {
       _clearMagnetPreview();
@@ -3942,15 +3900,20 @@ class CreateViewState extends State<CreateView> {
           }
         }
 
-        /*
-        Check if is direct download, there has two ways to direct download
-        1. Direct download option is checked
-        2. Muli line urls
-        */
         final expectedSha256 =
             normalizedExpectedSha256(_expectedSha256Controller.text);
         final isMultiLine = urls.length > 1;
-        final isDirect = controller.directDownload.value || isMultiLine;
+        // The compact panel has two explicit intents. A normal submission
+        // creates the task immediately. Only the picker waits for metadata.
+        final quickBT = Util.isMacos() &&
+            !controller.showAdvanced.value &&
+            !_pathPolicyOptIn &&
+            _panelRequest?.browserOperationId == null &&
+            urls.length == 1 &&
+            parseProtocol(urls.single) == Protocol.bt;
+        final isDirect = quickBT
+            ? !selectBTFiles
+            : controller.directDownload.value || isMultiLine;
         final opt = Options(
           name: isMultiLine ? "" : _renameController.text,
           path: _pathController.text,
@@ -4008,7 +3971,7 @@ class CreateViewState extends State<CreateView> {
               opts: opt,
             ));
           }));
-          _completeCreate();
+          await _completeCreate();
         } else {
           final request = _requestForUrl(submitUrl);
           final eligible = netdiskInputs.isEmpty &&

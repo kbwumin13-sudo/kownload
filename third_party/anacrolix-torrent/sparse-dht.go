@@ -158,16 +158,18 @@ func (t *Torrent) collapsedDHT(family int) bool {
 	return r.repeated && !r.diverse && t.dhtCandidates == 0 && !t.haveInfo() && t.needsDHTLookup()
 }
 
-// A diverse routing table can still return no peers. Spend the same two
-// read-only retries earlier only while an active magnet is completely empty.
+// A returned address is not a live peer. Once all candidates have been
+// tried, an empty torrent needs the same early lookups as a bare magnet.
+// Reuse the existing budget and keep the last long retry for late suppliers.
 func (t *Torrent) coldRetryDelay(i int, delay time.Duration) time.Duration {
-	if i >= 2 {
+	early := [...]time.Duration{2 * time.Second, 6 * time.Second, 20 * time.Second}
+	if i >= len(early) || delay <= early[i] {
 		return delay
 	}
 	t.cl.lock()
 	defer t.cl.unlock()
-	if !t.haveInfo() && t.dhtCandidates == 0 && len(t.conns) == 0 && t.needsDHTLookup() {
-		return min(delay, time.Duration(2+4*i)*time.Second)
+	if t.lastPayload.IsZero() && len(t.conns) == 0 && t.needsDHTLookup() {
+		return early[i]
 	}
 	return delay
 }

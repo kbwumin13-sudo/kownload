@@ -440,39 +440,6 @@ Future<void> supplyMagnetMetadata(
       distinguishRejection: true);
 }
 
-bool isPublicQBInput(String input) {
-  if (input.length > 4096 || input.contains(RegExp(r'\s'))) return false;
-  final uri = Uri.tryParse(input);
-  if (uri == null || !input.startsWith('magnet:?') || uri.hasFragment) {
-    return false;
-  }
-  try {
-    final query = uri.queryParametersAll;
-    return query.keys.every((k) => k == 'xt' || k == 'dn') &&
-        query['xt']?.length == 1 &&
-        (query['dn']?.length ?? 0) <= 1 &&
-        RegExp(r'^urn:btih:([0-9a-fA-F]{40}|[a-zA-Z2-7]{32})$')
-            .hasMatch(query['xt']!.single);
-  } on FormatException {
-    return false;
-  }
-}
-
-Future<String> createPublicQB(
-    ActiveApiSnapshot scope, String url, String directory) {
-  if (!scope.isCurrent || !identical(scope, activeLocalSnapshot) ||
-      !isPublicQBInput(url) || !path.isAbsolute(directory)) {
-    throw StateError('请核对磁力、保存目录和本机连接');
-  }
-  return _parse<String>(
-      () => scope._transport.dio.post('api/v1/bt/public-qb',
-          data: {'url': url, 'path': directory},
-          options: Options(
-              headers: {'X-Kownload-Public-Magnet': 'direct-qb'},
-              followRedirects: false)),
-      (data) => data as String);
-}
-
 Future<void> tryPublicMagnetTrackers(ActiveApiSnapshot scope, String taskId) {
   if (!scope.isCurrent ||
       !identical(scope, activeLocalSnapshot) ||

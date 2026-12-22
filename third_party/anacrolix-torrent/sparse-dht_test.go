@@ -238,10 +238,45 @@ func TestColdRetryBudget(t *testing.T) {
 	}
 	check(0, 2*time.Second)
 	check(1, 6*time.Second)
-	check(2, time.Minute)
+	check(2, 20*time.Second)
+	check(3, time.Minute)
 	tor.metadataDialingPaused = true
 	check(0, time.Minute)
 	tor.metadataDialingPaused = false
 	tor.dhtCandidates++
+	check(0, 2*time.Second)
+	tor.lastPayload = time.Now()
 	check(0, time.Minute)
+}
+
+func TestColdTorrentRetriesOnlyBeforeFirstData(t *testing.T) {
+	tor, c := newNetworkBoundsTestConn(t, TestingConfig(t), true)
+	tor.downloadPiecesLocked(0, tor.numPieces())
+	until := time.Now().Add(3 * time.Second)
+	for !tor.needData() && time.Now().Before(until) {
+		tor.cl.unlock()
+		time.Sleep(time.Millisecond)
+		tor.cl.lock()
+	}
+	check := func(want time.Duration) {
+		tor.cl.unlock()
+		got := tor.coldRetryDelay(0, 8*time.Second)
+		tor.cl.lock()
+		if got != want {
+			t.Fatalf("got %v want %v", got, want)
+		}
+	}
+	check(2 * time.Second)
+	tor.conns[c] = struct{}{}
+	check(8 * time.Second)
+	delete(tor.conns, c)
+	private := true
+	tor.info.Private = &private
+	check(8 * time.Second)
+	private = false
+	tor.lastPayload = time.Now()
+	check(8 * time.Second)
+	tor.lastPayload = time.Time{}
+	tor.disallowDataDownloadLocked()
+	check(8 * time.Second)
 }

@@ -23,7 +23,6 @@ import (
 	"github.com/GopeedLab/gopeed/internal/protocol/bt"
 	httpProtocol "github.com/GopeedLab/gopeed/internal/protocol/http"
 	"github.com/GopeedLab/gopeed/internal/protocol/media"
-	"github.com/GopeedLab/gopeed/internal/protocol/qbtrial"
 	"github.com/GopeedLab/gopeed/internal/transfer"
 	"github.com/GopeedLab/gopeed/pkg/base"
 	btmodel "github.com/GopeedLab/gopeed/pkg/protocol/bt"
@@ -481,9 +480,14 @@ func (d *Downloader) cleanupNonExistingTasks() {
 		if task.Meta == nil || task.Meta.Res == nil {
 			continue
 		}
-		// Staged and external writers may have a checkpoint before the
-		// final path exists. Never infer deletion from that state.
-		if task.ownsStagedOutput() && task.getStatus() != base.DownloadStatusDone {
+		// Frozen staged outputs have no final name until publication. Missing
+		// finals cannot justify deleting an unfinished durable Task at startup.
+		if task.PathFreeze != nil && task.getStatus() != base.DownloadStatusDone {
+			continue
+		}
+		// Media has no final file until muxing completes; its resumable fragments
+		// must not be mistaken for a deleted finished download.
+		if (task.Protocol == "media" || task.Protocol == "netdisk") && task.getStatus() != base.DownloadStatusDone {
 			continue
 		}
 
@@ -962,9 +966,6 @@ func (d *Downloader) DiscardResolve(id string) error {
 // For BT protocol, it can modify SelectFiles.
 func (d *Downloader) Patch(id string, req *base.Request, opts *base.Options) error {
 	task := d.getTask(id)
-	if task != nil && task.QB != nil {
-		return errors.New("独立 qBittorrent 任务的来源与目录不可修改")
-	}
 	if task == nil {
 		return ErrTaskNotFound
 	}
@@ -1354,11 +1355,6 @@ func (d *Downloader) Stats(id string) (sr any, err error) {
 }
 
 func (d *Downloader) doDelete(task *Task, force bool) (err error) {
-	if force && task.QB != nil && task.Meta.Res != nil {
-		if err := task.QB.Check(task.Meta.Req.URL, task.Meta.Opts.Path); err != nil {
-			return err
-		}
-	}
 	err = func() error {
 		persistenceLock := d.errorPersistenceLock(task)
 		persistenceLock.Lock()
@@ -1413,10 +1409,10 @@ func (d *Downloader) doDelete(task *Task, force bool) (err error) {
 	return
 }
 
-func (d *Downloader) closeExternalFetchers() error {
+func (d *Downloader) closeNetdiskFetchers() error {
 	var lastErr error
 	for _, task := range d.taskList() {
-		if task.Protocol != "netdisk" && task.QB == nil {
+		if task.Protocol != "netdisk" {
 			continue
 		}
 		task.statusLock.Lock()
@@ -1425,7 +1421,7 @@ func (d *Downloader) closeExternalFetchers() error {
 		if f != nil {
 			if err := f.Close(); err != nil {
 				lastErr = err
-				d.Logger.Error().Err(err).Msgf("close external fetcher failed, task id: %s", task.ID)
+				d.Logger.Error().Err(err).Msgf("close netdisk fetcher failed, task id: %s", task.ID)
 			}
 		}
 	}
@@ -1453,7 +1449,7 @@ func (d *Downloader) Close() error {
 		d.pauseAll,
 		// Pause persists resumable state; Close then releases netdisk Wait
 		// callers before its shared service and the storage backend are closed.
-		d.closeExternalFetchers,
+		d.closeNetdiskFetchers,
 		d.closeMCPWrites,
 	}
 	for _, fm := range d.cfg.FetchManagers {
@@ -2326,12 +2322,7 @@ func (d *Downloader) doCreate(f fetcher.Fetcher, opts *base.Options) (taskId str
 		return
 	}
 
-	return d.createWithManager(f, fm, nil)
-}
-
-func (d *Downloader) createWithManager(f fetcher.Fetcher, fm fetcher.FetcherManager, reservation *qbtrial.Reservation) (taskId string, err error) {
 	task := NewTask()
-	task.QB = reservation
 	task.fetcherManager = fm
 	task.fetcher = f
 	task.Protocol = fm.Name()
@@ -3242,9 +3233,9 @@ func (d *Downloader) doPauseChecked(task *Task, check func() error) (err error) 
 		}
 		return pauseErr
 	}
-	// Continuation must not race a still-running external writer. Shutdown must
+	// Media continuation must not race a still-running child. Shutdown must
 	// persist every paused fetcher before closing its storage.
-	if task.ownsStagedOutput() || d.closed.Load() {
+	if (task.Protocol == "media" || task.Protocol == "netdisk" || task.PathFreeze != nil) || d.closed.Load() {
 		return handler()
 	}
 	go func() {
@@ -3268,10 +3259,6 @@ func logPanic(logDir string) {
 }
 
 func (d *Downloader) assignFetcherManager(task *Task) error {
-	if task.QB != nil {
-		task.fetcherManager = qbtrial.Managed(task.QB)
-		return nil
-	}
 	fm, err := d.parseRequestFm(task.Meta.Req)
 	if err != nil {
 		return err

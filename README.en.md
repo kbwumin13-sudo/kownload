@@ -1,10 +1,10 @@
-# kownload 2.0.5
+# kownload 2.0.6
 
 **A download manager that lives in your Mac’s menu bar.** Press **⌃⌥D**, paste a link and hit Return. Close the panel and keep working.
 
-[Download for Apple Silicon](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-macos-arm64.dmg) · [Watch the 21-second demo](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-2.0.0.mp4) · [Release notes](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.5) · [简体中文](README.md)
+[Download for Apple Silicon](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/kownload-v2.0.6-macos-arm64.dmg) · [Watch the 21-second demo](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-2.0.0.mp4) · [Release notes](https://github.com/kbwumin13-sudo/kownload/releases/tag/v2.0.6) · [简体中文](README.md)
 
-**2.0.5 improves recovery after a single BT source disconnects.** In controlled 32–64 MiB transfers, median time to verified completion fell from 4.12 s to 2.05 s. The built-in engine remains the default. For a public v1 magnet without trackers, you can explicitly opt into a separately installed qBittorrent 5.2.3. It runs one task at a time without an app proxy and stops when the download finishes. [Measurements and limitations](docs/performance-2.0.5.md)
+**2.0.6 starts magnet downloads in one step.** Paste a magnet and press Return to find peers in the background. Use the file picker for a partial download. [Measurements and limits](docs/performance-2.0.6.md)
 
 <a href="https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.0/kownload-2.0.0.mp4"><img src="docs/images/kownload-motion.webp" width="100%" alt="The BitTorrent inspector fills in verified pieces, then turns green on completion."></a>
 
@@ -21,6 +21,6 @@ The demo uses the 2.0.0 Flutter components with sample tasks. The rates shown ar
 
 Requires macOS 12 or later on Apple Silicon. Quit the previous version and drag kownload.app from the DMG into Applications. Keep your existing data folder. This release is ad-hoc signed and has not been notarized by Apple. macOS may ask for confirmation in Privacy & Security. If Keychain access changes after an upgrade, reconnect the original cloud account.
 
-[Chrome and Edge helper](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-browser-helper-0.6.1-2.0.5.zip) · [Checksums](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/SHA256SUMS.txt) · [Corresponding source](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.5/kownload-v2.0.5-source.tar.gz) · [MCP helper](cmd/kownload-mcp/README.md) · [Report an issue](https://github.com/kbwumin13-sudo/kownload/issues)
+[Chrome and Edge helper](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/kownload-browser-helper-0.6.1-2.0.6.zip) · [Checksums](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/SHA256SUMS.txt) · [Corresponding source](https://github.com/kbwumin13-sudo/kownload/releases/download/v2.0.6/kownload-v2.0.6-source.tar.gz) · [MCP helper](cmd/kownload-mcp/README.md) · [Report an issue](https://github.com/kbwumin13-sudo/kownload/issues)
 
 Based on [Gopeed](https://github.com/GopeedLab/gopeed) v1.9.3. kownload uses its own version numbers starting at 2.0.0. [GPL-3.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

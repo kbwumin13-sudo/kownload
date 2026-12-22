@@ -34,3 +34,5 @@ fast, unresponsive sole peers from slow contributors and respects the retry
 cooldown. The matching tests are in `last-source_test.go`.
 
 Kownload 2.0.5 advances two existing read-only DHT retries for empty active magnets. It also retries a proven sole source sooner after a disconnect and retains one delayed retry, subject to the existing pause, tracker and privacy guards.
+
+Kownload 2.0.6 brings existing read-only discovery retries forward for public torrents with no payload or live peers, including magnets whose returned addresses failed. A sole supplier can fill up to 64 standard blocks initially and refill its pipeline before it drains, within the remote request limit.

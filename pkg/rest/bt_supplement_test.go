@@ -50,23 +50,3 @@ func TestPublicTrackerRequiresLocalConfirmation(t *testing.T) {
 		}
 	}
 }
-
-func TestQBRejectsImplicitEngineAndExtraOptions(t *testing.T) {
-	router := mux.NewRouter()
-	registerBTMetadata(router, nil)
-	for _, tc := range []struct{ header, body string }{
-		{"", `{"url":"magnet:?","path":"/tmp"}`},
-		{"confirmed", `{"url":"magnet:?","path":"/tmp"}`},
-		{"direct-qb", `{"url":"magnet:?","path":"/tmp","engine":"other"}`},
-		{"direct-qb", `{"url":"magnet:?","path":"/tmp"}{}`},
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/bt/public-qb", bytes.NewBufferString(tc.body))
-		req.Header.Set("X-Kownload-Public-Magnet", tc.header)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		var reply struct{ Code int }
-		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Code == 0 {
-			t.Fatal("accepted implicit or invalid configuration")
-		}
-	}
-}

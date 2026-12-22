@@ -1039,7 +1039,8 @@ void main() {
     Future<void> preview() async {
       await tester.enterText(input, magnet);
       await tester.pump();
-      await tester.tap(find.byTooltip('开始下载'));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('选择文件'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('继续后台搜源'));
       await tester.pump();
@@ -1113,7 +1114,8 @@ void main() {
         of: find.byTooltip('开始下载'), matching: find.byType(MacButton));
     await tester.enterText(input, magnet);
     await tester.pump();
-    await tester.tap(button);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('选择文件'));
     await tester.pump();
     expect(requests, hasLength(1));
     expect(controller.isConfirming.value, isTrue);
@@ -1129,7 +1131,7 @@ void main() {
     expect(tester.widget<MacButton>(button).onPressed, isNotNull);
     expect(tester.widget<TextFormField>(input).controller!.text, magnet);
     pending = Completer<ResolveResult>();
-    await tester.tap(button);
+    await tester.tap(find.text('重新解析'));
     await tester.pump();
     expect(requests, hasLength(2));
     expect(requests.last.req!.url, magnet);

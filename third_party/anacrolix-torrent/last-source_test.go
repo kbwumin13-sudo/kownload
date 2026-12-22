@@ -14,13 +14,26 @@ func TestWeakSourceWindow(t *testing.T) {
 	if got := c.nominalMaxRequests(); got != 16 {
 		t.Fatal(got)
 	}
+	tor.chunkSize = 16 << 10
+	tor.conns[c] = struct{}{}
+	if got := c.nominalMaxRequests(); got != 64 {
+		t.Fatal("sole supplier", got)
+	}
+	tor.chunkSize = 32 << 10
+	if got := c.nominalMaxRequests(); got != 16 {
+		t.Fatal("oversized chunks", got)
+	}
+	tor.chunkSize = 16 << 10
 	c.PeerMaxRequests = 4
 	if got := c.nominalMaxRequests(); got != 4 {
 		t.Fatal(got)
 	}
-	for range 3 {
-		tor.conns[new(PeerConn)] = struct{}{}
+	c.PeerMaxRequests = 256
+	tor.conns[new(PeerConn)] = struct{}{}
+	if got := c.nominalMaxRequests(); got != 16 {
+		t.Fatal("two peers", got)
 	}
+	tor.conns[new(PeerConn)] = struct{}{}
 	if got := c.nominalMaxRequests(); got != 2 {
 		t.Fatal(got)
 	}
