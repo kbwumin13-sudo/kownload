@@ -187,6 +187,21 @@ void main() {
     expect(t.explorerUrl, original);
     await Link('${dir.path}/合集').create('${moved.path}/合集');
     expect(await inspect(t), DriveState.unavailable);
+    final renamed =
+        await Directory('${moved.path}/合集').rename('${moved.path}/改名后');
+    expect(commonDriveFolder(all), '合集');
+    expect(commonDriveFolder([t, member(1, dir: '其他/目录')]), isNull);
+    expect(
+        await inspectDriveFile(t, renamed.path, probe: kind, topFolder: '合集'),
+        DriveState.verified);
+    expect(
+        await inspectDriveFile(t, renamed.path, probe: kind, topFolder: '其他'),
+        DriveState.unavailable);
+    await box.put(driveRecordKey(t), {'root': renamed.path, 'topFolder': '合集'});
+    expect(await File(t.explorerUrl).readAsString(), 'abc');
+    expect(canRepair(t), isFalse);
+    await box.delete(driveRecordKey(t));
+    expect(t.explorerUrl, original);
     (t.meta.req.extra as Map).remove('accountConnectionId');
     expect(canRepair(t), isFalse);
   });

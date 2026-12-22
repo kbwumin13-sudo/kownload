@@ -31,7 +31,23 @@ String driveRecordKey(Task t) =>
           t.memberLabel
         ])))}';
 
-String? drivePath(Task t, String root) {
+// The common top folder may itself have been moved or renamed. Only
+// remove that single, exact component after the user selects the folder.
+String? commonDriveFolder(Iterable<Task> tasks) {
+  String? common;
+  for (final task in tasks) {
+    final dir = task.memberDirectory;
+    final first = dir.split('/').first;
+    if (first.isEmpty ||
+        first == '.' ||
+        first == '..' ||
+        (common != null && first != common)) return null;
+    common = first;
+  }
+  return common;
+}
+
+String? drivePath(Task t, String root, {String? topFolder}) {
   final name = t.name, relative = t.memberDirectory;
   if (t.driveKey == null ||
       t.status != Status.done ||
@@ -43,23 +59,43 @@ String? drivePath(Task t, String root) {
       p.isAbsolute(relative) ||
       p.split(relative).contains('..') ||
       [root, name, relative].any((s) => s.contains('\x00'))) return null;
-  final path = p.normalize(p.join(root, relative, name));
+  var subpath = relative;
+  if (topFolder != null) {
+    if (commonDriveFolder([t]) != topFolder) return null;
+    subpath = relative.split('/').skip(1).join('/');
+  }
+  final path = p.normalize(p.join(root, subpath, name));
   return p.isWithin(root, path) ? path : null;
 }
 
-String? savedDriveRoot(Task t) {
+typedef DriveLocation = ({String root, String? topFolder});
+
+DriveLocation? savedDriveLocation(Task t) {
   if (t.driveKey == null || t.status != Status.done) return null;
   try {
-    final root = Database.instance.box.get(driveRecordKey(t));
-    return root is String && drivePath(t, root) != null ? root : null;
+    final value = Database.instance.box.get(driveRecordKey(t));
+    final root = value is String
+        ? value
+        : value is Map
+            ? value['root']
+            : null;
+    final top = value is Map ? value['topFolder'] : null;
+    if (root is! String || top != null && top is! String) return null;
+    final folder = top as String?;
+    return drivePath(t, root, topFolder: folder) == null
+        ? null
+        : (root: root, topFolder: folder);
   } catch (_) {
     return null;
   }
 }
 
+String? savedDriveRoot(Task t) => savedDriveLocation(t)?.root;
 String? savedDrivePath(Task t) {
-  final root = savedDriveRoot(t);
-  return root == null ? null : drivePath(t, root);
+  final location = savedDriveLocation(t);
+  return location == null
+      ? null
+      : drivePath(t, location.root, topFolder: location.topFolder);
 }
 
 String? driveDigest(Task t) {
@@ -80,8 +116,10 @@ Future<String> probeDrivePath(String path) async =>
     'unavailable';
 
 Future<DriveState> inspectDriveFile(Task task, String root,
-    {DriveProbe probe = probeDrivePath, bool Function()? cancelled}) async {
-  final path = drivePath(task, root);
+    {DriveProbe probe = probeDrivePath,
+    bool Function()? cancelled,
+    String? topFolder}) async {
+  final path = drivePath(task, root, topFolder: topFolder);
   if (path == null) return DriveState.unavailable;
   try {
     var current = p.normalize(root);
