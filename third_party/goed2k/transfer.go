@@ -12,6 +12,7 @@ import (
 const InvalidETA int64 = -1
 
 type Transfer struct {
+	nextTailProbe                              int64
 	exchange                                   exchangeState
 	callback                                   callbackStats
 	emptyRounds                                int

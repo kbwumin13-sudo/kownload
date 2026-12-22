@@ -143,6 +143,7 @@ type PeerConnection struct {
 	remoteQueueRank   int
 	lastPayload       int64
 	lastBlockDuration int64
+	downloadGranted   bool
 	tailWaitUntil     int64
 	Connection
 	remotePeerInfo    RemotePeerInfo
@@ -945,6 +946,7 @@ func (p *PeerConnection) ProcessIncoming() error {
 				}
 			}
 		case *clientproto.AcceptUpload:
+			p.downloadGranted = true
 			p.waitingSlot = false
 			if p.peerInfo != nil {
 				p.peerInfo.slot = nil
@@ -1095,11 +1097,11 @@ func (p *PeerConnection) RequestBlocks() {
 	}
 	blocks := make([]data.PieceBlock, 0)
 	p.transfer.picker.PickPiecesWithAvailability(&blocks, RequestQueueSize-len(p.downloadQueue), p.GetPeer(), p.Speed(), &p.remotePieces)
-	if len(blocks) == 0 && len(p.downloadQueue) == 0 && p.receivedBlock {
+	if len(blocks) == 0 && len(p.downloadQueue) == 0 && (p.receivedBlock || p.downloadGranted) {
 		now := CurrentTime()
 		if b, ok := p.pickLateBlock(now); ok {
 			blocks = append(blocks, b)
-		} else if p.transfer.picker.IsEndGame() && now-p.lastPayload < Seconds(6) {
+		} else if p.transfer.picker.IsEndGame() && (!p.receivedBlock || now-p.lastPayload < Seconds(6)) {
 			if p.tailWaitUntil == 0 {
 				p.tailWaitUntil = now + Seconds(3)
 			}
