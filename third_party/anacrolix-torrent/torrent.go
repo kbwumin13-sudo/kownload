@@ -16,8 +16,8 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	stdsync "sync"
 	"strings"
+	stdsync "sync"
 	"text/tabwriter"
 	"time"
 	"unique"
@@ -82,6 +82,7 @@ type Torrent struct {
 
 	networkingEnabled      chansync.Flag
 	dataDownloadDisallowed chansync.Flag
+	idlePayload            bool
 	dataUploadDisallowed   bool
 	userOnWriteChunkErr    func(error)
 
@@ -141,7 +142,7 @@ type Torrent struct {
 	maxEstablishedConns   int
 	metadataDialingPaused bool
 	lastPayload           time.Time
-	redundantBytes         int64
+	redundantBytes        int64
 	trackerGeneration     uint64
 	lastSourceRetry       *time.Timer
 	lastSourceRetryAt     time.Time
@@ -2578,7 +2579,7 @@ func (t *Torrent) timeboxedAnnounceToDht(s DhtServer) error {
 		return err
 	}
 	defer stop()
-	t.waitDHTRound(s, done, 15*time.Minute, []time.Duration{20*time.Second, time.Minute, 3*time.Minute})
+	t.waitDHTRound(s, done, 15*time.Minute, []time.Duration{20 * time.Second, time.Minute, 3 * time.Minute})
 	return nil
 }
 
@@ -3315,6 +3316,7 @@ func (t *Torrent) DisallowDataDownload() {
 }
 
 func (t *Torrent) disallowDataDownloadLocked() {
+	t.idlePayload = false
 	t.cancelLastSourceRetry()
 	t.dataDownloadDisallowed.Set()
 	t.iterPeers(func(p *Peer) {
@@ -3326,6 +3328,7 @@ func (t *Torrent) disallowDataDownloadLocked() {
 
 func (t *Torrent) AllowDataDownload() {
 	t.cl.lock()
+	t.idlePayload = false
 	defer t.cl.unlock()
 	// Can't move this outside the lock because other users require it to be unchanged while the
 	// Client lock is held?

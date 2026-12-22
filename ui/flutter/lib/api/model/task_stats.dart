@@ -148,6 +148,7 @@ class TaskStats {
               usefulBytes: _int(json['usefulBytes']),
               wastedChunks: _int(json['wastedChunks']),
               waitingForSlot: json['waitingForSlot'] == true,
+              idlePayload: json['idlePayload'] == true,
               discoveryQueued: json['discoveryQueued'] == true,
               totalPeers: _int(json['totalPeers']) ?? 0,
               activePeers: _int(json['activePeers']) ?? 0,
@@ -453,6 +454,7 @@ class BtTaskStats {
   final bool retryingSource;
 
   String? get activityLabel {
+    if (idlePayload && !waitingForSlot) return '继续搜源，已让出下载名额';
     if (discoveryQueued ||
         waitingForSlot ||
         metadataReady != true ||
@@ -472,6 +474,7 @@ class BtTaskStats {
   final bool? metadataReady;
   final int? usefulBytes;
   final int? wastedChunks;
+  final bool idlePayload;
   final bool waitingForSlot;
   final bool discoveryQueued;
   final int totalPeers;
@@ -499,6 +502,7 @@ class BtTaskStats {
     required this.metadataReady,
     this.usefulBytes,
     this.wastedChunks,
+    this.idlePayload = false,
     this.waitingForSlot = false,
     this.discoveryQueued = false,
     required this.totalPeers,

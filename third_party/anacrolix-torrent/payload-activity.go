@@ -9,13 +9,13 @@ import (
 // PayloadActivity is a native swarm snapshot. No peer identifiers or addresses
 // leave the client. Counters cover this torrent lifetime, including web seeds.
 type PayloadActivity struct {
-	RecentPeers          int
-	ExtraDHTLookups      int
-	Trackers, DHT, PEX   int
-	Available, Uncovered int
-	Retrying             bool
-	LastPayload          time.Time
-	RedundantBytes       int64
+	RecentPeers           int
+	ExtraDHTLookups       int
+	Trackers, DHT, PEX    int
+	Available, Uncovered  int
+	Retrying, IdlePayload bool
+	LastPayload           time.Time
+	RedundantBytes        int64
 }
 
 func (t *Torrent) PayloadActivity() (out PayloadActivity) {
@@ -23,6 +23,7 @@ func (t *Torrent) PayloadActivity() (out PayloadActivity) {
 	defer t.cl.rUnlock()
 	out.ExtraDHTLookups = t.extraDHTLookups
 	out.Retrying = t.lastSourceRetry != nil
+	out.IdlePayload = t.idlePayload
 	out.LastPayload = t.lastPayload
 	out.RedundantBytes = t.redundantBytes
 	cutoff := time.Now().Add(-15 * time.Second)
@@ -57,4 +58,37 @@ func (t *Torrent) PayloadActivity() (out PayloadActivity) {
 		}
 	}
 	return
+}
+
+// SuspendIdlePayload atomically checks for an empty swarm and closes the
+// request gate. Leave the selection, tracker state and peer discovery intact.
+func (t *Torrent) SuspendIdlePayload() bool {
+	t.cl.lock()
+	defer t.cl.unlock()
+	if !t.haveInfo() || !t.needData() || t.dataDownloadDisallowed.Bool() ||
+		!t.networkingEnabled.Bool() || len(t.conns) != 0 || len(t.webSeeds) != 0 ||
+		t.lastSourceRetry != nil || t.activePieceHashes != 0 || !t.piecesQueuedForHash.IsEmpty() ||
+		(!t.lastPayload.IsZero() && time.Since(t.lastPayload) < time.Minute) {
+		return false
+	}
+	if rl := t.cl.config.DownloadRateLimiter; rl != nil && rl.Tokens() <= 0 {
+		return false
+	}
+	if !t.lastPayload.IsZero() {
+		for i := range t.pieces {
+			if t.piece(i).pendingWritesCount() != 0 {
+				return false
+			}
+		}
+	}
+	t.disallowDataDownloadLocked()
+	t.idlePayload = true
+	return true
+}
+
+// IdlePayloadReady is deliberately independent of the per-piece stats.
+func (t *Torrent) IdlePayloadReady() bool {
+	t.cl.rLock()
+	defer t.cl.rUnlock()
+	return !t.idlePayload || len(t.conns) > 0 || len(t.webSeeds) > 0 || t.closed.IsSet()
 }

@@ -22,7 +22,7 @@ func (s AnacrolixDhtServerWrapper) LookupTorrentPeers(hash [20]byte) (DhtAnnounc
 // the connection pipeline makes the extra traversal unnecessary.
 func (t *Torrent) needsDHTLookup() bool {
 	return !t.closed.IsSet() && !t.isPrivate() && t.wantOutgoingConns() && t.needData() &&
-		(!t.haveInfo() || !t.dataDownloadDisallowed.Bool()) &&
+		(!t.haveInfo() || t.idlePayload || !t.dataDownloadDisallowed.Bool()) &&
 		len(t.conns) == 0 && len(t.halfOpen) == 0 && t.peers.Len() == 0 && !t.hasActiveWebseedRequests()
 }
 

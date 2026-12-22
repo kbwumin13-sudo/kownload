@@ -456,6 +456,7 @@ func (f *Fetcher) Stats() any {
 	result.DHTPeers = &activity.DHT
 	result.PEXPeers = &activity.PEX
 	result.RetryingSource = activity.Retrying
+	result.IdlePayload = activity.IdlePayload
 	result.RedundantBytes = &activity.RedundantBytes
 	if !activity.LastPayload.IsZero() {
 		seconds := int64(time.Since(activity.LastPayload) / time.Second)

@@ -22,6 +22,7 @@ void main() {
           'trackerAnnounces': {'succeeded': 0, 'failed': 2}
         }).activityLabel,
         contains('Tracker'));
+    expect(parse({'idlePayload': true}).activityLabel, contains('让出'));
     expect(parse({'waitingForSlot': true}).activityLabel, isNull);
     expect(parse({'activePeers': 1, 'lastPayloadSeconds': 61}).activityLabel,
         contains('等待有效数据'));

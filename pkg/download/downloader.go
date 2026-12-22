@@ -120,6 +120,7 @@ type Downloader struct {
 	// Guarded by lock; changed only while also holding queueMu, under which
 	// fetchers read it.
 	waitTasks    []*Task
+	idleLookups  int
 	readyMagnets []*readyMagnet // FIFO of resolved magnets, guarded by lock
 	watchedTasks sync.Map
 	// Serializes failed-run persistence with deletion, without holding task
@@ -1340,7 +1341,8 @@ func (d *Downloader) Stats(id string) (sr any, err error) {
 	sr = task.fetcher.Stats()
 	switch stats := sr.(type) {
 	case *btmodel.Stats:
-		stats.WaitingForSlot = task.btLookup.Load() && stats.MetadataReady && task.getStatus() == base.DownloadStatusRunning
+		stats.IdlePayload = stats.IdlePayload && task.btLookup.Load() && task.getStatus() == base.DownloadStatusRunning
+		stats.WaitingForSlot = (!stats.IdlePayload || stats.ActivePeers > 0) && task.btLookup.Load() && stats.MetadataReady && task.getStatus() == base.DownloadStatusRunning
 	case *http.Stats:
 		if stats.Timings == nil {
 			stats.Timings = &http.StatsTimings{}
@@ -3051,8 +3053,19 @@ func (d *Downloader) startTask(task *Task, onlyWaiting bool) (err error) {
 			}
 		}
 		startWatch = func() {
+			// Legacy BT can already have a task-wide Wait registered before
+			// Start. A duplicate watch returning must not cancel admission.
+			b, nativeBT := f.(*bt.Fetcher)
+			if nativeBT {
+				go func() {
+					defer runCancel()
+					d.monitorIdleBT(runCtx, task, b, generation)
+				}()
+			}
 			go func() {
-				defer runCancel()
+				if !nativeBT || boundWait != nil {
+					defer runCancel()
+				}
 				d.watchRunContext(runCtx, task, f, generation, boundWait, transfer.RecoveryLeaseFromContext(runCtx))
 			}()
 		}

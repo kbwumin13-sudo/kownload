@@ -37,6 +37,7 @@ type Stats struct {
 	UsefulBytes     *int64 `json:"usefulBytes,omitempty"`
 	WastedChunks    *int64 `json:"wastedChunks,omitempty"`
 	DiscoveryQueued bool   `json:"discoveryQueued,omitempty"`
+	IdlePayload     bool   `json:"idlePayload,omitempty"`
 	WaitingForSlot  bool   `json:"waitingForSlot,omitempty"`
 	// health indicators of torrents, from large to small, ConnectedSeeders are also the key to the health of seed resources
 	TotalPeers       int               `json:"totalPeers"`
