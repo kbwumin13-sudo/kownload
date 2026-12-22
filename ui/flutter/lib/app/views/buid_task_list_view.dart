@@ -467,6 +467,19 @@ class BuildTaskListView extends GetView {
 
     // Build context menu entries
     final contextMenuEntries = <ContextMenuEntry>[
+      if (macos && Util.isMacos() && task.supportsFileActions) ...[
+        MenuItem(
+          icon: const Icon(CupertinoIcons.eye),
+          label: const Text('快速查看'),
+          onSelected: (_) => task.inspectLocalFile(),
+        ),
+        MenuItem(
+          icon: const Icon(CupertinoIcons.tag),
+          label: const Text('添加访达标签…'),
+          onSelected: (_) => task.inspectLocalFile(tag: true),
+        ),
+        const MenuDivider(),
+      ],
       MenuItem(
         icon: const Icon(Icons.checklist),
         label: Text('selectAll'.tr),

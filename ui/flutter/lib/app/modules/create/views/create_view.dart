@@ -938,6 +938,10 @@ class CreateViewState extends State<CreateView> {
       Get.find<AppController>().batchPreviewInbox.open = _browserBatchPreview;
       MacPanel.focusRequests.addListener(_focusInput);
       MacPanel.incoming.addListener(_receiveInput);
+      MacPanel.finderEvents.addListener(_takeFinderSelection);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _takeFinderSelection();
+      });
       MacPanel.taskResult.addListener(_receiveTaskResult);
       Get.find<AppController>()
           .browserIntegration
@@ -1003,6 +1007,10 @@ class CreateViewState extends State<CreateView> {
     });
   }
 
+  void _takeFinderSelection() {
+    unawaited(MacPanel.takeTorrentFiles());
+  }
+
   void _receiveInput() {
     final task = MacPanel.incoming.value;
     if (task == null) return;
@@ -1012,6 +1020,16 @@ class CreateViewState extends State<CreateView> {
         _panelRequest?.browserOperationId != null) {
       _queuedInputs.add(task);
       return;
+    }
+    if (task is FinderSelection && _panelRequest is FinderSelection) {
+      final previous = _panelRequest!.req!.url;
+      if (!controller.pendingCreateHandled || _urlController.text == previous) {
+        // Consecutive open events may arrive before Flutter's next frame.
+        task.req!.url = '$previous\n${task.req!.url}';
+      } else if (_urlController.text.isNotEmpty) {
+        _queuedInputs.add(task);
+        return;
+      }
     }
     _resetTaskParameters();
     setState(() {
@@ -1039,6 +1057,7 @@ class CreateViewState extends State<CreateView> {
     _captureEndWorker?.dispose();
     MacPanel.focusRequests.removeListener(_focusInput);
     MacPanel.incoming.removeListener(_receiveInput);
+    MacPanel.finderEvents.removeListener(_takeFinderSelection);
     MacPanel.taskResult.removeListener(_receiveTaskResult);
     if (Get.isRegistered<AppController>()) {
       final inbox = Get.find<AppController>().batchPreviewInbox;
@@ -3874,6 +3893,13 @@ class CreateViewState extends State<CreateView> {
           await Future.any<void>([submit(), stop.future]);
           return;
         }
+        if (Util.isMacos() && isMultiLine && !_pathPolicyOptIn &&
+            _panelRequest?.browserOperationId == null &&
+            urls.every((url) => Uri.tryParse(url)?.scheme == 'file' &&
+                parseProtocol(url) == Protocol.bt)) {
+          await _submitTorrentFiles(urls, opt);
+          return;
+        }
         if (isDirect) {
           await Future.wait(urls.map((url) {
             return _createTask(CreateTask(
@@ -4181,6 +4207,120 @@ class CreateViewState extends State<CreateView> {
     }
   }
 
+  // Every Finder member has its own preview and selection. A failed parse
+  // must not cause a successful sibling to be submitted again.
+  Future<void> _submitTorrentFiles(List<String> urls, Options opts) async {
+    final snapshot = activeApiSnapshot;
+    final signature = _pathPreviewFingerprint();
+    final direct = controller.directDownload.value;
+    bool current() =>
+        mounted &&
+        activeApiSnapshot == snapshot &&
+        signature == _pathPreviewFingerprint();
+    final remaining = <String>[], issues = <String>[];
+    for (final (index, url) in urls.indexed) {
+      if (!current()) return;
+      final number = index + 1;
+      String? preview;
+      var submitted = false;
+      try {
+        final task = ResolveTask(
+            req: _requestForUrl(url), opts: Options.fromJson(opts.toJson()));
+        final rr = await (widget.taskResolver ?? resolve)(task);
+        preview = rr.id;
+        if (!current()) return;
+        if (preview.isEmpty || rr.res.files.isEmpty) {
+          throw const FormatException();
+        }
+        if (!direct) {
+          final members = [
+            for (final (i, file) in rr.res.files.indexed)
+              (index: i, relativePath: path.join(file.path, file.name))
+          ];
+          final selected = await _chooseMembers(
+              members, members.map((m) => m.index).toSet(),
+              title: '选择文件 · $number/${urls.length}  ${rr.res.name}');
+          if (!current()) return;
+          if (selected == null || selected.isEmpty) {
+            remaining.add(url);
+            issues.add('第 $number 项已跳过');
+            continue;
+          }
+          task.opts!.selectFiles = selected;
+        }
+        submitted = true;
+        await _createTask(CreateTask(rid: preview, opts: task.opts));
+      } catch (_) {
+        if (!submitted) remaining.add(url);
+        issues.add(submitted
+            ? '第 $number 项提交结果待核对，请查看任务列表'
+            : '第 $number 项无法解析，请核对种子文件');
+      } finally {
+        if (preview != null && preview.isNotEmpty) {
+          unawaited(_discardResolve(preview, snapshot));
+        }
+      }
+    }
+    if (!current()) return;
+    if (issues.isEmpty) {
+      await _completeCreate();
+      return;
+    }
+    final count = _createdIds.length;
+    _createdIds.clear();
+    _originalRequest = null;
+    if (identical(MacPanel.incoming.value, _panelRequest)) {
+      MacPanel.incoming.value = null;
+    }
+    _panelRequest = null;
+    _urlController.text = remaining.join('\n');
+    _panelError.value = '已创建 $count/${urls.length} 项。\n${issues.join('；')}';
+    if (Get.isRegistered<MacTaskListController>()) {
+      Get.find<MacTaskListController>().getTasksState();
+    }
+  }
+
+  Future<List<int>?> _chooseMembers(
+          List<({int index, String relativePath})> members, Set<int> selected,
+          {String? title}) =>
+      MacPanel.transient(() => showDialog<List<int>>(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+              builder: (context, update) => AlertDialog(
+                    key: const ValueKey('path-native-file-selection'),
+                    title: Text(title ?? 'selectFile'.tr),
+                    content: SizedBox(
+                        width: 500,
+                        height: 360,
+                        child: ListView.builder(
+                            itemCount: members.length,
+                            itemBuilder: (context, index) {
+                              final member = members[index];
+                              return CheckboxListTile(
+                                  key: ValueKey('path-member-${member.index}'),
+                                  title: Text(member.relativePath),
+                                  value: selected.contains(member.index),
+                                  onChanged: (value) => update(() {
+                                        if (value == true) {
+                                          selected.add(member.index);
+                                        } else {
+                                          selected.remove(member.index);
+                                        }
+                                      }));
+                            })),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: Text('cancel'.tr)),
+                      TextButton(
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () => Navigator.pop(
+                                  dialogContext, selected.toList()..sort()),
+                          child: Text('confirm'.tr)),
+                    ],
+                  ))));
+
   Future<List<int>?> _selectPathMembers(List<String> urls, Options opts) async {
     final snapshot = activeApiSnapshot;
     if (snapshot?.taskBatchRoute?.supported != true || urls.length != 1) {
@@ -4219,43 +4359,10 @@ class CreateViewState extends State<CreateView> {
       if (!current()) return null;
       final selected =
           preview.members.where((m) => m.selected).map((m) => m.index).toSet();
-      final indices = await MacPanel.transient(() => showDialog<List<int>>(
-          context: context,
-          builder: (dialogContext) => StatefulBuilder(
-              builder: (context, update) => AlertDialog(
-                    key: const ValueKey('path-native-file-selection'),
-                    title: Text('selectFile'.tr),
-                    content: SizedBox(
-                        width: 500,
-                        height: 360,
-                        child: ListView.builder(
-                            itemCount: preview.members.length,
-                            itemBuilder: (context, index) {
-                              final member = preview.members[index];
-                              return CheckboxListTile(
-                                  key: ValueKey('path-member-${member.index}'),
-                                  title: Text(member.relativePath),
-                                  value: selected.contains(member.index),
-                                  onChanged: (value) => update(() {
-                                        if (value == true) {
-                                          selected.add(member.index);
-                                        } else {
-                                          selected.remove(member.index);
-                                        }
-                                      }));
-                            })),
-                    actions: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(dialogContext),
-                          child: Text('cancel'.tr)),
-                      TextButton(
-                          onPressed: selected.isEmpty
-                              ? null
-                              : () => Navigator.pop(
-                                  dialogContext, selected.toList()..sort()),
-                          child: Text('confirm'.tr)),
-                    ],
-                  ))));
+      final indices = await _chooseMembers([
+        for (final m in preview.members)
+          (index: m.index, relativePath: m.relativePath)
+      ], selected);
       if (!current()) return null;
       if (indices == null) {
         _manualNotice.value = null;

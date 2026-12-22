@@ -88,6 +88,115 @@ Task _task(String id, Status status) => Task(
     );
 
 void main() {
+  for (final direct in [false, true]) {
+    testWidgets(
+        'Finder burst preserves names, selection and failures (direct=$direct)',
+        (tester) async {
+      if (!Platform.isMacOS) return;
+      Database.instance.box = _Box()..onboardingCompleted = true;
+      final app = Get.put<AppController>(_App()) as _App;
+      app.downloaderConfig.value.downloadDir = '/tmp/kownload-test';
+      Get.put(CreateController());
+      MacPanel.presentation.value = 'panel';
+      MacPanel.incoming.value = null;
+      final files = [
+        for (final name in ['中文 空格', '100% #1', '文件%20', '后续'])
+          Uri.file('/tmp/$name.TORRENT').toString()
+      ];
+      var waiting = files.take(3).toList();
+      final submitted = <String>[];
+      final discarded = <String>[];
+      final selections = <List<int>>[];
+      app.downloaderConfig.value.extra.defaultDirectDownload = direct;
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(MacPanel.channel, (call) async {
+        if (call.method != 'takeTorrentFiles') return null;
+        final ready = waiting;
+        waiting = [];
+        return ready;
+      });
+      await tester.binding.setSurfaceSize(const Size(640, 760));
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        MacPanel.incoming.value = null;
+        MacPanel.taskResult.value = null;
+        MacPanel.cancelAutoHide();
+        Get.reset();
+        Get.routerDelegate = null;
+        Get.routeInformationParser = null;
+        await tester.binding.setSurfaceSize(null);
+        tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(MacPanel.channel, null);
+      });
+      await tester.pumpWidget(
+          GetMaterialApp.router(theme: macTheme(Brightness.light), getPages: [
+        GetPage(
+            name: '/',
+            page: () => CreateView(
+                  taskResolver: (task) async {
+                    final url = task.req!.url;
+                    if (url == files[1]) throw const FormatException();
+                    return ResolveResult(
+                        id: url,
+                        res: Resource(files: [
+                          FileInfo(name: 'file'),
+                          FileInfo(name: 'other')
+                        ]));
+                  },
+                  taskCreator: (task) async {
+                    submitted.add(task.rid!);
+                    selections.add(List.of(task.opts!.selectFiles));
+                    return task.rid!;
+                  },
+                  resolvedTaskDiscarder: (id) async {
+                    discarded.add(id);
+                  },
+                ))
+      ]));
+      await tester.pumpAndSettle();
+      String draft() => tester
+          .widget<TextFormField>(
+              find.byKey(const ValueKey('panel-download-input')))
+          .controller!
+          .text;
+      expect(draft(), files.take(3).join('\n'));
+      MacPanel.finderEvents.value++;
+      await tester.pumpAndSettle();
+      expect(draft(), files.take(3).join('\n'));
+      waiting = [files.last];
+      MacPanel.finderEvents.value++;
+      await tester.pumpAndSettle();
+      expect(draft(), files.join('\n'));
+      await tester.tap(find.byTooltip('开始下载'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
+      if (!direct) {
+        for (var i = 0; i < 3; i++) {
+          expect(find.byKey(const ValueKey('path-native-file-selection')),
+              findsOneWidget);
+          await tester.tap(find.byKey(const ValueKey('path-member-0')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 450));
+          await tester.pump();
+          await tester.tap(find.text('confirm'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 450));
+          await tester.pump();
+        }
+        expect(selections, [
+          [1],
+          [1],
+          [1]
+        ]);
+      }
+      await tester.pumpAndSettle();
+      expect(submitted, [files.first, files[2], files.last]);
+      expect(discarded, submitted);
+      expect(draft(), files[1]);
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final scenario in [
     'multiple videos',
     'save webpage',

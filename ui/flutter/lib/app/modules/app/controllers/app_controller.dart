@@ -424,8 +424,9 @@ class AppController extends GetxController with WindowListener, TrayListener {
       }
     }
 
-    // Handle initial link for deep link navigation
-    if (initialLink != null) {
+    // On macOS app_links replays the initial URL on listen. The explicit
+    // read above is only for the startup visibility flag on that platform.
+    if (initialLink != null && !Util.isMacos()) {
       _handleDeepLink(initialLink);
     }
 

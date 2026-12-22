@@ -50,29 +50,26 @@ class AppDelegate: FlutterAppDelegate {
 
   override func application(_ sender: NSApplication, openFile filename: String) -> Bool {
     let url = URL(fileURLWithPath: filename)
+    if url.pathExtension.lowercased() == "torrent" {
+      receiveTorrents([url])
+      return true
+    }
     AppLinks.shared.handleLink(link: url.absoluteString)
-    return false;
+    return false
+  }
+
+  // app_links only retains the first cold URL. Queue every Finder selection
+  // until the create form is listening, keeping encoded paths intact.
+  private func receiveTorrents(_ urls: [URL]) {
+    MainFlutterWindow.pendingTorrentFiles.append(contentsOf: urls.map(\.absoluteString))
+    (mainFlutterWindow as? MainFlutterWindow)?.sendPanelEvent?("torrentFiles", nil)
   }
 
   override func application(_ application: NSApplication, open urls: [URL]) {
-    guard let first = urls.first else { return }
-    // Send Finder's selection as a single draft, including on cold launch.
-    // Absolute file URLs keep embedded line breaks and Unicode percent-encoded.
-    if urls.count > 1, urls.allSatisfy({ $0.isFileURL && $0.pathExtension.lowercased() == "torrent" }) {
-      let lines = urls.map { $0.absoluteString }.joined(separator: "\n")
-      let task = ["req": ["url": lines, "protocol": "bt"]]
-      if let data = try? JSONSerialization.data(withJSONObject: task) {
-        var link = URLComponents()
-        link.scheme = AppIdentity.scheme
-        link.host = ""
-        link.path = "/create"
-        link.queryItems = [URLQueryItem(name: "params", value: data.base64EncodedString())]
-        if let encoded = link.string {
-          AppLinks.shared.handleLink(link: encoded)
-          return
-        }
-      }
+    let torrents = urls.filter { $0.isFileURL && $0.pathExtension.lowercased() == "torrent" }
+    if !torrents.isEmpty { receiveTorrents(torrents) }
+    for url in urls where !url.isFileURL || url.pathExtension.lowercased() != "torrent" {
+      AppLinks.shared.handleLink(link: url.absoluteString)
     }
-    AppLinks.shared.handleLink(link: first.absoluteString)
   }
 }

@@ -66,7 +66,12 @@ void main() {
       found.parent.createSync(recursive: true);
       found.writeAsStringSync('abc');
       final group = DriveGroup.collect(tasks).values.single;
+      final actions = <String>[];
       messenger.setMockMethodCallHandler(MacPanel.channel, (c) async {
+        if (c.method == 'previewDownload' || c.method == 'tagDownload') {
+          actions.add("${c.method}:${c.arguments['path']}");
+          return 'ok';
+        }
         if (c.method == 'chooseDirectory') return moved.path;
         if (c.method == 'driveFileKind') return kind(c.arguments['path']);
         return null;
@@ -100,6 +105,16 @@ void main() {
       await spin(t, () => find.text('恢复原位置').evaluate().isNotEmpty);
       expect(tasks.every((e) => e.explorerUrl.startsWith('${moved.path}/')),
           isTrue);
+      final first = tasks.first;
+      await first.inspectLocalFile();
+      await first.inspectLocalFile(tag: true);
+      first.status = Status.pause;
+      await first.inspectLocalFile(tag: true);
+      first.status = Status.done;
+      expect(actions, [
+        'previewDownload:${first.explorerUrl}',
+        'tagDownload:${first.explorerUrl}'
+      ]);
       await click('恢复原位置');
       await spin(t, () => find.text('本批文件已恢复使用原保存位置。').evaluate().isNotEmpty);
       expect(tasks.every((e) => e.explorerUrl.contains('/合集/')), isTrue);

@@ -3,8 +3,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../api/model/create_task.dart';
+import '../api/model/request.dart';
 import '../app/routes/app_pages.dart';
 import '../database/database.dart';
+
+class FinderSelection extends CreateTask {
+  FinderSelection(List<String> files)
+      : super(req: Request(url: files.join('\n'), protocol: 'bt'));
+}
 
 class PanelTaskResult {
   final List<String> taskIds;
@@ -20,6 +26,15 @@ class MacPanel {
   static final visible = ValueNotifier<bool>(false);
   static final settingsSection = ValueNotifier<String>('general');
   static final focusRequests = ValueNotifier<int>(0);
+  static final finderEvents = ValueNotifier<int>(0);
+
+  static Future<void> takeTorrentFiles() async {
+    final raw = await _invoke('takeTorrentFiles');
+    if (raw is! List || raw.isEmpty) return;
+    final files = raw.cast<String>();
+    await showPanel(task: FinderSelection(files));
+  }
+
   static final incoming = ValueNotifier<CreateTask?>(null);
   static final hotKeyLabel = ValueNotifier<String>('⌃⌥D');
   static final hotKeyError = ValueNotifier<String?>(null);
@@ -86,7 +101,10 @@ class MacPanel {
     if (_initialized) return;
     _initialized = true;
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'visibility') {
+      if (call.method == 'torrentFiles') {
+        finderEvents.value++;
+        if (presentation.value != 'panel' || !visible.value) await showPanel();
+      } else if (call.method == 'visibility') {
         visible.value = call.arguments['visible'] == true;
         if (!visible.value) taskResult.value = null;
       } else if (call.method == 'focusInput') {

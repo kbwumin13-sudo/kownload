@@ -1125,8 +1125,9 @@ void main() {
     await spin(t, () => f.scopedGets > gets);
     expect(controller.isConfirming.value, isTrue);
     journalBox.gate!.complete();
-    await t
-        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+    // The journal writes in the real I/O zone. Wait for its actual
+    // acknowledgement while the independent query is still held.
+    await spin(t, () => journalBox.settled.isCompleted);
     await t.pump();
     expect(controller.isConfirming.value, isTrue);
     expect(f.posts, 0);

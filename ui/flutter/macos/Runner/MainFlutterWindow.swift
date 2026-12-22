@@ -1,4 +1,5 @@
 import Cocoa
+import Quartz
 import Carbon
 import FlutterMacOS
 import UniformTypeIdentifiers
@@ -139,6 +140,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
   private weak var pointerController: NSViewController?
   private var containerController: NSViewController?
   private var appearanceChannel: FlutterMethodChannel?
+  static var pendingTorrentFiles = [String]()
   private var panelChannel: FlutterMethodChannel?
   private var browserProfileChannel: FlutterMethodChannel?
   private var identityChannel: FlutterMethodChannel?
@@ -833,6 +835,13 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
         ?? contentView?.bounds.size ?? .zero
       result(["visible": visibleToUser, "mode": presentation.rawValue,
               "width": size.width, "height": size.height])
+    case "takeTorrentFiles":
+      let files = Self.pendingTorrentFiles
+      Self.pendingTorrentFiles.removeAll()
+      result(files)
+    case "previewDownload", "tagDownload":
+      guard let path = args["path"] as? String else { invalid("invalid file path"); return }
+      showPublishedItem(path, addTag: call.method == "tagDownload", result: result)
     case "driveFileKind":
       guard let path = args["path"] as? String, path.hasPrefix("/"), !path.utf8.contains(0) else {
         invalid("invalid file path")
@@ -1123,5 +1132,93 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     presentationTimer?.invalidate()
     hotKey.unregister()
     for (center, observer) in observers { center.removeObserver(observer) }
+  }
+}
+
+// File actions only run on explicit requests for a local, published result.
+// Capture the inode before displaying a sheet and reject replacements.
+private struct PublishedItem {
+  let url: URL
+  let device: dev_t
+  let inode: ino_t
+
+  init?(_ path: String) {
+    guard path.hasPrefix("/"), !path.utf8.contains(0),
+          !path.split(separator: "/").contains("..") else { return nil }
+    var info = stat()
+    guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+    url = URL(fileURLWithPath: path)
+    device = info.st_dev
+    inode = info.st_ino
+  }
+
+  func tags() throws -> [String] {
+    try url.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+  }
+
+  func addTag(_ name: String) throws {
+    let tag = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !tag.isEmpty, tag.utf8.count <= 255, !tag.contains("/"),
+          tag.rangeOfCharacter(from: .controlCharacters) == nil,
+          let current = PublishedItem(url.path), device == current.device, inode == current.inode else {
+      throw CocoaError(.fileWriteInvalidFileName)
+    }
+    var tags = try current.tags()
+    if tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return }
+    tags.append(tag)
+    var destination = current.url
+    var changes = URLResourceValues()
+    changes.tagNames = tags
+    try destination.setResourceValues(changes)
+    destination.removeAllCachedResourceValues()
+    guard try destination.resourceValues(forKeys: [.tagNamesKey]).tagNames?.contains(tag) == true else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+  }
+}
+
+extension MainFlutterWindow {
+  fileprivate func showPublishedItem(_ path: String, addTag: Bool, result: @escaping FlutterResult) {
+    guard attachedSheet == nil else { result("busy"); return }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let item = PublishedItem(path)
+      let tags = addTag ? try? item?.tags() : nil
+      DispatchQueue.main.async {
+        guard let item, self.attachedSheet == nil, self.isVisible else { result("unavailable"); return }
+        let alert = NSAlert()
+        alert.messageText = item.url.lastPathComponent
+        if addTag {
+          guard let tags else { result("unavailable"); return }
+          let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+          input.placeholderString = "输入一个新标签"
+          alert.informativeText = tags.isEmpty ? "添加访达标签" : "已有标签  " + tags.joined(separator: "、")
+          alert.accessoryView = input
+          alert.window.initialFirstResponder = input
+          alert.addButton(withTitle: "添加标签")
+          alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+          alert.beginSheetModal(for: self) { response in
+            let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard response == .alertFirstButtonReturn, !name.isEmpty else { result("cancel"); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+              let added = (try? item.addTag(name)) != nil
+              DispatchQueue.main.async { result(added ? "ok" : "failed") }
+            }
+          }
+        } else {
+          let frame = NSRect(x: 0, y: 0, width: min(580, max(300, self.frame.width - 120)),
+                             height: min(400, max(200, self.frame.height - 225)))
+          guard let preview = QLPreviewView(frame: frame, style: .normal) else { result("unavailable"); return }
+          preview.autostarts = false
+          preview.previewItem = item.url as NSURL
+          alert.accessoryView = preview
+          alert.addButton(withTitle: "关闭").keyEquivalent = "\u{1b}"
+          alert.beginSheetModal(for: self) { _ in
+            preview.close()
+            result("ok")
+          }
+        }
+      }
+    }
   }
 }

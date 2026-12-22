@@ -430,6 +430,16 @@ class _MacTaskViewState extends State<_MacTaskView> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space && node.hasPrimaryFocus &&
+        !keyboard.isShiftPressed && taskList.selectedTaskIds.length == 1) {
+      final selected = taskList.selectedTaskIds.single;
+      for (final item in visibleTasks) {
+        if (item.id == selected && item.supportsFileActions) {
+          unawaited(item.inspectLocalFile());
+          return KeyEventResult.handled;
+        }
+      }
+    }
     if (key == LogicalKeyboardKey.enter &&
         node.hasPrimaryFocus &&
         Get.find<TaskController>().selectTask.value != null) {
@@ -1211,6 +1221,35 @@ extension TaskEnhance on Task {
       return savedDrivePath(this) ?? path.join(root, relative, name);
     }
     return path.join(root, Util.safeDir(name));
+  }
+
+  bool get supportsFileActions =>
+      status == Status.done &&
+      !isFolder &&
+      activeLocalSnapshot != null &&
+      path.isAbsolute(explorerUrl) &&
+      !path.split(explorerUrl).contains('..') &&
+      name.isNotEmpty &&
+      path.basename(name) == name;
+
+  Future<void> inspectLocalFile({bool tag = false}) async {
+    if (!supportsFileActions) return;
+    try {
+      final outcome = await MacPanel.channel.invokeMethod<String>(
+          tag ? 'tagDownload' : 'previewDownload', {'path': explorerUrl});
+      if (outcome == 'ok' || outcome == 'cancel') return;
+      if (outcome == 'busy') {
+        showErrorMessage('请先关闭当前对话框。');
+      } else if (outcome == 'failed') {
+        showErrorMessage('未能确认标签。请检查标签名称、文件位置和写入权限。');
+      } else {
+        showErrorMessage('请检查文件是否仍在原位置，且已完整保存在本机。');
+      }
+    } on PlatformException {
+      showErrorMessage('无法访问本地文件，请检查文件位置和权限。');
+    } on MissingPluginException {
+      showErrorMessage('当前客户端不支持此文件操作。');
+    }
   }
 
   Future<void> explorer() async {
