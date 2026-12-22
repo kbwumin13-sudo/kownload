@@ -1,0 +1,35 @@
+package rest
+
+import (
+	"bytes"
+	"encoding/json"
+	"github.com/GopeedLab/gopeed/internal/protocol/bt"
+	"github.com/gorilla/mux"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestBTMetadataRejectsInvalidInputBeforeTaskLookup(t *testing.T) {
+	router := mux.NewRouter()
+	registerBTMetadata(router, nil)
+	for _, tc := range []struct {
+		content string
+		body    []byte
+	}{
+		{"application/json", []byte(`{"path":"/tmp/sample.torrent"}`)},
+		{"application/x-bittorrent", nil},
+		{"application/x-bittorrent", make([]byte, bt.MaxSupplementBytes+1)},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/tasks/example/bt-metadata", bytes.NewReader(tc.body))
+		r.Header.Set("Content-Type", tc.content)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, r)
+		var reply struct {
+			Code int `json:"code"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &reply); err != nil || reply.Code == 0 {
+			t.Fatal("bad metadata accepted", err)
+		}
+	}
+}

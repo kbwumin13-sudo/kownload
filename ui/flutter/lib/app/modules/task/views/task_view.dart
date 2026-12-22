@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'bt_metadata_button.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -917,6 +918,12 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
               runSpacing: 2,
               children: [
                 disclosure(_MacTaskDetailSection.source, '任务信息'),
+                if (task.status == Status.running &&
+                    task.protocol == Protocol.bt &&
+                    task.meta.req.url.toLowerCase().startsWith('magnet:?') &&
+                    stats?.bt?.metadataReady == false &&
+                    _scope != null && _scope == activeLocalSnapshot)
+                  BtMetadataButton(key: ValueKey(task.id), taskId: task.id, scope: _scope!),
                 if (hasFiles)
                   disclosure(
                       _MacTaskDetailSection.files, '文件 · ${files.length}'),
@@ -1052,6 +1059,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
       final phase = widget.task.status == Status.running
           ? switch (bt.metadataReady) {
               _ when bt.discoveryQueued => '正在排队搜源，已有连接仍可接收种子信息',
+              false when bt.activePeers > 0 => '已连接，但还未收到清单。若是私有资源，可补充原种子。',
               false => '等待种子元数据',
               true when bt.waitingForSlot => '种子信息已就绪，等待下载名额',
               true when bt.activityLabel != null => bt.activityLabel,

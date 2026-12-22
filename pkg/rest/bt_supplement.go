@@ -1,0 +1,32 @@
+package rest
+
+import (
+	"io"
+	"net/http"
+
+	"github.com/GopeedLab/gopeed/internal/protocol/bt"
+	"github.com/GopeedLab/gopeed/pkg/download"
+	"github.com/GopeedLab/gopeed/pkg/rest/model"
+	"github.com/gorilla/mux"
+)
+
+// Only the desktop Unix socket receives bytes from the local picker.
+// Do not allow a browser or remote server to nominate a filesystem path.
+func registerBTMetadata(r *mux.Router, core *download.Downloader) {
+	r.Methods(http.MethodPost).Path("/api/v1/tasks/{id}/bt-metadata").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/x-bittorrent" {
+			WriteJson(w, model.NewErrorResult("请选择种子文件", model.CodeInvalidParam))
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bt.MaxSupplementBytes))
+		if err != nil || len(raw) == 0 {
+			WriteJson(w, model.NewErrorResult("请使用不超过 8 MiB 的完整种子文件", model.CodeInvalidParam))
+			return
+		}
+		if err = core.SupplyBTMetadata(mux.Vars(r)["id"], raw); err != nil {
+			WriteJson(w, model.NewErrorResult(err.Error()))
+			return
+		}
+		WriteJson(w, model.NewNilResult())
+	})
+}

@@ -424,6 +424,22 @@ Future<ResolveResult> resolve(ResolveTask resolveTask) async {
               : '解析下载链接超时，请检查网络或稍后重试');
 }
 
+Future<void> supplyMagnetMetadata(
+    ActiveApiSnapshot scope, String taskId, Uint8List contents) {
+  if (!identical(scope, activeLocalSnapshot) || taskId.isEmpty ||
+      contents.isEmpty || contents.length > (8 << 20)) {
+    throw StateError('invalid_local_torrent');
+  }
+  return _parse<void>(
+      () => scope._transport.dio.post(
+          'api/v1/tasks/${Uri.encodeComponent(taskId)}/bt-metadata',
+          data: contents,
+          options: Options(
+              contentType: 'application/x-bittorrent', followRedirects: false)),
+      null,
+      distinguishRejection: true);
+}
+
 Future<ResolveResult> waitForMagnetMetadata(
     ResolveTask task, ActiveApiSnapshot snapshot, CancelToken cancel) async {
   if (!snapshot.isCurrent ||

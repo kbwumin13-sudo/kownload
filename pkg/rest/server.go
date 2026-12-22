@@ -145,6 +145,7 @@ func BuildServer(startCfg *model.StartConfig) (*http.Server, net.Listener, error
 	registerDatasetCatalogRoutes(r, Downloader)
 	if startCfg.Network == "unix" {
 		registerMCPWriteRoutes(r, core)
+		registerBTMetadata(r, core)
 	}
 	registerScopedBatchOperationRoutes(r, Downloader)
 	registerVerifiedHTTPRoutes(r, verifiedHTTPAdapter{core: Downloader})

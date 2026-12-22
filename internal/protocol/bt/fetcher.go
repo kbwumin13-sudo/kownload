@@ -96,6 +96,7 @@ type Fetcher struct {
 	uploadDoneCh    chan any
 	opMu            sync.Mutex
 	closeOnce       sync.Once
+	pendingTrackers [][]string         // original trackers take priority until privacy is known
 	trackerAttempts *trackerCounters   // protected by opMu
 	peerAttempts    *peerCounters      // protected by opMu
 	heldTorrent     *torrent.Torrent   // protected by opMu; references use the global lock
@@ -830,6 +831,15 @@ func (f *Fetcher) acquireLocked(ctx context.Context, req *base.Request) (t *torr
 		if err != nil {
 			return
 		}
+		if len(f.data.Supplement) > 0 {
+			supplied, e := checkedSupplement(f.data.Supplement, spec)
+			if e != nil {
+				return nil, e
+			}
+			spec.InfoBytes, spec.PieceLayers = supplied.InfoBytes, supplied.PieceLayers
+			info, _ := supplied.UnmarshalInfo()
+			privateTorrent = info.Private != nil && *info.Private
+		}
 	} else {
 		var reader io.Reader
 		if schema == "FILE" {
@@ -898,10 +908,16 @@ func (f *Fetcher) acquireLocked(ctx context.Context, req *base.Request) (t *torr
 		return nil, err
 	}
 
-	// Do not add external tracker to a private torrent.
+	// Magnets with an original tracker can be private. Wait for the
+	// metadata before adding subscriptions. Trackerless magnets retain
+	// their original discovery policy.
+	f.pendingTrackers = nil
 	if !privateTorrent {
-		if trackers := f.externalTrackers(req, seenTrackers); len(trackers) != 0 {
-			t.AddTrackers(trackers)
+		extra := f.externalTrackers(req, seenTrackers)
+		if schema == "MAGNET" && len(spec.Trackers) > 0 {
+			f.pendingTrackers = extra
+		} else if len(extra) > 0 {
+			t.AddTrackers(extra)
 		}
 	}
 	return t, nil
@@ -1074,6 +1090,12 @@ func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, turn *metad
 		_ = f.releaseTorrent()
 		return err
 	}
+	if f.pendingTrackers != nil {
+		if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) {
+			t.AddTrackers(f.pendingTrackers)
+		}
+		f.pendingTrackers = nil
+	}
 	if ready != nil {
 		ready()
 	}
@@ -1099,8 +1121,9 @@ func (f *Fetcher) seedRadio() float64 {
 }
 
 type fetcherData struct {
-	Progress  fetcher.Progress
-	SeedBytes int64
+	Supplement []byte `json:"supplement,omitempty"`
+	Progress   fetcher.Progress
+	SeedBytes  int64
 	// SeedTime is the time in seconds to seed after downloading is complete.
 	SeedTime int64
 }
@@ -1205,9 +1228,10 @@ func (fm *FetcherManager) Store(f fetcher.Fetcher) (data any, err error) {
 	_f.seedMu.Lock()
 	defer _f.seedMu.Unlock()
 	return &fetcherData{
-		Progress:  slices.Clone(_f.data.Progress),
-		SeedBytes: _f.data.SeedBytes,
-		SeedTime:  _f.data.SeedTime,
+		Supplement: _f.data.Supplement, // immutable, replaced only under seedMu
+		Progress:   slices.Clone(_f.data.Progress),
+		SeedBytes:  _f.data.SeedBytes,
+		SeedTime:   _f.data.SeedTime,
 	}, nil
 }
 
