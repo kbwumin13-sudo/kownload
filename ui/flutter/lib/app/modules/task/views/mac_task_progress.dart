@@ -54,6 +54,12 @@ class MacTaskTransfer {
     if (_blocked) return task.handoff!.label;
     if (task.diskImageStatusKey case final key?) return key.tr;
     if (completion case final verified?) return verified.labelFor(task.status);
+    if (_chinese &&
+        task.status == Status.running &&
+        task.protocol == Protocol.ed2k &&
+        task.progress.speed == 0) {
+      if (stats?.ed2k?.activityLabel case final label?) return label;
+    }
     return switch (task.status) {
       Status.done => 'downloaded'.tr,
       Status.pause => 'pause'.tr,

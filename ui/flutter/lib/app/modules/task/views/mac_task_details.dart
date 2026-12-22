@@ -169,6 +169,15 @@ class MacTaskProgressSummary extends StatelessWidget {
   List<String> _protocolDetails() {
     final stats = transfer.stats;
     if (stats == null) return const [];
+    if (transfer.task.protocol == Protocol.ed2k && stats.ed2k != null) {
+      final e = stats.ed2k!;
+      return [
+        '来源 ${e.totalPeers}',
+        '连接 ${e.activePeers}',
+        if (e.supplying != null) '供数 ${e.supplying}',
+        if (e.queued != null && e.queued! > 0) '排队 ${e.queued}'
+      ];
+    }
     if (transfer.task.protocol == Protocol.bt) {
       final bt = stats.bt;
       if (bt == null) return const [];

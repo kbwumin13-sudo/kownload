@@ -23,6 +23,7 @@ class TaskStats {
   final String? adaptivePhase;
   final int? adaptiveTarget;
   final BtTaskStats? bt;
+  final Ed2kTaskStats? ed2k;
   final MediaTaskStats? media;
   final TaskSegmentMap? segmentMap;
 
@@ -50,6 +51,7 @@ class TaskStats {
     this.adaptivePhase,
     this.adaptiveTarget,
     this.bt,
+    this.ed2k,
     this.media,
     this.segmentMap,
     this.netdiskPhase,
@@ -96,6 +98,10 @@ class TaskStats {
     }
     final adaptive = json['adaptive'];
     final tracker = json['trackerAnnounces'];
+    final ed2k = json['protocol'] == 'ed2k' ||
+        (json.containsKey('totalWanted') &&
+            json.containsKey('totalReceived') &&
+            json.containsKey('totalPeers'));
     final peerAttempts = json['peerAttempts'];
     final cooldown = _string(json['cooldownUntil']);
     final downloaded = _int(json['downloaded']);
@@ -124,11 +130,13 @@ class TaskStats {
       timings: timings,
       adaptivePhase: adaptive is Map ? _string(adaptive['phase']) : null,
       adaptiveTarget: adaptive is Map ? _int(adaptive['target']) : null,
-      bt: _int(json['totalPeers']) != null
+      ed2k: ed2k ? Ed2kTaskStats.fromWire(json) : null,
+      bt: !ed2k && _int(json['totalPeers']) != null
           ? BtTaskStats(
               metadataReady: json['metadataReady'] is bool
                   ? json['metadataReady'] as bool
                   : null,
+              extraDhtLookups: _int(json['extraDhtLookups']),
               recentPeers: _int(json['recentPeers']),
               lastPayloadSeconds: _int(json['lastPayloadSeconds']),
               redundantBytes: _int(json['redundantBytes']),
@@ -346,7 +354,67 @@ class MediaTaskStats {
   const MediaTaskStats({this.phase, this.downloaded, this.total, this.format});
 }
 
+class Ed2kTaskStats {
+  final String state;
+  final int totalPeers, activePeers, totalReceived, totalDone;
+  final int? serversReady,
+      serversKnown,
+      kadLive,
+      kadKnown,
+      kadSearches,
+      kadReplies,
+      serverSearches,
+      serverReplies,
+      serverSources,
+      kadSources,
+      linkSources,
+      dialing,
+      queued,
+      bestRank,
+      supplying;
+  final bool lowId;
+
+  Ed2kTaskStats.fromWire(Map m)
+      : state = TaskStats._string(m['state']) ?? '',
+        lowId = m['lowId'] == true,
+        totalPeers = TaskStats._int(m['totalPeers']) ?? 0,
+        activePeers = TaskStats._int(m['activePeers']) ?? 0,
+        totalReceived = TaskStats._int(m['totalReceived']) ?? 0,
+        totalDone = TaskStats._int(m['totalDone']) ?? 0,
+        serversReady = TaskStats._int(m['serversReady']),
+        serversKnown = TaskStats._int(m['serversKnown']),
+        kadLive = TaskStats._int(m['kadLive']),
+        kadKnown = TaskStats._int(m['kadKnown']),
+        kadSearches = TaskStats._int(m['kadSearches']),
+        kadReplies = TaskStats._int(m['kadReplies']),
+        serverSearches = TaskStats._int(m['serverSearches']),
+        serverReplies = TaskStats._int(m['serverReplies']),
+        serverSources = TaskStats._int(m['serverSources']),
+        kadSources = TaskStats._int(m['kadSources']),
+        linkSources = TaskStats._int(m['linkSources']),
+        dialing = TaskStats._int(m['dialing']),
+        queued = TaskStats._int(m['queued']),
+        bestRank = TaskStats._int(m['bestRank']),
+        supplying = TaskStats._int(m['supplying']);
+
+  String? get activityLabel {
+    if (state == 'VERIFYING') return '正在校验分块';
+    if (state == 'FINISHED' || state == 'PAUSED' || (supplying ?? 0) > 0)
+      return null;
+    if ((queued ?? 0) > 0 && queued == activePeers)
+      return (bestRank ?? 0) > 0 ? '对端排队 · 第 $bestRank 位' : '等待对端放行';
+    if (activePeers > 0) return '已连接，等待供数';
+    if ((dialing ?? 0) > 0) return '正在连接来源';
+    if (totalPeers > 0) return '已发现来源，等待重连';
+    if (serversReady == 0 && kadReplies == 0 && (kadSearches ?? 0) > 0)
+      return '等待 Kad 查询回复';
+    if (serversReady == 0 && kadLive == 0) return '正在连接服务器和 Kad';
+    return '正在查找文件来源';
+  }
+}
+
 class BtTaskStats {
+  final int? extraDhtLookups;
   final int? recentPeers,
       lastPayloadSeconds,
       redundantBytes,
@@ -391,6 +459,7 @@ class BtTaskStats {
   final BtPeerAttempts? peerAttempts;
 
   const BtTaskStats({
+    this.extraDhtLookups,
     this.retryingSource = false,
     this.recentPeers,
     this.lastPayloadSeconds,

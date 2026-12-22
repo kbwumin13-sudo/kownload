@@ -776,7 +776,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
   }
 
   void _syncPolling() {
-    if (_shouldPoll && widget.task.protocol != Protocol.ed2k) {
+    if (_shouldPoll) {
       timer ??= Timer.periodic(const Duration(seconds: 1), (_) => _load());
     } else {
       timer?.cancel();
@@ -789,7 +789,7 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
     if (_loading ||
         scope == null ||
         !scope.isCurrent ||
-        widget.task.protocol == Protocol.ed2k) {
+        (widget.task.protocol == Protocol.ed2k && !_shouldPoll)) {
       return;
     }
     final requested = widget.task;
@@ -910,9 +910,8 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                 if (hasFiles)
                   disclosure(
                       _MacTaskDetailSection.files, '文件 · ${files.length}'),
-                if (task.protocol != Protocol.ed2k)
-                  disclosure(_MacTaskDetailSection.network,
-                      task.protocol == Protocol.media ? '媒体详情' : '网络细节'),
+                disclosure(_MacTaskDetailSection.network,
+                    task.protocol == Protocol.media ? '媒体详情' : '网络细节'),
               ],
             ),
             MacTaskDetailsReveal(
@@ -999,6 +998,33 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
               ],
             ),
           );
+    if (s.ed2k case final e?) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        row('阶段',
+            e.activityLabel ?? (e.state == 'FINISHED' ? '已完成' : '正在接收数据')),
+        row('文件来源',
+            '已发现 ${e.totalPeers} · 连接中 ${e.dialing ?? 0} · 已连接 ${e.activePeers}'),
+        if (e.supplying != null) row('实际供数', '近 15 秒 ${e.supplying} 个节点'),
+        if (e.queued != null && e.queued! > 0)
+          row('对端排队', '${e.queued} 个节点 · 最前排位 ${e.bestRank ?? "未知"}'),
+        if (e.serversReady != null)
+          row('服务器',
+              '已登录 ${e.serversReady} / ${e.serversKnown ?? "未知"}${e.lowId ? " · Low ID，入站连接受限" : ""}'),
+        if (e.kadLive != null)
+          row('Kad',
+              '路由节点 ${e.kadLive} · 已知 ${e.kadKnown ?? "未知"} · 已发起 ${e.kadSearches ?? 0} 次搜源'),
+        if (e.kadReplies != null) row('Kad 回复', '本次会话收到 ${e.kadReplies} 次匹配回复'),
+        if (e.serverReplies != null)
+          row('服务响应',
+              '已收到 ${e.serverReplies} 次回复 · 已请求 ${e.serverSearches ?? 0} 次'),
+        if (e.linkSources != null)
+          row('来源途径',
+              '服务器 ${e.serverSources} · Kad ${e.kadSources} · 链接 ${e.linkSources}（可能重复）'),
+        row('数据量',
+            '已接收 ${Util.fmtByte(e.totalReceived)} · 完整块 ${Util.fmtByte(e.totalDone)}'),
+        if (e.totalPeers == 0) row('提示', '服务器在线也可能暂时没有文件来源，可保留任务等待，或核对链接和网络。'),
+      ]);
+    }
     if (s.bt case final bt?) {
       final phase = widget.task.status == Status.running
           ? switch (bt.metadataReady) {
@@ -1027,6 +1053,8 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                   '已连接 ${bt.activePeers}',
                 ].join('，')),
             row('做种节点', bt.connectedSeeders?.toString()),
+            if (bt.extraDhtLookups case final n? when n > 0)
+              row('DHT 补查', '$n 次'),
             if (bt.recentPeers case final n?) row('近 15 秒供数', '$n 个当前节点'),
             if (bt.lastPayloadSeconds case final n?)
               row('最近有效数据', n == 0 ? '刚刚' : '$n 秒前'),

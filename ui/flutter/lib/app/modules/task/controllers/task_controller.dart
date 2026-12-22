@@ -70,6 +70,7 @@ class MacTaskListController extends TaskListController {
             (t.protocol == null ||
                 t.protocol == Protocol.http ||
                 t.protocol == Protocol.bt ||
+                t.protocol == Protocol.ed2k ||
                 t.protocol == Protocol.netdisk))
         .take(8)
         .toList();
