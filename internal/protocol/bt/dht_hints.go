@@ -59,6 +59,14 @@ func (h *routingHints) remember(node krpc.NodeAddr) {
 	}
 	h.add(node.UDP().AddrPort(), time.Now().Unix())
 }
+func hintPrefix(ip netip.Addr) netip.Prefix {
+	bits := 48
+	if ip.Is4() {
+		bits = 24
+	}
+	return netip.PrefixFrom(ip, bits).Masked()
+}
+
 func (h *routingHints) add(a netip.AddrPort, seen int64) {
 	if !validHint(a) {
 		return
@@ -67,11 +75,28 @@ func (h *routingHints) add(a netip.AddrPort, seen int64) {
 	addr := a.String()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Enforce diversity before eviction. Filtering only during export
+	// lets one busy subnet flush the entire cache before it is filtered.
+	prefix := hintPrefix(a.Addr())
+	count, remove := 0, -1
 	for i, n := range h.nodes {
 		if n.Address == addr {
-			h.nodes = append(h.nodes[:i], h.nodes[i+1:]...)
+			if n.Seen >= seen {
+				return
+			}
+			remove = i
 			break
 		}
+		other, err := netip.ParseAddrPort(n.Address)
+		if err == nil && prefix.Contains(other.Addr()) {
+			count++
+			if count >= 2 {
+				remove = i
+			}
+		}
+	}
+	if remove >= 0 {
+		h.nodes = append(h.nodes[:remove], h.nodes[remove+1:]...)
 	}
 	if len(h.nodes) < hintCapacity {
 		h.nodes = append(h.nodes, dhtHint{})
@@ -94,11 +119,7 @@ func (h *routingHints) snapshot(now time.Time) hintSnapshot {
 		if e != nil || !validHint(a) {
 			continue
 		}
-		bits := 48
-		if a.Addr().Is4() {
-			bits = 24
-		}
-		prefix := netip.PrefixFrom(a.Addr(), bits).Masked()
+		prefix := hintPrefix(a.Addr())
 		if prefixes[prefix] >= 2 {
 			continue
 		}

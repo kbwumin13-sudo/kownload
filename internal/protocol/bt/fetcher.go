@@ -846,6 +846,11 @@ func (f *Fetcher) acquireLocked(ctx context.Context, req *base.Request) (t *torr
 			spec.InfoBytes, spec.PieceLayers = supplied.InfoBytes, supplied.PieceLayers
 			info, _ := supplied.UnmarshalInfo()
 			privateTorrent = info.Private != nil && *info.Private
+		} else if len(f.data.ResumeMetadata) != 0 && !resumeMetadata(f.data.ResumeMetadata, spec) {
+			// Corruption or a changed magnet must not prevent a fresh lookup.
+			f.seedMu.Lock()
+			f.data.ResumeMetadata = nil
+			f.seedMu.Unlock()
 		}
 	} else {
 		var reader io.Reader
@@ -1097,6 +1102,7 @@ func (f *Fetcher) awaitInfo(ctx context.Context, t *torrent.Torrent, turn *metad
 		_ = f.releaseTorrent()
 		return err
 	}
+	f.rememberMagnet(t)
 	if f.pendingTrackers != nil {
 		if info := t.Info(); info != nil && (info.Private == nil || !*info.Private) {
 			t.AddTrackers(f.pendingTrackers)
@@ -1128,9 +1134,10 @@ func (f *Fetcher) seedRadio() float64 {
 }
 
 type fetcherData struct {
-	Supplement []byte `json:"supplement,omitempty"`
-	Progress   fetcher.Progress
-	SeedBytes  int64
+	ResumeMetadata []byte `json:"resumeMetadata,omitempty"`
+	Supplement     []byte `json:"supplement,omitempty"`
+	Progress       fetcher.Progress
+	SeedBytes      int64
 	// SeedTime is the time in seconds to seed after downloading is complete.
 	SeedTime int64
 }
@@ -1234,10 +1241,11 @@ func (fm *FetcherManager) Store(f fetcher.Fetcher) (data any, err error) {
 	_f.seedMu.Lock()
 	defer _f.seedMu.Unlock()
 	return &fetcherData{
-		Supplement: _f.data.Supplement, // immutable, replaced only under seedMu
-		Progress:   slices.Clone(_f.data.Progress),
-		SeedBytes:  _f.data.SeedBytes,
-		SeedTime:   _f.data.SeedTime,
+		ResumeMetadata: _f.data.ResumeMetadata,
+		Supplement:     _f.data.Supplement, // immutable, replaced only under seedMu
+		Progress:       slices.Clone(_f.data.Progress),
+		SeedBytes:      _f.data.SeedBytes,
+		SeedTime:       _f.data.SeedTime,
 	}, nil
 }
 

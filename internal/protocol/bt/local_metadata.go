@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
@@ -90,4 +91,52 @@ func (f *Fetcher) SupplyMetadata(raw []byte) error {
 	f.data.Supplement = buffer.Bytes()
 	f.seedMu.Unlock()
 	return nil
+}
+
+// Checkpoints are rewritten during transfer. Bound the optional cache and
+// keep it separate from a user-provided supplement, which must fail closed.
+const maxResumeMetadata = 256 << 10
+
+func resumeMetadata(raw []byte, spec *torrent.TorrentSpec) bool {
+	if len(raw) == 0 || len(raw) > maxResumeMetadata {
+		return false
+	}
+	mi, err := checkedSupplement(raw, spec)
+	if err != nil {
+		return false
+	}
+	info, err := mi.UnmarshalInfo()
+	if err != nil || (info.Private != nil && *info.Private) {
+		return false
+	}
+	spec.InfoBytes, spec.PieceLayers = mi.InfoBytes, mi.PieceLayers
+	return true
+}
+
+// Called under opMu only after the original magnet's identity was checked.
+// Retain no extra URLs, peer list or per-session state from the metainfo.
+func (f *Fetcher) rememberMagnet(t *torrent.Torrent) {
+	if f.meta.Req == nil || !strings.HasPrefix(strings.ToLower(f.meta.Req.URL), "magnet:?") || len(f.data.Supplement) > 0 || len(f.data.ResumeMetadata) > 0 {
+		return
+	}
+	info := t.Info()
+	if info == nil || info.Private != nil && *info.Private || info.HasV2() && t.NumPieces() > maxResumeMetadata/32 {
+		return
+	}
+	mi := t.Metainfo()
+	if len(mi.InfoBytes) > maxResumeMetadata {
+		return
+	}
+	clean := metainfo.MetaInfo{InfoBytes: mi.InfoBytes, PieceLayers: mi.PieceLayers}
+	var buf bytes.Buffer
+	if clean.Write(&buf) != nil || buf.Len() > maxResumeMetadata {
+		return
+	}
+	spec, err := torrent.TorrentSpecFromMagnetUri(f.meta.Req.URL)
+	if err != nil || !resumeMetadata(buf.Bytes(), spec) {
+		return
+	}
+	f.seedMu.Lock()
+	f.data.ResumeMetadata = buf.Bytes()
+	f.seedMu.Unlock()
 }

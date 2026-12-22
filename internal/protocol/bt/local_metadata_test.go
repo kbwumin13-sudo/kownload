@@ -108,3 +108,60 @@ func TestSupplementRestoresOriginalMagnet(t *testing.T) {
 		t.Fatal("reopen lost identity")
 	}
 }
+
+func TestMagnetResumeMetadataWithoutPeers(t *testing.T) {
+	offlineClient(t)
+	info := metainfo.Info{Name: "resume.bin", Length: 100, PieceLength: 16384, Pieces: make([]byte, 20)}
+	raw, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mi := &metainfo.MetaInfo{InfoBytes: raw, Announce: "http://127.0.0.1:1/only-on-request"}
+	uri := mi.Magnet(nil, nil).String()
+	req := &base.Request{URL: uri}
+	opts := &base.Options{Path: t.TempDir()}
+	f := buildFetcher().(*Fetcher)
+	defer f.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.ResolveTask(ctx, req, opts) }()
+	waitUntil(t, "waiting magnet", func() bool { return SharedTorrents() == 1 })
+	f.opMu.Lock()
+	err = f.heldTorrent.SetInfoBytes(raw)
+	f.opMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	mgr := new(FetcherManager)
+	v, err := mgr.Store(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := v.(*fetcherData)
+	if len(saved.ResumeMetadata) == 0 || bytes.Contains(saved.ResumeMetadata, []byte("only-on-request")) || len(saved.Supplement) != 0 {
+		t.Fatal("cache missing or contains unrelated fields")
+	}
+	f.Close()
+	_, restore := mgr.Restore()
+	resumed := restore(f.Meta(), v).(*Fetcher)
+	resumed.Setup(f.ctl)
+	defer resumed.Close()
+	if err = resumed.PrepareContext(ctx, req, opts); err != nil {
+		t.Fatal(err)
+	}
+	if !resumed.torrentReady.Load() || resumed.torrent.Info().Name != "resume.bin" {
+		t.Fatal("lost metadata")
+	}
+	wrong := &torrent.TorrentSpec{}
+	if resumeMetadata(saved.ResumeMetadata, wrong) || len(wrong.InfoBytes) > 0 {
+		t.Fatal("unrelated identity accepted")
+	}
+	spec, _ := torrent.TorrentSpecFromMagnetUri(uri)
+	if resumeMetadata([]byte("bad"), spec) || resumeMetadata(make([]byte, maxResumeMetadata+1), spec) {
+		t.Fatal("bad cache accepted")
+	}
+}

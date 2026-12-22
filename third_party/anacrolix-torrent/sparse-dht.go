@@ -28,10 +28,29 @@ func (t *Torrent) needsDHTLookup() bool {
 		len(t.halfOpen) != 0 || t.peers.Len() != 0 || t.hasActiveWebseedRequests() {
 		return false
 	}
-	if t.haveInfo() {
-		return len(t.conns) == 0 && (t.idlePayload || !t.dataDownloadDisallowed.Bool())
-	}
 	now := time.Now()
+	if t.haveInfo() {
+		if !t.idlePayload && t.dataDownloadDisallowed.Bool() {
+			return false
+		}
+		if len(t.conns) == 0 {
+			return true
+		}
+		// An established socket need not cover the remaining selection.
+		// Preserve slow contributors and allow time for bitfields/unchokes.
+		if now.Sub(t.lastPayload) < 30*time.Second {
+			return false
+		}
+		for c := range t.conns {
+			if c.completedHandshake.IsZero() || now.Sub(c.completedHandshake) < 12*time.Second || !c.requestState.Requests.IsEmpty() {
+				return false
+			}
+			if c.peerHasWantedPieces() && (!c.peerChoking || now.Sub(c.completedHandshake) < 45*time.Second) {
+				return false
+			}
+		}
+		return true
+	}
 	if now.Sub(t.lastMetadataProgress) < 15*time.Second {
 		return false
 	}

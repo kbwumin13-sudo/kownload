@@ -95,3 +95,50 @@ func TestSparseDHTSilentConnection(t *testing.T) {
 		t.Fatal("queued magnet bypassed turn")
 	}
 }
+
+func TestSparseDHTMissingSelectedPieces(t *testing.T) {
+	tor, c := newNetworkBoundsTestConn(t, TestingConfig(t), true)
+	tor.downloadPiecesLocked(0, tor.numPieces())
+	until := time.Now().Add(3 * time.Second)
+	for !tor.needData() && time.Now().Before(until) {
+		tor.cl.unlock()
+		time.Sleep(5 * time.Millisecond)
+		tor.cl.lock()
+	}
+	if !tor.needData() {
+		t.Fatal("fixture not ready")
+	}
+	tor.conns[c] = struct{}{}
+	defer delete(tor.conns, c)
+	c.completedHandshake = time.Now()
+	if tor.needsDHTLookup() {
+		t.Fatal("did not wait for bitfield")
+	}
+	c.completedHandshake = time.Now().Add(-time.Minute)
+	if !tor.needsDHTLookup() {
+		t.Fatal("peer with no wanted pieces suppressed lookup")
+	}
+	c.peerSentHaveAll = true
+	c.peerChoking = false
+	if tor.needsDHTLookup() {
+		t.Fatal("healthy peer triggered lookup")
+	}
+	c.peerChoking = true
+	if !tor.needsDHTLookup() {
+		t.Fatal("indefinite choke prevented lookup")
+	}
+	tor.lastPayload = time.Now()
+	if tor.needsDHTLookup() {
+		t.Fatal("active payload triggered lookup")
+	}
+	tor.lastPayload = time.Time{}
+	c.requestState.Requests.Add(0)
+	if tor.needsDHTLookup() {
+		t.Fatal("inflight data triggered lookup")
+	}
+	c.requestState.Requests.CheckedRemove(0)
+	tor.disallowDataDownloadLocked()
+	if tor.needsDHTLookup() {
+		t.Fatal("paused torrent triggered lookup")
+	}
+}

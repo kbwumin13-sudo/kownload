@@ -72,3 +72,17 @@ func TestBTStoredHintsStillUseFreshDNS(t *testing.T) {
 		}
 	}
 }
+
+func TestBTBurstFromOneSubnetCannotEvictOtherResponders(t *testing.T) {
+	h := new(routingHints)
+	now := time.Now()
+	for i := byte(1); i <= 40; i++ {
+		h.add(netip.AddrPortFrom(netip.AddrFrom4([4]byte{11, i, 1, 1}), 6881), now.Unix())
+	}
+	for i := byte(1); i <= 70; i++ {
+		h.add(netip.AddrPortFrom(netip.AddrFrom4([4]byte{11, 99, 2, i}), 6881), now.Unix())
+	}
+	if n := len(h.snapshot(now).Nodes); n != 42 {
+		t.Fatalf("lost independent responders; retained %d", n)
+	}
+}
