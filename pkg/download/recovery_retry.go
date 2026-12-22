@@ -102,7 +102,7 @@ func recoveryReceipt(state RecoveryTaskState, request RecoveryRetryRequest, outc
 	return state
 }
 
-func recoveryTaskState(task Task, record recoveryRecord) RecoveryTaskState {
+func recoveryTaskState(task *Task, record recoveryRecord) RecoveryTaskState {
 	allowed := task.Status == base.DownloadStatusError && !task.handoffHeld() && !task.creationHeld()
 	cooldown := record.Version == recoverySharedVersion && checkSharedRecoveryUntil(record, time.Now()) != nil
 	if cooldown {
@@ -176,7 +176,7 @@ func (d *Downloader) QueryRecoveryForDataset(dataset, id string) (RecoveryTaskSt
 			result.Reason = "not_managed"
 			return nil
 		}
-		task, record, err := readRecovery(reader, id)
+		owned, record, err := readRecovery(reader, id)
 		if err != nil {
 			if errors.Is(err, transfer.ErrRecoveryHeld) {
 				return nil
@@ -186,7 +186,7 @@ func (d *Downloader) QueryRecoveryForDataset(dataset, id string) (RecoveryTaskSt
 		if record.SourceRevision > 9007199254740991 || record.Generation > 9007199254740991 {
 			return nil
 		}
-		result = recoveryTaskState(task, record)
+		result = recoveryTaskState(owned, record)
 		return nil
 	})
 	if err != nil {
@@ -377,7 +377,7 @@ func (d *Downloader) RetryRecoveryForDataset(ctx context.Context, dataset, id st
 		task.dataLock.RLock()
 		snapshot := Task{ID: task.ID, Status: task.Status}
 		task.dataLock.RUnlock()
-		state = recoveryTaskState(snapshot, record)
+		state = recoveryTaskState(&snapshot, record)
 		return nil
 	}()
 	if err != nil {
@@ -464,7 +464,7 @@ func (o *taskRecoveryOwner) commitExplicitRetry(ctx context.Context, dataset str
 			return transfer.ErrRecoveryHeld
 		}
 		if task.CreationOperation != nil {
-			if err := checkCreationAssociationFrom(tx, &task); err != nil {
+			if err := checkCreationAssociationFrom(tx, task); err != nil {
 				return transfer.ErrRecoveryHeld
 			}
 		}
@@ -497,7 +497,7 @@ func (o *taskRecoveryOwner) commitExplicitRetry(ctx context.Context, dataset str
 		if !record.valid(task.ID) {
 			return transfer.ErrRecoveryHeld
 		}
-		if err := tx.Put(bucketTask, task.ID, &task); err != nil {
+		if err := tx.Put(bucketTask, task.ID, task); err != nil {
 			return err
 		}
 		if err := tx.Put(bucketTaskRecovery, task.ID, &record); err != nil {

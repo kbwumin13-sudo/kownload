@@ -222,18 +222,18 @@ type taskRecoveryOwner struct {
 	sharedCheckpoint                func(context.Context, transfer.RecoveryToken) error // mu; Core drains pending Store before the lock-free owned capture
 	parentRun                       *parentRecoveryRun
 	parentContext                   *transfer.ProtocolExecutionContext
-	sharedAdmission                 sharedWaveAdmission                                 // mu; bound once to the owning Core lifecycle
+	sharedAdmission                 sharedWaveAdmission // mu; bound once to the owning Core lifecycle
 }
 
 type recoveryReader interface {
 	Get(string, string, any) (bool, error)
 }
 
-func readRecovery(tx recoveryReader, id string) (Task, recoveryRecord, error) {
-	var task Task
+func readRecovery(tx recoveryReader, id string) (*Task, recoveryRecord, error) {
+	task := new(Task)
 	var record recoveryRecord
 	var required recoveryRequirement
-	t, e := tx.Get(bucketTask, id, &task)
+	t, e := tx.Get(bucketTask, id, task)
 	if e != nil {
 		return task, record, transfer.ErrRecoveryUnavailable
 	}
@@ -248,10 +248,10 @@ func readRecovery(tx recoveryReader, id string) (Task, recoveryRecord, error) {
 	if !t || !r || !q || task.Meta == nil || task.Meta.Req == nil || !recoveryProtocolCompatible(task.Protocol, record.Version) || task.Recovery == nil || !supportedRecoveryVersion(task.Recovery.Version) || task.Recovery.Version != record.Version || required.Version != record.Version || !record.valid(id) {
 		return task, record, transfer.ErrRecoveryHeld
 	}
-	if validateRecoveryTriplet(&task, record, required) != nil {
+	if validateRecoveryTriplet(task, record, required) != nil {
 		return task, record, transfer.ErrRecoveryHeld
 	}
-	hash, e := recoveryTaskSourceHash(&task, record.ExecutionDefaultsHash)
+	hash, e := recoveryTaskSourceHash(task, record.ExecutionDefaultsHash)
 	if e != nil || hash != record.SourceHash {
 		return task, record, transfer.ErrRecoveryHeld
 	}
@@ -419,7 +419,7 @@ func (o *taskRecoveryOwner) begin(generation uint64, cleanCheckpoint string, con
 		if e != nil {
 			return e
 		}
-		if e = guardCompletionTransport(tx, &task); e != nil {
+		if e = guardCompletionTransport(tx, task); e != nil {
 			return e
 		}
 		if r.Episode != o.record.Episode || r.Generation != o.record.Generation || r.SourceRevision != o.record.SourceRevision || generation <= r.Generation {
@@ -569,7 +569,7 @@ func (o *taskRecoveryOwner) RetryRecovery(ctx context.Context, token transfer.Re
 		if e != nil {
 			return e
 		}
-		if e = guardCompletionTransport(tx, &task); e != nil {
+		if e = guardCompletionTransport(tx, task); e != nil {
 			return e
 		}
 		if r.Episode != token.Episode || r.Generation != token.Generation || r.SourceRevision != token.SourceRevision || r.NextAction != seen {

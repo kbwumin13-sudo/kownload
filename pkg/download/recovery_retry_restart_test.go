@@ -117,7 +117,7 @@ func TestExplicitRecoveryRetryBoltCrashBoundaries(t *testing.T) {
 			if err != nil || string(file) != "already downloaded prefix" {
 				t.Fatal("output changed", err)
 			}
-			owner, err := newTaskRecoveryOwner(store, &task)
+			owner, err := newTaskRecoveryOwner(store, task)
 			if err != nil || owner.retryAuthorization.Load() != nil {
 				t.Fatal("reopen reconstructed authority", err)
 			}

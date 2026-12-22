@@ -32,7 +32,7 @@ func (o *taskRecoveryOwner) beginVerificationRun(ctx context.Context, dataset st
 		if err != nil {
 			return err
 		}
-		if err = checkVerifiedAssociation(tx, &task, completion); err != nil {
+		if err = checkVerifiedAssociation(tx, task, completion); err != nil {
 			return err
 		}
 		if completion.Phase == transfer.CompletionPrepared || completion.Phase == transfer.CompletionCommitted || generation <= record.Generation {

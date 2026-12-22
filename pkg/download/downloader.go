@@ -481,14 +481,9 @@ func (d *Downloader) cleanupNonExistingTasks() {
 		if task.Meta == nil || task.Meta.Res == nil {
 			continue
 		}
-		// Frozen staged outputs have no final name until publication. Missing
-		// finals cannot justify deleting an unfinished durable Task at startup.
-		if task.PathFreeze != nil && task.getStatus() != base.DownloadStatusDone {
-			continue
-		}
-		// Media has no final file until muxing completes; its resumable fragments
-		// must not be mistaken for a deleted finished download.
-		if (task.Protocol == "media" || task.Protocol == "netdisk") && task.getStatus() != base.DownloadStatusDone {
+		// Staged and external writers may have a checkpoint before the
+		// final path exists. Never infer deletion from that state.
+		if task.ownsStagedOutput() && task.getStatus() != base.DownloadStatusDone {
 			continue
 		}
 
@@ -3247,9 +3242,9 @@ func (d *Downloader) doPauseChecked(task *Task, check func() error) (err error) 
 		}
 		return pauseErr
 	}
-	// Media continuation must not race a still-running child. Shutdown must
+	// Continuation must not race a still-running external writer. Shutdown must
 	// persist every paused fetcher before closing its storage.
-	if (task.Protocol == "media" || task.Protocol == "netdisk" || task.PathFreeze != nil) || d.closed.Load() {
+	if task.ownsStagedOutput() || d.closed.Load() {
 		return handler()
 	}
 	go func() {

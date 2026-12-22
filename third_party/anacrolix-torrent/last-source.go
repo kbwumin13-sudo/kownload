@@ -71,11 +71,11 @@ const (
 	retryCooldown       = 30 * time.Second
 )
 
-// Only a sufficiently fast source with several unanswered requests can use
+// Only a sufficiently fast source with multiple unanswered requests can use
 // the shorter silence window. Measure before the gap, not across the outage.
 func (c *PeerConn) quietWindow() time.Duration {
 	if !c.completedHandshake.IsZero() && c.requestState.Requests != nil &&
-		c.requestState.Requests.GetCardinality() >= 4 {
+		c.requestState.Requests.GetCardinality() >= 2 {
 		useful := c._stats.BytesReadUsefulData.Int64()
 		elapsed := c.lastPayload.Sub(c.completedHandshake)
 		if useful >= 512<<10 && elapsed > 0 && float64(useful)/elapsed.Seconds() >= 128<<10 {
@@ -121,7 +121,14 @@ func (c *PeerConn) watchQuietSource() {
 		if c.lastRequestUpdate.After(latest) {
 			latest = c.lastRequestUpdate
 		}
-		c.quietTimer.Reset(max(5*time.Second, c.quietWindow()-now.Sub(latest)))
+		// The first check is armed on the first block. A later block may
+		// move the deadline by just one RTT. Wait that remainder exactly.
+		// Poll only if another safety guard still prevents a reconnect.
+		remaining := c.quietWindow() - now.Sub(latest)
+		if remaining <= 0 {
+			remaining = 5 * time.Second
+		}
+		c.quietTimer.Reset(remaining)
 	}
 	c.quietTimer = time.AfterFunc(fastSourceInterval, check)
 }

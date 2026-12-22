@@ -94,6 +94,12 @@ type Task struct {
 	verifiedSuccess atomic.Pointer[verifiedSuccessPermit]
 }
 
+// A separate writer can hold an unfinished file after the status changes.
+// Joining it before returning from Pause also makes the checkpoint durable.
+func (t *Task) ownsStagedOutput() bool {
+	return t.PathFreeze != nil || t.QB != nil || t.Protocol == "netdisk" || t.Protocol == "media"
+}
+
 func NewTask() *Task {
 	id, err := gonanoid.New()
 	if err != nil {

@@ -164,9 +164,16 @@ func TestFastSourceQuietWindow(t *testing.T) {
 		t.Fatal("fast single source was not eligible")
 	}
 	c.requestState.Requests.CheckedRemove(3)
+	c.requestState.Requests.CheckedRemove(2)
+	if !c.quietSourceStalled(now) {
+		t.Fatal("partial drain hid a fast, silent peer")
+	}
+	c.requestState.Requests.CheckedRemove(1)
 	if c.quietSourceStalled(now) {
 		t.Fatal("too few outstanding requests")
 	}
+	c.requestState.Requests.Add(1)
+	c.requestState.Requests.Add(2)
 	c.requestState.Requests.Add(3)
 	c.lastMessageReceived = now.Add(-time.Second)
 	if c.quietSourceStalled(now) {

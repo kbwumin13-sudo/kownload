@@ -179,7 +179,7 @@ func TestExplicitRecoveryRetryCleanupKeepsLaterEpisodeAuthority(t *testing.T) {
 	if err != nil || !fresh {
 		t.Fatal(err)
 	}
-	oldState := recoveryTaskState(Task{ID: task.ID, Status: task.Status}, first)
+	oldState := recoveryTaskState(&Task{ID: task.ID, Status: task.Status}, first)
 	secondRequest := RecoveryRetryRequest{1, "next-explicit-user-action", first.Episode, first.SourceRevision, "retry"}
 	second, fresh, err := owner.commitExplicitRetry(context.Background(), dataset, secondRequest, 1)
 	if err != nil || !fresh {
@@ -189,7 +189,7 @@ func TestExplicitRecoveryRetryCleanupKeepsLaterEpisodeAuthority(t *testing.T) {
 	if authority := owner.retryAuthorization.Load(); authority == nil || authority.Episode != second.Episode {
 		t.Fatal("old cleanup revoked later explicit action")
 	}
-	invalidateExplicitRetry(task, 1, recoveryTaskState(Task{ID: task.ID, Status: task.Status}, second))
+	invalidateExplicitRetry(task, 1, recoveryTaskState(&Task{ID: task.ID, Status: task.Status}, second))
 	if owner.retryAuthorization.Load() != nil {
 		t.Fatal("matching cancelled preparation retained authority")
 	}
