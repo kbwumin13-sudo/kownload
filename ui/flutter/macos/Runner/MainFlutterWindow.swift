@@ -1168,9 +1168,8 @@ private struct PublishedItem {
     if tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return }
     tags.append(tag)
     var destination = current.url
-    var changes = URLResourceValues()
-    changes.tagNames = tags
-    try destination.setResourceValues(changes)
+    // URLResourceValues.tagNames is writable only on macOS 26+.
+    try (destination as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
     destination.removeAllCachedResourceValues()
     guard try destination.resourceValues(forKeys: [.tagNamesKey]).tagNames?.contains(tag) == true else {
       throw CocoaError(.fileWriteUnknown)
