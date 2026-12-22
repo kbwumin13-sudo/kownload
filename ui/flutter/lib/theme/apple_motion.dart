@@ -428,8 +428,9 @@ class _AppleSegmentedControlState<T> extends State<AppleSegmentedControl<T>>
     if (!changed &&
         _measured &&
         !(reduced &&
-            (_leftController.isAnimating || _widthController.isAnimating)))
+            (_leftController.isAnimating || _widthController.isAnimating))) {
       return;
+    }
 
     final prevMeasured = _measured;
     _targetRect = next;

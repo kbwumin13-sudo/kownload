@@ -567,7 +567,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
       item.target = self
       item.action = isBack ? #selector(returnToPanel) : #selector(newTask)
       if isBack {
-        let button = NSButton(title: "轻面板", image: item.image!, target: self, action: #selector(returnToPanel))
+        let button = NSButton(title: "轻面板", image: item.image ?? NSImage(), target: self, action: #selector(returnToPanel))
         button.bezelStyle = .texturedRounded
         button.imagePosition = .imageLeading
         button.sizeToFit()
@@ -588,7 +588,7 @@ class MainFlutterWindow: NSWindow, NSToolbarDelegate {
     case ManagementToolbar.inspector:
       let item = NSToolbarItem(itemIdentifier: id)
       item.label = "检查器"
-      item.toolTip = "显示／隐藏检查器 (⌘I)"
+      item.toolTip = "显示／隐藏检查器 (⌥⌘I)"
       item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: item.label)
       item.target = self
       item.action = #selector(toggleInspector)

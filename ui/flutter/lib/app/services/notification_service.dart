@@ -124,7 +124,9 @@ class NotificationService extends GetxService {
         _closed ||
         response.actionId != 'reveal' &&
             response.notificationResponseType !=
-                NotificationResponseType.selectedNotification) return;
+                NotificationResponseType.selectedNotification) {
+      return;
+    }
     final target = _revealTargets[response.payload];
     final task = _currentTasks[target?.$1];
     if (task != null &&
@@ -357,8 +359,9 @@ class NotificationService extends GetxService {
     var speed = 0, received = 0, total = 0;
     bool live = false, known = true;
     for (final task in tasks) {
-      if (task.status != Status.running || task.handoff?.blocked == true)
+      if (task.status != Status.running || task.handoff?.blocked == true) {
         continue;
+      }
       live = true;
       speed += task.progress.speed;
       final length = task.meta.res?.size ?? 0;
@@ -375,7 +378,9 @@ class NotificationService extends GetxService {
   }
 
   Future<void> _completed(Task task, {bool verified = false}) async {
-    final size = task.meta.res?.size ?? task.progress.downloaded;
+    final size = (task.meta.res?.size ?? 0) > 0
+        ? task.meta.res!.size
+        : task.progress.downloaded;
     final body = Util.isMacos()
         ? [
             task.name,
@@ -385,9 +390,11 @@ class NotificationService extends GetxService {
         : task.name;
     String? key;
     if (Util.isMacos()) {
-      key = 'download-$_notificationId';
-      if (_revealTargets.length >= _maximumPermissions)
+      key =
+          'download-${DateTime.now().microsecondsSinceEpoch}-$_notificationId';
+      if (_revealTargets.length >= _maximumPermissions) {
         _revealTargets.remove(_revealTargets.keys.first);
+      }
       _revealTargets[key] = (task.id, task.createdAt);
     }
     await _showNotification(
@@ -439,8 +446,9 @@ class NotificationService extends GetxService {
       for (final key in changed) {
         final group = groups[key]!;
         if (group.settled && _notifiedGroups.add(key)) {
-          if (_notifiedGroups.length > _maximumPermissions)
+          if (_notifiedGroups.length > _maximumPermissions) {
             _notifiedGroups.remove(_notifiedGroups.first);
+          }
           _showNotification(title: group.title, body: group.summary);
         }
       }
@@ -464,6 +472,9 @@ class NotificationService extends GetxService {
         unawaited(_ensureStream(source));
       }
     } catch (_) {
+      if (!_closed && identical(source, api.activeApiSnapshot)) {
+        unawaited(MacPanel.publishStatus(const {'live': false}));
+      }
       // Existing polling failure behavior: no notification inferred.
     } finally {
       _polling = false;

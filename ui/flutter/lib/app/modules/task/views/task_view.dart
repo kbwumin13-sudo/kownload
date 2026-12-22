@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'bt_metadata_button.dart';
+import 'http_task_retry_button.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -937,6 +938,45 @@ class _MacTaskDetailsPanelState extends State<_MacTaskDetailsPanel> {
                   ),
                 ),
                 const SizedBox(width: 8),
+                if (task.handoff?.blocked != true &&
+                    (task.status == Status.running ||
+                        task.status == Status.pause ||
+                        (task.status == Status.done &&
+                            (widget.completion
+                                    ?.isConfirmedDoneFor(task.status) ??
+                                true))))
+                  MacButton(
+                      pill: true,
+                      height: 27,
+                      icon: task.status == Status.done
+                          ? CupertinoIcons.folder
+                          : task.status == Status.running
+                              ? CupertinoIcons.pause_fill
+                              : CupertinoIcons.play_fill,
+                      onPressed: () async {
+                        if (task.status == Status.done) {
+                          await task.explorer();
+                          return;
+                        }
+                        final list = Get.find<MacTaskListController>();
+                        try {
+                          if (task.status == Status.running) {
+                            await pauseTask(task.id);
+                            if (context.mounted) macHud(context, '已暂停');
+                          } else if (!list.recovery.blocksWrite(task) &&
+                              !hasUnconfirmedHttpRetry(task)) {
+                            await continueTask(task.id);
+                          }
+                          await list.getTasksState();
+                        } catch (e) {
+                          showErrorMessage(e);
+                        }
+                      },
+                      child: Text(task.status == Status.done
+                          ? '显示'
+                          : task.status == Status.running
+                              ? '暂停'
+                              : '继续')),
                 Tooltip(
                   message: '收起任务详情',
                   child: ApplePressable(

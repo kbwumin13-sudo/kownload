@@ -141,12 +141,15 @@ void main() {
     // displays the raw diagnostic, which may contain request credentials.
     await spin(t, () => failureLabel.evaluate().isNotEmpty);
     expect(find.textContaining(rawFailure), findsNothing);
+    await t.tap(find.text('批次 ⌄'));
     await spin(t, () {
       final refresh = find.byKey(const ValueKey('task-batch-refresh'));
       return refresh.evaluate().isNotEmpty &&
           t.widget<IconButton>(refresh).onPressed != null &&
           f.inFlight == 0;
     });
+    await t.tapAt(const Offset(30, 600));
+    await t.pumpAndSettle();
     expect(find.byType(HttpTaskRetryButton), findsOneWidget);
     expect(find.byTooltip('重试'), findsOneWidget);
     page.value = const CreateView();

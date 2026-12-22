@@ -413,6 +413,7 @@ void main() {
     await tester.tap(find.text('确认下载'));
     await tester.pumpAndSettle();
     expect(find.textContaining('登录已失效'), findsOneWidget);
+    expect(find.text('登录过期 · 同步浏览器'), findsOneWidget);
     expect(find.text('重新同步登录'), findsOneWidget);
     expect(transport.at('/tasks/batch'), isEmpty);
     expect(transport.result, isNull);
@@ -808,6 +809,7 @@ void main() {
       });
     };
     await mountNetdisk(tester, transport, input: const NetdiskInput(share));
+    expect(find.text('需要提取码'), findsOneWidget);
     expect(
         find.byKey(const ValueKey('netdisk-passcode-input')), findsOneWidget);
     await tester.enterText(
@@ -816,5 +818,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('报告.pdf'), findsOneWidget);
     expect(find.byKey(const ValueKey('netdisk-passcode-input')), findsNothing);
+    expect(find.text('已连接'),findsOneWidget);
   });
 }

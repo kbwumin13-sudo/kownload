@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:gopeed/api/model/task_stats.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gopeed/api/model/task.dart';
 import 'package:gopeed/macos/mac_appearance.dart';
@@ -6,6 +8,39 @@ import 'package:gopeed/macos/mac_widgets.dart';
 import 'package:gopeed/app/modules/task/views/mac_task_segment_bar.dart';
 
 void main() {
+  testWidgets('first hover maps the precise byte interval and exits cleanly',
+      (t) async {
+    final map = TaskSegmentMap.fromJson({
+      'length': 100,
+      'segments': [
+        {'start': 0, 'end': 40, 'downloaded': 22},
+        {'start': 50, 'end': 100, 'downloaded': 25}
+      ]
+    })!;
+    await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Center(
+                child: SizedBox(
+                    width: 400,
+                    child: MacTaskSegmentBar(
+                        fill: Colors.blue,
+                        status: Status.pause,
+                        animates: false,
+                        segmentMap: map))))));
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    final rect = t.getRect(find.byType(MacTaskSegmentBar));
+    await mouse.moveTo(rect.centerLeft + const Offset(245, 0));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
+    expect(find.textContaining('分段 2 · 50–99 B'), findsOneWidget);
+    await mouse.moveTo(Offset.zero);
+    await t.pumpAndSettle();
+    expect(find.textContaining('分段 2 · 50–99 B'), findsNothing);
+    await mouse.removePointer();
+  });
+
   testWidgets('release at 949ms cancels and a fresh hold commits once',
       (t) async {
     int calls = 0;

@@ -45,7 +45,8 @@ class MacTaskProgressSummary extends StatelessWidget {
     final bt = transfer.stats?.bt;
     final torrentPieces = transfer.task.protocol == Protocol.bt;
     final done = transfer.task.status == Status.done &&
-        transfer.task.handoff?.blocked != true;
+        transfer.task.handoff?.blocked != true &&
+        (transfer.completion?.isConfirmedDoneFor(transfer.task.status) ?? true);
     final verified = torrentPieces &&
             transfer.canShowSegments &&
             (bt?.totalPieces ?? 0) > 0 &&
@@ -82,6 +83,8 @@ class MacTaskProgressSummary extends StatelessWidget {
               for (final label in [
                 if (protocol != null) protocol,
                 status,
+                if (torrentPieces && segments == null && map != null && !done)
+                  '比例估算',
                 ...secondary
               ])
                 Padding(
@@ -120,8 +123,13 @@ class MacTaskProgressSummary extends StatelessWidget {
         LayoutBuilder(builder: (context, constraints) {
           const columns = 4;
           const spacing = 14.0;
-          final columnWidth =
-              (constraints.maxWidth - spacing * (columns - 1)) / columns;
+          final chart = history.length >= 2 && constraints.maxWidth >= 680;
+          final columnWidth = math.max(
+              0.0,
+              (constraints.maxWidth -
+                      spacing * (columns - 1) -
+                      (chart ? 88 + spacing : 0)) /
+                  columns);
           return Row(
             spacing: spacing,
             children: [
@@ -152,13 +160,10 @@ class MacTaskProgressSummary extends StatelessWidget {
                     ],
                   ),
                 ),
+              if (chart) _SpeedChart(history, transfer.canAnimateSegments),
             ],
           );
         }),
-        if (history.length >= 2)
-          Align(
-              alignment: Alignment.centerRight,
-              child: _SpeedChart(history, transfer.canAnimateSegments)),
       ],
     );
   }
@@ -499,7 +504,7 @@ class _SpeedChartState extends State<_SpeedChart>
   Widget build(BuildContext context) {
     if (widget.running &&
         !AppleMotion.reduced(context) &&
-        TickerMode.of(context)) {
+        TickerMode.valuesOf(context).enabled) {
       if (!pulse.isAnimating) pulse.repeat();
     } else {
       pulse.stop();

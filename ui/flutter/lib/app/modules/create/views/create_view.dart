@@ -51,6 +51,7 @@ import '../../task/controllers/task_recovery_feedback.dart';
 import '../../task/views/task_batch_groups.dart';
 import '../../task/views/http_completion_status.dart';
 import '../../task/views/mac_task_progress.dart';
+import '../../task/views/task_view.dart' show TaskEnhance;
 import '../../../routes/app_pages.dart';
 import '../../../services/batch_preview.dart';
 import '../../../views/compact_checkbox.dart';
@@ -1002,7 +1003,9 @@ class CreateViewState extends State<CreateView> {
     if (link == null) return;
     MacPanel.droppedLink.value = null;
     if (!mounted || ModalRoute.of(context)?.isCurrent == false || controller.isConfirming.value ||
-        _manualBatch != null || _netdiskOpen.value || _panelRequest != null) return;
+        _manualBatch != null || _netdiskOpen.value || _panelRequest != null) {
+      return;
+    }
     MacPanel.cancelAutoHide();
     _clearCapturedHeadersFor(link);
     _originalRequest = null;
@@ -2484,6 +2487,8 @@ class CreateViewState extends State<CreateView> {
                       controller.fileDataUri.isNotEmpty ||
                       _netdiskRequest.value != null ||
                       Get.find<AppController>().pendingUpdateTask.value != null;
+                  final totalSpeed = allTasks.where((t)=>t.status==Status.running && t.handoff?.blocked!=true)
+                      .fold<int>(0,(sum,t)=>sum+t.progress.speed);
                   final draft = input.text.trim();
                   final shares = parseNetdiskInputs(draft);
                   final mode = detectBeacon(draft, running:runningCount>0,
@@ -2516,8 +2521,8 @@ class CreateViewState extends State<CreateView> {
                       MacPanel.resize(expanded
                           ? 700
                           : inputHeight +
-                              72 + (recognized ? 74 : 0) +
-                              (tasks.isEmpty ? 68 : tasks.length * 60) +
+                              108 + (recognized ? 74 : 0) +
+                              math.max(112, tasks.length * 64) +
                               (error == null ? 0 : 48) +
                               (magnetMessage == null ? 0 : 46) +
                               (manualVisible ? 72 : 0));
@@ -2587,7 +2592,7 @@ class CreateViewState extends State<CreateView> {
                                         ListenableBuilder(listenable: Listenable.merge([MacPanel.onScreen,MacPanel.presentation,MacPanel.accepted]),
                                           builder: (_,__)=>PixelBeacon(
                                             visible: MacPanel.onScreen.value && MacPanel.presentation.value=='panel' && !_netdiskOpen.value,
-                                            speedFactor: .75 + math.min(1.1, allTasks.where((t)=>t.status==Status.running).fold<int>(0,(sum,t)=>sum+t.progress.speed)/(26*1024*1024)),
+                                            speedFactor: .75 + math.min(1.1, totalSpeed/(26*1024*1024)),
                                             mode: MacPanel.accepted.value && !hasInput ? BeaconMode.done : mode,
                                           )),
                                         const SizedBox(width: 12),
@@ -2640,7 +2645,7 @@ class CreateViewState extends State<CreateView> {
                                                           InputDecoration(
                                                         hintText: dragActive
                                                             ? '松开以添加种子或文件…'
-                                                            : '粘贴下载链接…',
+                                                            : '粘贴链接、磁力，或拖入种子…',
                                                         hintStyle: TextStyle(
                                                             fontFamily:
                                                                 '.AppleSystemUIFont',
@@ -2690,6 +2695,14 @@ class CreateViewState extends State<CreateView> {
                                                             value);
                                                       },
                                                     )))),
+                                        if(recognized)
+                                          Container(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),
+                                            decoration:BoxDecoration(borderRadius:BorderRadius.circular(6),
+                                              color:(mode==BeaconMode.netdisk?c.success:c.accent).withValues(alpha:.12)),
+                                            child: Text(switch(mode){
+                                              BeaconMode.bt=>'BT',BeaconMode.media=>'媒体',BeaconMode.netdisk=>'网盘',_=>'HTTP'},
+                                              style:TextStyle(color:mode==BeaconMode.netdisk?c.success:c.accent,
+                                                fontSize:11,fontWeight:FontWeight.w600))),
                                         if (input.text.isNotEmpty) ...[
                                           const SizedBox(width: 6),
                                           _panelIcon(
@@ -2702,33 +2715,7 @@ class CreateViewState extends State<CreateView> {
                                           }),
                                         ],
                                         const SizedBox(width: 6),
-                                        if (hasInput)
-                                          Tooltip(
-                                              message: '开始下载',
-                                              child: MacButton(
-                                                  primary: true,
-                                                  pill: true,
-                                                  height: 28,
-                                                  onPressed: !controller
-                                                          .isConfirming.value
-                                                      ? () {
-                                                          MacPanel.haptic(
-                                                              'generic');
-                                                          _doConfirm();
-                                                        }
-                                                      : null,
-                                                  child: controller
-                                                          .isConfirming.value
-                                                      ? const CupertinoActivityIndicator(
-                                                          radius: 7)
-                                                      : Text(
-                                                          _isManualTextBatch(
-                                                                  input.text)
-                                                              ? '预览'
-                                                              : '下载',
-                                                          style: const TextStyle(
-                                                              fontSize: 12))))
-                                        else
+                                        if (!hasInput)
                                           _panelTextAction(c, '粘贴',
                                               tooltip: '粘贴',
                                               onPressed: () async {
@@ -2743,6 +2730,8 @@ class CreateViewState extends State<CreateView> {
                                             _inputFocus.requestFocus();
                                           }),
                                         const SizedBox(width: 2),
+                                        if(!hasInput) _panelIcon(c,CupertinoIcons.folder,'选择种子文件',_choosePanelTorrents),
+                                        _panelIcon(c,CupertinoIcons.macwindow,'设置与全部下载',()=>MacPanel.showSettings(section:'tasks')),
                                         _panelOverflowMenu(c),
                                       ]))),
                             if (!expanded) ...[
@@ -2781,13 +2770,13 @@ class CreateViewState extends State<CreateView> {
                                   indent: 20,
                                   endIndent: 20),
                               SizedBox(
-                                  height: 36,
+                                  height: 48,
                                   child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 20),
                                       child: Row(children: [
                                         AppleSegmentedControl<bool>(
-                                          height: 24,
+                                          height: 26,
                                           compact: true,
                                           radius: 999,
                                           itemPadding:
@@ -2805,7 +2794,7 @@ class CreateViewState extends State<CreateView> {
                                             AppleSegmentItem<bool>(
                                               value: false,
                                               child: _panelFilterLabel(
-                                                  c, '未完成', active,
+                                                  c, '进行中', active,
                                                   selected: !showCompleted),
                                             ),
                                             AppleSegmentItem<bool>(
@@ -2910,7 +2899,7 @@ class CreateViewState extends State<CreateView> {
                                   indent: 20,
                                   endIndent: 20),
                               SizedBox(
-                                  height: 30,
+                                  height: 52,
                                   child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 20),
@@ -2923,7 +2912,7 @@ class CreateViewState extends State<CreateView> {
                                                 builder: (_, message, __) {
                                                   final statusText = message ??
                                                       (runningCount > 0
-                                                          ? '$runningCount 个任务运行中'
+                                                          ? '$runningCount 项下载中 · ${Util.fmtByte(totalSpeed)}/s'
                                                           : active > 0
                                                               ? '当前无运行任务'
                                                               : '准备下载');
@@ -2953,11 +2942,23 @@ class CreateViewState extends State<CreateView> {
                                                 })),
                                         _panelTextAction(
                                           c,
-                                          '全部下载 ›',
+                                          '全部下载',
                                           onPressed: () =>
                                               MacPanel.showSettings(
                                                   section: 'tasks'),
                                         ),
+                                        const SizedBox(width:8),
+                                        Tooltip(message:'开始下载',child: MacButton(
+                                          primary:true,pill:true,height:30,
+                                          onPressed: !hasInput || controller.isConfirming.value ? null : () {
+                                            MacPanel.haptic('generic');_doConfirm();
+                                          },
+                                          child: controller.isConfirming.value ? const CupertinoActivityIndicator(radius:7)
+                                          : Row(mainAxisSize:MainAxisSize.min, children:[
+                                            Text(_isManualTextBatch(input.text)?'预览':'下载',style:const TextStyle(fontSize:12)),
+                                            const SizedBox(width:6),const Icon(CupertinoIcons.return_icon,size:12),
+                                          ]))),
+
                                       ]))),
                             ],
                           ]),
@@ -3017,6 +3018,15 @@ class CreateViewState extends State<CreateView> {
           ]),
           style: const TextStyle(fontSize: 11.5));
 
+  Future<void> _choosePanelTorrents() async {
+    final paths = await MacPanel.chooseFiles(extensions: const ['torrent'], multiple: true);
+    if (!mounted || paths == null || paths.isEmpty) return;
+    _urlController.text = torrentInput(paths);
+    _originalRequest = null;
+    MacPanel.cancelAutoHide();
+    _inputFocus.requestFocus();
+  }
+
   Widget _panelOverflowMenu(MacColors c) => PopupMenuButton<String>(
         tooltip: '更多操作',
         style: IconButton.styleFrom(
@@ -3046,14 +3056,7 @@ class CreateViewState extends State<CreateView> {
             MacPanel.cancelAutoHide();
             _inputFocus.requestFocus();
           } else if (value == 'torrent') {
-            final paths =
-                await MacPanel.chooseFiles(extensions: const ['torrent'], multiple: true);
-            if (mounted && paths != null && paths.isNotEmpty) {
-              _urlController.text = torrentInput(paths);
-              _originalRequest = null;
-              MacPanel.cancelAutoHide();
-              _inputFocus.requestFocus();
-            }
+            await _choosePanelTorrents();
           } else if (value == 'settings') {
             MacPanel.showSettings();
           }
@@ -3148,7 +3151,7 @@ class CreateViewState extends State<CreateView> {
         duration: AppleMotion.duration(context, AppleMotion.fast),
         curve: AppleMotion.snappy,
         height: 58,
-        margin: const EdgeInsets.symmetric(vertical: 1),
+        margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: hovered ? c.hoverFill : Colors.transparent,
@@ -3167,14 +3170,17 @@ class CreateViewState extends State<CreateView> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                Text(task.name,
+                Row(children:[Expanded(child:Text(task.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontSize: 13.5,
                         letterSpacing: -0.1,
                         fontWeight: FontWeight.w500,
-                        color: c.text)),
+                        color: c.text))),
+                  if (transfer.percent case final percent?) Text(percent,style:TextStyle(
+                    color:c.secondary,fontSize:11.5,fontFeatures:const [FontFeature.tabularFigures()])),
+                ]),
                 if (transfer.fraction != null) ...[
                   const SizedBox(height: 5),
                   MacTaskProgressBar(transfer: transfer, height: 3),
@@ -3238,20 +3244,10 @@ class CreateViewState extends State<CreateView> {
                       _panelError.value = e.toString();
                     }
                   })
+                else if (done && (completion == null || completion.isConfirmedDoneFor(task.status)))
+                  _panelIcon(c,CupertinoIcons.folder,'在访达中显示',task.explorer)
                 else if (done)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Icon(
-                        completion == null ||
-                                completion.isConfirmedDoneFor(task.status)
-                            ? CupertinoIcons.checkmark_circle_fill
-                            : CupertinoIcons.question_circle,
-                        size: 17,
-                        color: completion == null ||
-                                completion.isConfirmedDoneFor(task.status)
-                            ? c.success
-                            : c.secondary),
-                  )
+                  Icon(CupertinoIcons.question_circle,size:17,color:c.secondary)
                 else if (failed && (task.protocol == Protocol.http ||
                     task.protocol == Protocol.netdisk))
                   HttpTaskRetryButton(
@@ -3588,7 +3584,7 @@ class CreateViewState extends State<CreateView> {
               minimumSize: const Size(0, 28),
               onPressed: action,
               child: Text(label,
-                  style: TextStyle(fontSize: 11, color: colors.secondary)));
+                  style: TextStyle(fontFamily: '.AppleSystemUIFont',fontSize: 11, color: colors.secondary)));
         }),
       );
 
@@ -4292,6 +4288,7 @@ class CreateViewState extends State<CreateView> {
           ];
           final selected = await _chooseMembers(
               members, members.map((m) => m.index).toSet(),
+              sizes: [for(final file in rr.res.files) file.size],
               title: '选择文件 · $number/${urls.length}  ${rr.res.name}');
           if (!current()) return;
           if (selected == null || selected.isEmpty) {
@@ -4335,13 +4332,24 @@ class CreateViewState extends State<CreateView> {
 
   Future<List<int>?> _chooseMembers(
           List<({int index, String relativePath})> members, Set<int> selected,
-          {String? title}) =>
+          {String? title, List<int>? sizes}) =>
       MacPanel.transient(() => showDialog<List<int>>(
           context: context,
           builder: (dialogContext) => StatefulBuilder(
               builder: (context, update) => AlertDialog(
                     key: const ValueKey('path-native-file-selection'),
-                    title: Text(title ?? 'selectFile'.tr),
+                    backgroundColor: MacColors.of(context).cardGlass,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                    title: Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
+                      Text(title ?? 'selectFile'.tr,maxLines:1,overflow:TextOverflow.ellipsis),
+                      const SizedBox(height:6),
+                      Text(['已选 ${selected.length} / ${members.length}',
+                        if(sizes!=null && selected.isNotEmpty)
+                          selected.any((index)=>sizes[index]<=0) ? '部分大小未知' :
+                            Util.fmtByte(selected.fold<int>(0,(sum,index)=>sum+sizes[index])),
+                      ].join(' · '),style:TextStyle(fontSize:12,color:MacColors.of(context).secondary,
+                        fontFeatures:const [FontFeature.tabularFigures()])),
+                    ]),
                     content: SizedBox(
                         width: 500,
                         height: 360,
@@ -4351,7 +4359,9 @@ class CreateViewState extends State<CreateView> {
                               final member = members[index];
                               return CheckboxListTile(
                                   key: ValueKey('path-member-${member.index}'),
-                                  title: Text(member.relativePath),
+                                  secondary: MacFileIcon(name:member.relativePath,size:24),
+                                  title: Text(member.relativePath,maxLines:1,overflow:TextOverflow.ellipsis),
+                                  subtitle: sizes==null || sizes[member.index]<=0 ? null : Text(Util.fmtByte(sizes[member.index])) ,
                                   value: selected.contains(member.index),
                                   onChanged: (value) => update(() {
                                         if (value == true) {

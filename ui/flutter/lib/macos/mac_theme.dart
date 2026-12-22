@@ -131,7 +131,9 @@ ThemeData macTheme(Brightness brightness) {
         style: TextButton.styleFrom(
             foregroundColor: c.accent,
             textStyle: const TextStyle(
-                fontFeatures: [FontFeature.tabularFigures()], fontSize: 13),
+                fontFamily: '.AppleSystemUIFont',
+                fontFeatures: [FontFeature.tabularFigures()],
+                fontSize: 13),
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(9)))),
     outlinedButtonTheme: OutlinedButtonThemeData(

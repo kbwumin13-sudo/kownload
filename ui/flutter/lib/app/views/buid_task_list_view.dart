@@ -103,13 +103,14 @@ class BuildTaskListView extends GetView {
         itemCount: rows.length,
         itemBuilder: (context, index) {
           final row = rows[index];
-          if (row is DriveGroup)
+          if (row is DriveGroup) {
             return DriveGroupRow(
                 key: ValueKey(rowId(row)),
                 group: row,
                 searching: searching,
                 expanded: searching || expandedGroups.contains(row.key),
                 toggle: () => toggleGroup?.call(row.key));
+          }
           final task = row as Task;
           return KeyedSubtree(
               key: ValueKey(task.id), child: item(context, task));
@@ -835,20 +836,24 @@ class BuildTaskListView extends GetView {
                                           fontSize: 11, color: colors.danger))
                                 else
                                   Text(
-                                    status,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: task.status == Status.error
-                                        ? metadataStyle.copyWith(
-                                            color: colors.danger)
-                                        : metadataStyle,
-                                  ),
-                                if (transfer.bytes != null ||
-                                    transfer.speed != null) ...[
-                                  const SizedBox(height: 3),
-                                  MacTaskTransferReadout(
-                                      transfer: transfer, style: metadataStyle),
-                                ],
+                                      [
+                                        if (status.isNotEmpty &&
+                                            (status != 'downloading'.tr ||
+                                                transfer.speed == null))
+                                          status,
+                                        if (transfer.bytes case final bytes?)
+                                          bytes,
+                                        if (transfer.speed case final speed?)
+                                          speed,
+                                        if (transfer.remaining case final eta?)
+                                          eta,
+                                      ].join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: task.status == Status.error
+                                          ? metadataStyle.copyWith(
+                                              color: colors.danger)
+                                          : metadataStyle),
                               ],
                             ),
                           ),
@@ -899,7 +904,7 @@ class BuildTaskListView extends GetView {
                           SizedBox.square(
                               dimension: 32,
                               child: Center(child: Builder(builder: (_) {
-                                if (isDone())
+                                if (isDone()) {
                                   return rowAction(
                                     tooltip: 'downloadPath'.tr,
                                     symbol: 'folder',
@@ -907,10 +912,10 @@ class BuildTaskListView extends GetView {
                                     color: colors.secondary,
                                     onPressed: task.explorer,
                                   );
-                                else if ((task.protocol == Protocol.http ||
+                                } else if ((task.protocol == Protocol.http ||
                                         task.protocol == Protocol.netdisk) &&
                                     task.status == Status.error &&
-                                    task.handoff?.blocked != true)
+                                    task.handoff?.blocked != true) {
                                   return HttpTaskRetryButton(
                                       key: ValueKey('retry-${task.id}'),
                                       task: task,
@@ -925,9 +930,9 @@ class BuildTaskListView extends GetView {
                                       },
                                       notice: (message) =>
                                           showMessage('httpRetry'.tr, message));
-                                else if (task.status == Status.error &&
+                                } else if (task.status == Status.error &&
                                     task.handoff?.blocked != true &&
-                                    task.protocol == Protocol.media)
+                                    task.protocol == Protocol.media) {
                                   return rowAction(
                                     tooltip: 'httpRetry'.tr,
                                     symbol: 'arrow.clockwise',
@@ -944,55 +949,56 @@ class BuildTaskListView extends GetView {
                                                     .getTasksState);
                                           },
                                   );
-                                else
-                                  return rowAction(
-                                    tooltip: task.handoff?.blocked == true
-                                        ? '检查交接'
-                                        : isRunning()
-                                            ? 'pause'.tr
-                                            : 'continue'.tr,
-                                    symbol: task.handoff?.blocked == true
-                                        ? 'arrow.clockwise'
-                                        : isRunning()
-                                            ? 'pause.fill'
-                                            : 'play.fill',
-                                    fallback: task.handoff?.blocked == true
-                                        ? CupertinoIcons.arrow_clockwise
-                                        : isRunning()
-                                            ? CupertinoIcons.pause_fill
-                                            : CupertinoIcons.play_fill,
-                                    color: colors.secondary,
-                                    onPressed: !isRunning() &&
-                                            task.handoff?.blocked != true &&
-                                            (list.recovery.blocksWrite(task) ||
-                                                hasUnconfirmedHttpRetry(task))
-                                        ? null
-                                        : () async {
-                                            MacPanel.haptic('alignment');
-                                            try {
-                                              if (isRunning()) {
-                                                await pauseTask(task.id);
-                                                if (context.mounted) macHud(context, "已暂停");
-                                              } else {
-                                                if (task.handoff?.blocked ==
-                                                    true) {
-                                                  final result = await Get.find<
-                                                          AppController>()
-                                                      .checkBrowserHandoff(
-                                                          task);
-                                                  showMessage(
-                                                      '浏览器交接', result.message);
-                                                } else {
-                                                  await continueTask(task.id);
-                                                }
+                                }
+                                return rowAction(
+                                  tooltip: task.handoff?.blocked == true
+                                      ? '检查交接'
+                                      : isRunning()
+                                          ? 'pause'.tr
+                                          : 'continue'.tr,
+                                  symbol: task.handoff?.blocked == true
+                                      ? 'arrow.clockwise'
+                                      : isRunning()
+                                          ? 'pause.fill'
+                                          : 'play.fill',
+                                  fallback: task.handoff?.blocked == true
+                                      ? CupertinoIcons.arrow_clockwise
+                                      : isRunning()
+                                          ? CupertinoIcons.pause_fill
+                                          : CupertinoIcons.play_fill,
+                                  color: colors.secondary,
+                                  onPressed: !isRunning() &&
+                                          task.handoff?.blocked != true &&
+                                          (list.recovery.blocksWrite(task) ||
+                                              hasUnconfirmedHttpRetry(task))
+                                      ? null
+                                      : () async {
+                                          MacPanel.haptic('alignment');
+                                          try {
+                                            if (isRunning()) {
+                                              await pauseTask(task.id);
+                                              if (context.mounted) {
+                                                macHud(context, "已暂停");
                                               }
-                                              await taskListController
-                                                  .getTasksState();
-                                            } catch (e) {
-                                              showErrorMessage(e);
+                                            } else {
+                                              if (task.handoff?.blocked ==
+                                                  true) {
+                                                final result = await Get.find<
+                                                        AppController>()
+                                                    .checkBrowserHandoff(task);
+                                                showMessage(
+                                                    '浏览器交接', result.message);
+                                              } else {
+                                                await continueTask(task.id);
+                                              }
                                             }
-                                          },
-                                  );
+                                            await taskListController
+                                                .getTasksState();
+                                          } catch (e) {
+                                            showErrorMessage(e);
+                                          }
+                                        },
+                                );
                               }))),
                         ],
                       ),

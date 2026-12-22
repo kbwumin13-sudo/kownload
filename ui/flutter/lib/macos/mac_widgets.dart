@@ -167,7 +167,7 @@ class _MacButtonState extends State<MacButton> {
     final reduced = AppleMotion.reduced(context);
     final foreground = widget.primary ? c.primaryText : c.text;
     final enabled = widget.onPressed != null;
-    final radius = widget.pill ? 999.0 : 8.0;
+    final radius = widget.pill ? 999.0 : MacMetrics.controlRadius;
 
     final baseFill = widget.primary && enabled
         ? c.primaryFill
@@ -228,7 +228,7 @@ class _MacButtonState extends State<MacButton> {
                     : widget.primary && enabled
                         ? Colors.white.withValues(alpha: .20)
                         : (hover && enabled ? c.specular : c.border),
-                width: focused ? 1.5 : .6,
+                width: focused ? 1.5 : .5,
               ),
               boxShadow: enabled
                   ? [
@@ -300,7 +300,8 @@ class _MacButtonState extends State<MacButton> {
         child: button,
       );
     }
-    return button;
+    // Scale the artwork inside a stable, accessible control footprint.
+    return SizedBox(height: widget.height, child: button);
   }
 }
 
@@ -499,7 +500,9 @@ class MacEmptyState extends StatelessWidget {
   static String _symbolForIcon(IconData icon) {
     if (icon == CupertinoIcons.search) return 'magnifyingglass';
     if (icon == CupertinoIcons.exclamationmark_circle ||
-        icon == Icons.error_outline) return 'exclamationmark.triangle';
+        icon == Icons.error_outline) {
+      return 'exclamationmark.triangle';
+    }
     if (icon == CupertinoIcons.square_stack ||
         icon == CupertinoIcons.square_stack_3d_up) {
       return 'puzzlepiece.extension';
@@ -567,8 +570,9 @@ class _MacHoldDeleteState extends State<MacHoldDelete>
           if (!focused) _cancel();
         },
         onKeyEvent: (_, event) {
-          if (event.logicalKey != LogicalKeyboardKey.space)
+          if (event.logicalKey != LogicalKeyboardKey.space) {
             return KeyEventResult.ignored;
+          }
           if (event is KeyDownEvent) _start();
           if (event is KeyUpEvent) _cancel();
           return KeyEventResult.handled;

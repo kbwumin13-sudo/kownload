@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'mac_appearance.dart';
@@ -73,11 +72,15 @@ class _MacGlassSurfaceState extends State<MacGlassSurface> {
           if (box is! RenderBox ||
               !box.attached ||
               !box.hasSize ||
-              box.size.isEmpty) continue;
+              box.size.isEmpty) {
+            continue;
+          }
           var hidden = false;
           context!.visitAncestorElements((element) {
             if (element.widget is Offstage &&
-                (element.widget as Offstage).offstage) hidden = true;
+                (element.widget as Offstage).offstage) {
+              hidden = true;
+            }
             return !hidden;
           });
           if (hidden) continue;
@@ -181,8 +184,9 @@ class MacSymbol extends StatelessWidget {
         child: FutureBuilder<Uint8List?>(
             future: request,
             builder: (context, result) {
-              if (result.data == null)
+              if (result.data == null) {
                 return Icon(fallback, size: size, color: color);
+              }
               return Image.memory(result.data!,
                   width: size,
                   height: size,
@@ -218,8 +222,9 @@ class MacFileIcon extends StatelessWidget {
     final ext = rawExt.startsWith('.') ? rawExt.substring(1) : rawExt;
     final pixelSize = (size * 2).roundToDouble();
     final key = '$isFolder/$ext/$pixelSize';
-    if (_cache.length >= 256 && !_cache.containsKey(key))
+    if (_cache.length >= 256 && !_cache.containsKey(key)) {
       _cache.remove(_cache.keys.first);
+    }
     final request = _cache.putIfAbsent(key,
         () => MacAppearance.fileIcon(ext, folder: isFolder, size: pixelSize));
     return SizedBox(

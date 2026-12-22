@@ -614,7 +614,8 @@ class _NetdiskViewState extends State<NetdiskView> {
         final needsSync = !isPasscode && _needsBrowserSync(e);
         setState(() {
           if (needsSync) {
-            _loginExpired = e is NetdiskException && e.reasonCode == 'expired';
+            _loginExpired = e is NetdiskException && (e.reasonCode == 'expired' ||
+                e.reasonCode == 'login_required' && _sessionId.isNotEmpty);
             _sessionId = '';
             _allowTemporaryTransfer = false;
           }
@@ -770,6 +771,7 @@ class _NetdiskViewState extends State<NetdiskView> {
           _accountDisplayName = '';
           _accountRemembered = false;
           _accountStatus = '';
+          _loginExpired = false;
           _sessionId = request.sessionId;
           _replacementId = null;
           if (request.accountConnectionId.isNotEmpty) {
@@ -920,6 +922,8 @@ class _NetdiskViewState extends State<NetdiskView> {
       });
       if (_preparedBatch == null && _needsBrowserSync(e)) {
         setState(() {
+          _loginExpired = e is NetdiskException && (e.reasonCode == 'expired' ||
+              e.reasonCode == 'login_required' && _sessionId.isNotEmpty);
           _sessionId = '';
           _allowTemporaryTransfer = false;
           _choiceEdited = false;
@@ -1078,6 +1082,7 @@ class _NetdiskViewState extends State<NetdiskView> {
       child: Focus(autofocus: true, child: PopScope(
         canPop: !_submitting,
         child: Dialog(
+        elevation: 0,
         insetPadding: const EdgeInsets.all(18),
         backgroundColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
@@ -1357,7 +1362,7 @@ class _NetdiskViewState extends State<NetdiskView> {
                                 directory: _directories.last.$1,
                                 directoryName: _directories.last.$2,
                                 back: true)),
-                    Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,reverse:true,
+                    Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,reverse:_directories.isNotEmpty,
                       child:Row(children:[
                         for(int i=0;i<_directories.length;i++) ...[
                           TextButton(onPressed:_locked?null:()=>_load(directory:_directories[i].$1,

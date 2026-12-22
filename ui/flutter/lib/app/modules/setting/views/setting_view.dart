@@ -2963,7 +2963,9 @@ class MacHotKeyEditor extends StatelessWidget {
                     context: context,
                     builder: (_) => const _MacHotKeyRecorder(),
                   )),
-              child: Text(label),
+              child: Text(label, style: const TextStyle(
+                  fontFamily: '.AppleSystemUIFont',
+                  fontFamilyFallback: ['SF Pro', 'Apple Symbols'])),
             ),
           ),
         ),
@@ -3048,7 +3050,9 @@ class _MacHotKeyRecorderState extends State<_MacHotKeyRecorder> {
                   const Text('按下快捷键组合，点击保存。Esc 取消。'),
                   const SizedBox(height: 16),
                   Text(_chord?.label ?? '等待按键…',
-                      style: const TextStyle(fontSize: 22)),
+                      style: const TextStyle(fontSize: 22,
+                          fontFamily: '.AppleSystemUIFont',
+                          fontFamilyFallback: ['SF Pro', 'Apple Symbols'])),
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),

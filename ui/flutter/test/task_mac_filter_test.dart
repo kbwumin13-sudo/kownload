@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -327,6 +328,15 @@ void main() {
       await finishDetailsTransition();
       final closedTop = tester.getTopLeft(firstRow).dy;
       final rowWidth = tester.getSize(firstRow).width;
+      final pause =
+          find.descendant(of: firstRow, matching: find.byTooltip('pause'.tr));
+      final actionX = tester.getCenter(pause).dx;
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(firstRow));
+      await finishDetailsTransition();
+      expect(tester.getCenter(pause).dx, actionX);
+      await mouse.removePointer();
       await tester.tap(firstRow);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 55));
@@ -335,6 +345,7 @@ void main() {
       final openTop = tester.getTopLeft(firstRow).dy;
       expect(openTop, greaterThan(closedTop));
       expect(tester.getSize(firstRow).width, rowWidth);
+      expect(tester.getCenter(pause).dx, actionX);
       if (brightness == Brightness.light) {
         expect(midTop, inExclusiveRange(closedTop, openTop));
       } else {

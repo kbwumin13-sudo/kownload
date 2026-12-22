@@ -466,13 +466,11 @@ class AppController extends GetxController with WindowListener, TrayListener {
     }
     if (Util.isWindows()) {
       await trayManager.setIcon('assets/tray_icon/icon.ico');
-    } else if (Util.isMacos()) {
-      // AppKit owns the single status item. Reuse the commands below.
-    } else if (Platform.environment.containsKey('FLATPAK_ID') ||
-        Platform.environment.containsKey('SNAP')) {
-      await trayManager.setIcon('com.gopeed.Gopeed');
-    } else {
-      await trayManager.setIcon('assets/tray_icon/icon.png');
+    } else if (!Util.isMacos()) {
+      final packaged = Platform.environment.containsKey('FLATPAK_ID') ||
+          Platform.environment.containsKey('SNAP');
+      await trayManager.setIcon(
+          packaged ? 'com.gopeed.Gopeed' : 'assets/tray_icon/icon.png');
     }
     final menu = Menu(items: [
       MenuItem(

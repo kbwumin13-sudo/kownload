@@ -16,12 +16,17 @@ BeaconMode detectBeacon(String raw,
   if (torrent ||
       input.startsWith('magnet:') ||
       input.endsWith('.torrent') ||
-      url?.path.endsWith('.torrent') == true) return BeaconMode.bt;
-  if (media || input.contains('watch?v=') || input.contains('.m3u8'))
+      url?.path.endsWith('.torrent') == true) {
+    return BeaconMode.bt;
+  }
+  if (media || input.contains('watch?v=') || input.contains('.m3u8')) {
     return BeaconMode.media;
+  }
   if (url != null &&
       url.host.isNotEmpty &&
-      const {'http', 'https'}.contains(url.scheme)) return BeaconMode.http;
+      const {'http', 'https'}.contains(url.scheme)) {
+    return BeaconMode.http;
+  }
   return running ? BeaconMode.live : BeaconMode.idle;
 }
 
@@ -131,7 +136,7 @@ class _PixelBeaconState extends State<PixelBeacon>
     reduced = AppleMotion.reduced(context);
     if (!initialized || reduced || !widget.visible) _update(1);
     initialized = true;
-    if (reduced || !widget.visible || !TickerMode.of(context)) {
+    if (reduced || !widget.visible || !TickerMode.valuesOf(context).enabled) {
       ticker.stop();
     } else if (!ticker.isActive) {
       previous = Duration.zero;

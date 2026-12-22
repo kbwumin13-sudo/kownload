@@ -297,6 +297,18 @@ struct PanelHostTest {
       }
     }
     print("PASS: idle, active and completed AppKit menu glyph rendering")
+    for ext in ["mp4", "zip", "pdf", ""] {
+      var bytes: Data?
+      window.handleAppearanceCall(FlutterMethodCall(methodName: "fileIcon",
+        arguments: ["ext": ext, "folder": ext.isEmpty, "size": 64] as [String: Any])) { output in
+        bytes = (output as? FlutterStandardTypedData)?.data
+      }
+      guard let data = bytes, let bitmap = NSBitmapImageRep(data: data) else {
+        fatalError("Missing native Finder icon")
+      }
+      precondition(bitmap.pixelsWide == 64 && bitmap.pixelsHigh == 64)
+    }
+    print("PASS: real Finder file, movie and folder icons via the production channel handler")
     precondition(window.styleMask == .borderless && window.level == .floating)
     precondition(window.canBecomeKey && !window.canBecomeMain)
     precondition(window.contentView!.bounds.size == NSSize(width: 620, height: 260))

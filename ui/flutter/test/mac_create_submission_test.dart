@@ -890,8 +890,8 @@ void main() {
     ]));
     await tester.pumpAndSettle();
     expect(find.text('new-queued.bin'), findsNothing);
-    expect(find.text('未完成 4'), findsOneWidget);
-    expect(find.text('1 个任务运行中'), findsOneWidget);
+    expect(find.text('进行中 4'), findsOneWidget);
+    expect(find.textContaining('1 项下载中 · '), findsOneWidget);
     await tester.tap(find.textContaining('已完成').first);
     await tester.pumpAndSettle();
     expect(find.text('new-done.bin'), findsOneWidget);

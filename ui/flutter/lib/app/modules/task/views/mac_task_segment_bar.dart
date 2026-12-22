@@ -49,6 +49,7 @@ class _MacTaskSegmentBarState extends State<MacTaskSegmentBar>
   late bool _windowVisible;
   bool _frameworkAllowsMotion = false;
   double? _hover;
+  final _tooltip = GlobalKey<TooltipState>();
   Duration? _coast, _completion;
   bool get _canMove =>
       _frameworkAllowsMotion && !_nativeReduced && _windowVisible;
@@ -113,7 +114,9 @@ class _MacTaskSegmentBarState extends State<MacTaskSegmentBar>
       return;
     }
     if (_motionDisabled ||
-        !widget.segmentMap.segments.any((segment) => segment.downloaded > 0)) {
+        (widget.inflight.isEmpty &&
+            !widget.segmentMap.segments
+                .any((segment) => segment.downloaded > 0))) {
       _ticker.stop();
       _motions = const [];
     } else if (!_ticker.isActive) {
@@ -220,11 +223,22 @@ class _MacTaskSegmentBarState extends State<MacTaskSegmentBar>
                     : '分段 ${index + 1} · ${segment.start}–${segment.end - 1} B · 已下载 ${segment.downloaded} B';
     return LayoutBuilder(
         builder: (context, constraints) => MouseRegion(
+            onEnter: (event) {
+              setState(() => _hover =
+                  (event.localPosition.dx / constraints.maxWidth)
+                      .clamp(0.0, .999999999));
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _hover != null) {
+                  _tooltip.currentState?.ensureTooltipVisible();
+                }
+              });
+            },
             onHover: (event) => setState(() => _hover =
                 (event.localPosition.dx / constraints.maxWidth)
                     .clamp(0.0, .999999999)),
             onExit: (_) => setState(() => _hover = null),
             child: Tooltip(
+                key: _tooltip,
                 message: _hover == null ? '' : message,
                 preferBelow: false,
                 waitDuration: Duration.zero,
@@ -269,6 +283,8 @@ List<double> _coverage(List<_Span> spans, int length) {
 /// No positional map: show a deterministic proportional projection. Do not
 /// attribute in-flight or verified status to any particular piece.
 TaskSegmentMap projectedProgress(double ratio, {required bool bt}) {
+  // Inverse of the reference ordering (rank * 23 + 7) % 64.
+  int rank(int index) => (index * 39 + 47) % 64;
   const unit = 1000000;
   final count = bt ? 64 : 1;
   final amount = (ratio.clamp(0, 1) * count * unit).round();
@@ -279,8 +295,7 @@ TaskSegmentMap projectedProgress(double ratio, {required bool bt}) {
         {
           'start': i * unit,
           'end': (i + 1) * unit,
-          'downloaded':
-              (amount - (bt ? (i * 39 + 47) % 64 : 0) * unit).clamp(0, unit)
+          'downloaded': (amount - (bt ? rank(i) : 0) * unit).clamp(0, unit)
         }
     ]
   })!;
@@ -376,6 +391,7 @@ class _SegmentPainter extends CustomPainter {
   final Duration? coast, completion;
   final double? hover;
   final Set<int> inflight;
+  late final _settledBins = _coverage(downloaded, segmentMap.length);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -409,9 +425,14 @@ class _SegmentPainter extends CustomPainter {
         : opticalFill(bounds, status!, dark);
     final focus = hover == null ? null : hover! * length;
     final multi = segmentMap.segments.length > 1;
+    final hovered = focus == null
+        ? null
+        : segmentMap.segments
+            .where((s) => s.start <= focus && focus < s.end)
+            .firstOrNull;
     final pieces = <_Span>[];
     if (bt) {
-      final bins = _coverage(visible, length);
+      final bins = hidden.isEmpty ? _settledBins : _coverage(visible, length);
       final step = length / 64;
       for (int i = 0; i < 64; i++) {
         if (bins[i] > 0) {
@@ -438,8 +459,9 @@ class _SegmentPainter extends CustomPainter {
           canvas.drawRect(Rect.fromLTRB(x(end), 0, x(seg.end), size.height),
               Paint()..color = fill.withValues(alpha: .16));
         }
-        if (end > seg.start)
+        if (end > seg.start) {
           pieces.addAll(_subtract([(start: seg.start, end: end)], hidden));
+        }
       }
       if (status == null) {
         for (final h in hidden) {
@@ -461,16 +483,19 @@ class _SegmentPainter extends CustomPainter {
           : multi || bt
               ? math.min(2.6, rect.width / 2)
               : size.height / 2;
-      final dim = focus != null && (focus < span.start || focus >= span.end);
+      final dim = multi &&
+          hovered != null &&
+          (span.end <= hovered.start || span.start >= hovered.end);
       canvas.save();
       canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
       if (dim) canvas.saveLayer(rect, Paint()..color = const Color(0x7affffff));
       canvas.drawRect(rect, brush);
       if (velocity > .004 && completion == null) {
         paintOpticalSweep(canvas, bounds, phase, intensity: velocity);
-        if (!bt && right < size.width)
+        if (!bt && right < size.width) {
           paintFrontier(
               canvas, rect, status == null ? velocity * .45 : velocity);
+        }
         for (final m in motions) {
           final t = (now - m.began).inMicroseconds / 550000;
           if (t >= 1 || m.end <= span.start || m.start >= span.end) continue;
@@ -487,15 +512,17 @@ class _SegmentPainter extends CustomPainter {
       if (dim) canvas.restore();
       canvas.restore();
     }
-    if (completion != null)
+    if (completion != null) {
       paintOpticalSweep(
           canvas, bounds, (now - completion!).inMicroseconds / 1e6 * 1.1,
           completed: true);
-    if (hover != null)
+    }
+    if (hover != null) {
       canvas.drawRect(
           Rect.fromLTWH(hover! * size.width - .5, 0, 1, size.height),
           Paint()
             ..color = dark ? const Color(0xb8ffffff) : const Color(0x5c0f172a));
+    }
     canvas.restore();
     canvas.drawRRect(
         shape.deflate(.25),
