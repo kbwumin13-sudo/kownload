@@ -1820,7 +1820,13 @@ func (me *PeerConn) peerPtr() *Peer {
 const soleSourceBatch = 64
 
 func (cn *PeerConn) soleSource() bool {
-	return cn.t != nil && len(cn.t.conns) == 1 && cn.t.chunkSize > 0 && cn.t.chunkSize <= 16<<10
+	if cn.t == nil || cn.t.chunkSize <= 0 || cn.t.chunkSize > 16<<10 {
+		return false
+	}
+	if len(cn.t.conns) == 1 {
+		return true
+	}
+	return len(cn.t.conns) > 1 && !cn.peerChoking && cn.t.onlyEmptyPeersExcept(cn)
 }
 
 func (cn *PeerConn) nominalMaxRequests() maxRequests {
@@ -2178,7 +2184,7 @@ func (c *PeerConn) checkReceivedChunk(req RequestIndex, msg *pp.Message, ppReq R
 			intended = true
 			if c.isLowOnRequests() {
 				c.onNeedUpdateRequests("Peer.receiveChunk deleted request")
-			} else if len(c.t.conns) == 1 && !c.peerChoking && c.requestState.Cancelled.IsEmpty() && c.refillAt != 0 && c.requestState.Requests.GetCardinality() == c.refillAt {
+			} else if c.refillAt != 0 && c.requestState.Requests.GetCardinality() == c.refillAt && !c.peerChoking && c.requestState.Cancelled.IsEmpty() && c.soleSource() {
 				c.onNeedUpdateRequests("sole peer refill")
 			}
 		} else {

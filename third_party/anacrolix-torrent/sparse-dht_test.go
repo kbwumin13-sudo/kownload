@@ -280,3 +280,28 @@ func TestColdTorrentRetriesOnlyBeforeFirstData(t *testing.T) {
 	tor.disallowDataDownloadLocked()
 	check(8 * time.Second)
 }
+
+func TestLegacyPeerCannotSupplyMetadata(t *testing.T) {
+	tor, c := newNetworkBoundsTestConn(t, TestingConfig(t), false)
+	tor.conns[c] = struct{}{}
+	defer delete(tor.conns, c)
+	c.completedHandshake = time.Now()
+	check := func(want time.Duration) {
+		t.Helper()
+		tor.cl.unlock()
+		got := tor.coldRetryDelay(0, 8*time.Second)
+		tor.cl.lock()
+		if got != want {
+			t.Fatalf("retry delay %v, want %v", got, want)
+		}
+	}
+	check(2 * time.Second)
+	c.PeerExtensionBytes.SetBit(pp.ExtensionBitLtep, true)
+	check(8 * time.Second)
+	c.PeerExtensionBytes.SetBit(pp.ExtensionBitLtep, false)
+	tor.metadataDialingPaused = true
+	check(8 * time.Second)
+	tor.metadataDialingPaused = false
+	tor.lastMetadataProgress = time.Now()
+	check(8 * time.Second)
+}

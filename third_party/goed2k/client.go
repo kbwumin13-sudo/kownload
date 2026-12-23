@@ -599,10 +599,10 @@ func (c *Client) loop() {
 		case <-readC:
 			readC = nil
 			c.session.runtimeMu.Lock()
-			active := c.session.pumpActiveDownloads(true)
+			delay := c.session.pumpActiveDownloads(true)
 			c.session.runtimeMu.Unlock()
-			if active {
-				readTimer.Reset(15 * time.Millisecond)
+			if delay > 0 {
+				readTimer.Reset(delay)
 				readC = readTimer.C
 			}
 		case result := <-c.session.diskResults:
@@ -616,9 +616,11 @@ func (c *Client) loop() {
 			UpdateCachedTime()
 			c.session.runtimeMu.Lock()
 			c.session.SecondTick(CurrentTime(), elapsed.Milliseconds())
-			if readC == nil && c.session.pumpActiveDownloads(false) {
-				readTimer.Reset(15 * time.Millisecond)
-				readC = readTimer.C
+			if readC == nil {
+				if delay := c.session.pumpActiveDownloads(false); delay > 0 {
+					readTimer.Reset(delay)
+					readC = readTimer.C
+				}
 			}
 			c.session.runtimeMu.Unlock()
 			if c.stateStore != nil && c.autoSaveTick > 0 && now.Sub(lastSave) >= c.autoSaveTick {

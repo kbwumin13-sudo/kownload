@@ -165,16 +165,10 @@ func (p *Policy) FindConnectCandidate(sessionTime int64) *Peer {
 			}
 		}
 		p.roundRobin++
-		if !p.IsConnectCandidate(pe) {
+		if !p.readyToDial(pe, sessionTime) {
 			continue
 		}
 		if candidate != -1 && p.ComparePeers(*p.peers[candidate], pe) {
-			continue
-		}
-		if pe.NextConnection > sessionTime {
-			continue
-		}
-		if pe.NextConnection == 0 && pe.LastConnected != 0 && (sessionTime < pe.LastConnected+Seconds(int64(pe.FailCount+1))*MinReconnectTimeout) {
 			continue
 		}
 		candidate = current
@@ -203,6 +197,30 @@ func (p *Policy) ConnectOnePeer(sessionTime int64) (bool, error) {
 	return false, nil
 }
 
+// A failed address still appears in the source list during its backoff.
+// Count it as an alternative only if it can be dialled by the retry time.
+func (p Policy) hasAlternative(lost *Peer, by int64) bool {
+	for _, other := range p.peers {
+		if other == lost {
+			continue
+		}
+		if other.Connection != nil || p.readyToDial(*other, by) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p Policy) readyToDial(peer Peer, now int64) bool {
+	if !p.IsConnectCandidate(peer) {
+		return false
+	}
+	if peer.NextConnection != 0 {
+		return now >= peer.NextConnection
+	}
+	return peer.LastConnected == 0 || now >= peer.LastConnected+Seconds(int64(peer.FailCount+1))*MinReconnectTimeout
+}
+
 func (p *Policy) ConnectionClosed(c *PeerConnection, sessionTime int64) {
 	peer := c.peerInfo
 	if peer == nil {
@@ -219,8 +237,11 @@ func (p *Policy) ConnectionClosed(c *PeerConnection, sessionTime int64) {
 		peer.FailCount++
 		// Give a productive last source one early chance to reconnect.
 		// A second failure falls back to normal increasing delays.
-		if peer.FailCount == 1 && len(p.peers) == 1 && c.receivedBlock && (c.DisconnectCode().Code() == EndOfStream.Code() || c.DisconnectCode().Code() == IOException.Code()) {
-			peer.NextConnection = sessionTime + Seconds(3)
+		retryAt := sessionTime + Seconds(3)
+		code := c.DisconnectCode().Code()
+		if peer.FailCount == 1 && peer.Connectable && c.receivedBlock &&
+			(code == EndOfStream.Code() || code == IOException.Code()) && !p.hasAlternative(peer, retryAt) {
+			peer.NextConnection = retryAt
 		}
 	}
 	if !peer.Connectable {

@@ -2,12 +2,33 @@ package torrent
 
 import "time"
 
+// An explicit empty bitfield is different from a handshake where the peer
+// has not advertised its pieces yet. Re-evaluate on every scheduling decision
+// so that HAVE or unchoke immediately restores normal swarm behaviour.
+// Limit scans to small swarms on the request hot path.
+func (t *Torrent) onlyEmptyPeersExcept(supplier *PeerConn) bool {
+	if len(t.conns) > 4 {
+		return false
+	}
+	for c := range t.conns {
+		if c == supplier {
+			continue
+		}
+		if !c.peerChoking || c.peerMinPieces == 0 || c.peerSentHaveAll || !c._peerPieces.IsEmpty() ||
+			c.requestState.Requests == nil || !c.requestState.Requests.IsEmpty() || !c.requestState.Cancelled.IsEmpty() {
+			return false
+		}
+	}
+	return true
+}
+
 // Called with the client lock held. Requeue only a previously productive
 // outbound address when the swarm has drained. Never change the route or
 // assume that another source with the same peer ID is interchangeable.
 func (t *Torrent) canRetryLastSource(p PeerInfo) bool {
 	return !t.closed.IsSet() && !t.dataDownloadDisallowed.Bool() &&
-		t.haveInfo() && t.needData() && len(t.conns) == 0 && len(t.halfOpen) == 0 &&
+		t.haveInfo() && t.needData() && (len(t.conns) == 0 || !t.isPrivate() && t.wantOutgoingConns() && t.onlyEmptyPeersExcept(nil)) &&
+		len(t.halfOpen) == 0 &&
 		t.peers.Len() == 0 && !t.hasActiveWebseedRequests() &&
 		(!t.isPrivate() || p.Source == PeerSourceTracker && len(t.announceList) == 1 && len(t.announceList[0]) == 1)
 }

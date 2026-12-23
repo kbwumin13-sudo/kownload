@@ -155,3 +155,37 @@ func TestConcurrentDiscoveryAndPause(t *testing.T) {
 		t.Fatal("pause lost")
 	}
 }
+
+func TestProductiveRetryWithStaleSources(t *testing.T) {
+	now := CurrentTime()
+	for _, tc := range []struct {
+		name  string
+		other Peer
+		retry bool
+	}{
+		{"cooldown", Peer{Connectable: true, FailCount: 1, LastConnected: now}, true},
+		{"failed", Peer{Connectable: true, FailCount: 11}, true},
+		{"ready", Peer{Connectable: true}, false},
+		{"online", Peer{Connection: new(PeerConnection)}, false},
+		{"due", Peer{Connectable: true, NextConnection: now + Seconds(3)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, tr := testDownload(t)
+			src := &Peer{Connectable: true}
+			tr.policy.peers = []*Peer{src, &tc.other}
+			c := NewPeerConnection(s, protocol.NewEndpoint(77, 4662), tr, src)
+			c.failed = true
+			c.receivedBlock = true
+			c.Close(EndOfStream)
+			tr.policy.ConnectionClosed(c, now)
+			if tr.policy.readyToDial(*src, now+Seconds(3)-1) || tr.policy.readyToDial(*src, now+Seconds(3)) != tc.retry {
+				t.Fatal("incorrect first retry", src)
+			}
+			src.NextConnection = 0 // Transfer.ConnectToPeer consumes the deadline.
+			tr.policy.ConnectionClosed(c, now+Seconds(3))
+			if src.NextConnection != 0 || tr.policy.readyToDial(*src, now+Seconds(6)) {
+				t.Fatal("repeated failure bypassed backoff")
+			}
+		})
+	}
+}

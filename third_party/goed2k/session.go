@@ -506,8 +506,15 @@ func (s *Session) PumpIO() {
 		if _, err := sc.readInto(s.serverScratch[:], 500000); err != nil {
 			debugPeerf("server %s read error: %v", sc.GetIdentifier(), err)
 		}
+		wasReady := sc.IsHandshakeCompleted()
 		if err := sc.ProcessIncoming(); err != nil {
 			debugPeerf("server %s process error: %v", sc.GetIdentifier(), err)
+		} else if !wasReady && sc.IsHandshakeCompleted() && !sc.IsDisconnecting() {
+			// Login queued the initial source request. Send one packet now,
+			// keeping the normal tick budget for the rest of the queue.
+			if err := sc.FlushOutgoing(); err != nil {
+				debugPeerf("server %s initial query: %v", sc.GetIdentifier(), err)
+			}
 		}
 		if sc.IsDisconnecting() && !sc.IsDisconnectHandled() {
 			sc.OnDisconnect(sc.DisconnectCode())
@@ -1153,16 +1160,29 @@ func (s *Session) refreshPrimaryServerIdentity() {
 
 // Only the session loop touches the scratch buffer. Keep protocol timing
 // and source refresh on the 100 ms tick, and service requested data sooner.
-func (s *Session) pumpActiveDownloads(read bool) bool {
-	active := false
+func (s *Session) pumpActiveDownloads(read bool) time.Duration {
+	var active int
+	var burst bool
 	for _, p := range s.snapshotConnections() {
 		if p == nil || p.IsDisconnecting() || len(p.downloadQueue) == 0 {
 			continue
 		}
-		active = true
+		active++
 		if read {
+			before := p.stat.TotalProtocolDownload()
 			p.pumpDownload()
+			// Refill promptly after a burst, without polling idle or queued
+			// peers faster or increasing the per-turn disk and read limits.
+			if p.stat.TotalProtocolDownload()-before >= BlockSize {
+				burst = true
+			}
 		}
 	}
-	return active
+	if active == 0 {
+		return 0
+	}
+	if active == 1 && burst {
+		return 3 * time.Millisecond
+	}
+	return 15 * time.Millisecond
 }

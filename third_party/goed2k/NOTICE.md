@@ -9,3 +9,7 @@ application and the MCP build use this same local module.
 Kownload adds ED2K source exchange, server-scoped Low ID callbacks, Kad
 callback requests and queue rejoin support. The new code uses the wire
 protocol implemented by aMule 3.0.0 as an interoperability reference.
+
+Kownload sends the first queued packet after a server login promptly,
+services a single busy download sooner after a burst, and ignores sources
+still in backoff when checking for alternatives to a lost supplier.

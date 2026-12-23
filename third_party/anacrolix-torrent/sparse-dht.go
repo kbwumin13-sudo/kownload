@@ -62,6 +62,10 @@ func (t *Torrent) needsDHTLookup() bool {
 		grace := 5 * time.Second
 		if c.PeerExtensionIDs[pp.ExtensionNameMetadata] != 0 {
 			grace = 15 * time.Second
+		} else if !c.PeerExtensionBytes.SupportsExtended() {
+			// BEP 9 needs BEP 10. Waiting for the extended handshake cannot
+			// provide metadata from this peer. Keep the connection for later.
+			grace = 0
 		}
 		if c.completedHandshake.IsZero() || now.Sub(c.completedHandshake) < grace {
 			return false
@@ -168,7 +172,7 @@ func (t *Torrent) coldRetryDelay(i int, delay time.Duration) time.Duration {
 	}
 	t.cl.lock()
 	defer t.cl.unlock()
-	if t.lastPayload.IsZero() && len(t.conns) == 0 && t.needsDHTLookup() {
+	if t.lastPayload.IsZero() && (len(t.conns) == 0 || !t.haveInfo()) && t.needsDHTLookup() {
 		return early[i]
 	}
 	return delay

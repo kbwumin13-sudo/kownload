@@ -215,3 +215,57 @@ func TestFastSourceQuietWindow(t *testing.T) {
 		t.Fatal("paused torrent retried")
 	}
 }
+
+func TestOnlyEmptyPeerCannotReplaceSupplier(t *testing.T) {
+	tor, c := newNetworkBoundsTestConn(t, TestingConfig(t), true)
+	tor.downloadPiecesLocked(0, tor.numPieces())
+	deadline := time.Now().Add(3 * time.Second)
+	for !tor.needData() && time.Now().Before(deadline) {
+		tor.cl.unlock()
+		time.Sleep(time.Millisecond)
+		tor.cl.lock()
+	}
+	tor.conns[c] = struct{}{}
+	defer delete(tor.conns, c)
+	c.peerChoking = true
+	p := PeerInfo{Source: PeerSourceTracker}
+	if tor.canRetryLastSource(p) {
+		t.Fatal("handshake alone treated as empty")
+	}
+	c.peerMinPieces = 1
+	if !tor.canRetryLastSource(p) {
+		t.Fatal("empty bitfield blocked recovery")
+	}
+	c.requestState.Requests.Add(0)
+	if tor.canRetryLastSource(p) {
+		t.Fatal("outstanding request ignored")
+	}
+	c.requestState.Requests.CheckedRemove(0)
+	private := true
+	tor.info.Private = &private
+	tor.announceList = [][]string{{"https://tracker.invalid/announce"}}
+	if tor.canRetryLastSource(p) {
+		t.Fatal("expanded private retry")
+	}
+	private = false
+	supplier := new(PeerConn)
+	supplier.t = tor
+	tor.conns[supplier] = struct{}{}
+	defer delete(tor.conns, supplier)
+	if !supplier.soleSource() {
+		t.Fatal("empty peer suppressed the only supplier")
+	}
+	c.peerChoking = false
+	if supplier.soleSource() {
+		t.Fatal("unchoke ignored")
+	}
+	c.peerChoking = true
+	c._peerPieces.Add(0)
+	if supplier.soleSource() {
+		t.Fatal("HAVE ignored")
+	}
+	delete(tor.conns, supplier)
+	if tor.canRetryLastSource(p) {
+		t.Fatal("replacement peer ignored")
+	}
+}
